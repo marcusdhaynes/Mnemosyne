@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:image/image.dart' as im;
@@ -11,7 +12,38 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart' as ffi;
 bool isPhoto(String name) => RegExp(r'\.(jpe?g|png|gif|webp|heic|heif|avif|bmp|tiff?|dng|cr2|cr3|nef|arw|raf|orf|rw2)$', caseSensitive:false).hasMatch(name);
 Future<String> digestFile(File f) async => (await sha256.bind(f.openRead()).first).toString();
 String? choosePrimary(List<String> members,String? requested) => members.contains(requested) ? requested : (members.isEmpty?null:members.first);
-Uint8List? makeThumb(String path) { try { final original=im.decodeImage(File(path).readAsBytesSync()); if(original==null)return null; final fixed=im.bakeOrientation(original); final factor=min(1.0,320/max(fixed.width,fixed.height)); final thumb=im.copyResize(fixed,width:max(1,(fixed.width*factor).round()),height:max(1,(fixed.height*factor).round()));return Uint8List.fromList(im.encodeJpg(thumb,quality:75)); } catch (_) { return null; } }
+// Conservative limits: unsupported or oversized photos remain indexed, with
+// their originals intact. The preview is optional, never an import requirement.
+const maxThumbnailEncodedBytes=40*1024*1024;
+const maxThumbnailSourcePixels=32000000;
+bool thumbnailDimensionsAllowed(int width,int height)=>width>0&&height>0&&width<=16384&&height<=16384&&width*height<=maxThumbnailSourcePixels;
+Future<Uint8List?> makeThumb(String path,String expectedDigest) async {
+  ui.ImmutableBuffer? buffer;
+  ui.ImageDescriptor? descriptor;
+  ui.Codec? codec;
+  ui.Image? frame;
+  try {
+    final file=File(path);
+    if(await file.length()>maxThumbnailEncodedBytes)return null;
+    final handle=await file.open();
+    final Uint8List bytes;
+    try{bytes=await handle.read(maxThumbnailEncodedBytes+1);}finally{await handle.close();}
+    if(bytes.isEmpty||bytes.length>maxThumbnailEncodedBytes||sha256.convert(bytes).toString()!=expectedDigest)return null;
+    buffer=await ui.ImmutableBuffer.fromUint8List(bytes);
+    descriptor=await ui.ImageDescriptor.encoded(buffer);
+    final width=descriptor.width,height=descriptor.height;
+    if(!thumbnailDimensionsAllowed(width,height))return null;
+    final scale=min(1.0,320/max(width,height));
+    codec=await descriptor.instantiateCodec(targetWidth:max(1,(width*scale).round()),targetHeight:max(1,(height*scale).round()));
+    frame=(await codec.getNextFrame()).image;
+    final rgba=await frame.toByteData(format:ui.ImageByteFormat.rawStraightRgba);
+    if(rgba==null)return null;
+    final small=im.Image.fromBytes(width:frame.width,height:frame.height,bytes:rgba.buffer,bytesOffset:rgba.offsetInBytes,order:im.ChannelOrder.rgba);
+    return Uint8List.fromList(im.encodeJpg(small,quality:75));
+  }catch(_){return null;}finally{
+    frame?.dispose();codec?.dispose();descriptor?.dispose();buffer?.dispose();
+  }
+}
 class Catalog {
   late final Database db; late final Directory root; bool _ingesting=false;
   static const schema=3;
@@ -59,10 +91,15 @@ class Catalog {
     if(reference!=null){await t.insert('external_refs',{'path':reference,'photo':id},conflictAlgorithm:ConflictAlgorithm.replace);}
   }
   Future<void> _cacheThumb(File file,String id,int bytes) async {
-    try{if(bytes>=40*1024*1024||await File(thumb(id)).exists())return;
-      final thumbnail=await compute(makeThumb,file.path);
-      if(thumbnail!=null){await File(thumb(id)).writeAsBytes(thumbnail,flush:true);}
+    final destination=File(thumb(id)),temporary=File(thumb(id)+'.tmp');
+    try{
+      if(bytes>maxThumbnailEncodedBytes||await destination.exists())return;
+      final thumbnail=await makeThumb(file.path,id);
+      if(thumbnail==null)return;
+      await temporary.writeAsBytes(thumbnail,flush:true);
+      await temporary.rename(destination.path);
     }catch(e){debugPrint('Thumbnail cache failed: $e');}
+    finally{try{if(await temporary.exists())await temporary.delete();}catch(_){} }
   }
   /// Reference only persistent, user-authorized filesystem paths.
   Future<bool> reference(File file,{required String name,required String source,required int modified,required int date}) async {
