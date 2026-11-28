@@ -146,10 +146,11 @@ class Catalog {
       await t.insert('content_scans',{'photo':photo,'source':source,'completed':DateTime.now().millisecondsSinceEpoch},conflictAlgorithm:ConflictAlgorithm.replace);
     });
   }
-  Future<void> indexRuleLabels(String id,String name) async {
+  Future<bool> indexRuleLabels(String id,String name) async {
     final rows=await db.query('photo_metadata',where:'photo=?',whereArgs:[id],limit:1);
-    if(rows.isEmpty)return;
+    if(rows.isEmpty)return false;
     await storeContentLabels(id,rulesSource,metadataLabels(name,rows.single));
+    return true;
   }
   Future<List<Map<String,Object?>>> pendingContent(String source,{String after='',int limit=100})=>db.rawQuery('SELECT p.id,p.name FROM photos p WHERE p.id>? AND p.trashed=0 AND NOT EXISTS (SELECT 1 FROM content_scans s WHERE s.photo=p.id AND s.source=?) ORDER BY p.id LIMIT ?',[after,source,limit]);
   Future<List<Map<String,Object?>>> contentCollections()=>db.rawQuery('SELECT c.label,COUNT(DISTINCT c.photo) AS count FROM content_labels c JOIN photos p ON p.id=c.photo WHERE p.trashed=0 AND NOT EXISTS (SELECT 1 FROM content_suppressed s WHERE s.photo=c.photo AND s.label=c.label) GROUP BY c.label ORDER BY count DESC,c.label');
