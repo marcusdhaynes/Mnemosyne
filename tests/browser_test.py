@@ -28,6 +28,7 @@ with sync_playwright() as p:
   assert page.locator('#videoPreview').evaluate('(v)=>v.videoWidth')==640
   assert page.locator('#photoInfo').inner_text().find('00:02')>=0
   page.locator('#detail [data-close]').click()
+  page.wait_for_function("()=>{const v=document.getElementById('videoPreview');return v.paused&&!v.hasAttribute('src')&&!document.getElementById('detail').open}")
   assert page.locator('#videoPreview').evaluate("(v)=>v.paused&&!v.hasAttribute('src')")
   page.locator('[data-view=images]').click()
   assert page.locator('#grid article').count()==0

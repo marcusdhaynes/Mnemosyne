@@ -1,1 +1,1 @@
-{"name":"iris-photo-manager","version":"0.3.1","private":true,"type":"module","scripts":{"test":"node --test tests/core.test.js tests/media.test.js tests/library-view.test.js","start":"python3 -m http.server 8080 --directory web"}}
+{"name":"iris-photo-manager","version":"0.3.2","private":true,"type":"module","scripts":{"test":"node --test tests/core.test.js tests/media.test.js tests/library-view.test.js","start":"python3 -m http.server 8080 --directory web"}}

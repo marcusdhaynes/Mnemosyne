@@ -99,7 +99,13 @@ jobs:
           distribution: temurin
           java-version: '17'
       - if: matrix.target == 'apk'
-        run: sdkmanager 'platforms;android-36'
+        uses: android-actions/setup-android@v3
+      - if: matrix.target == 'apk'
+        name: Install Android API 36
+        run: |
+          sdkmanager --version
+          sdkmanager 'platforms;android-36'
+          flutter doctor -v
       - run: bash tool/bootstrap.sh
       - run: flutter analyze --no-fatal-infos --no-fatal-warnings
       - run: flutter test
