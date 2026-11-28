@@ -712,7 +712,7 @@ class Catalog {
     if(filters.containsKey('month')){where.add(timelineMonthSql+'=?');args.add(filters['month']);}
     if(filters.containsKey('date')){where.add(timelineDaySql+'=?');args.add(filters['date']);}
     if(filters.containsKey('after')){where.add(timelineDaySql+'>=?');args.add(filters['after']);}
-    if(filters.containsKey('before')){where.add(timelineDaySql+'<=?');args.add(filters['before']);}
+    if(filters.containsKey('before')){where.add("("+timelineDaySql+"<>'0000-01-01')");where.add(timelineDaySql+'<=?');args.add(filters['before']);}
     if(filters['gps']=='true')where.add('('+locationCellSql+') IS NOT NULL');
     if(filters['gps']=='false')where.add('('+locationCellSql+') IS NULL');
     if(filters.containsKey('favorite')){where.add('p.favorite=?');args.add(filters['favorite']=='true'?1:0);}
