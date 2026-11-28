@@ -8,6 +8,7 @@ import 'visual_similarity.dart';
 import 'dart:convert';
 import 'identity_matching.dart';
 import 'face_clustering.dart';
+import 'content_labels.dart';
 import 'package:flutter/foundation.dart';
 import 'package:image/image.dart' as im;
 import 'package:path/path.dart' as p;
@@ -52,7 +53,7 @@ Future<Uint8List?> makeThumb(String path,String expectedDigest) async {
 }
 class Catalog {
   late final Database db; late final Directory root; bool _ingesting=false;
-  static const schema=9;
+  static const schema=10;
   int recoveryWarnings=0;
   Future<void> open({Directory? directory,DatabaseFactory? factory}) async {
     root=directory??Directory(p.join((await getApplicationSupportDirectory()).path,'Iris'));
@@ -64,7 +65,7 @@ class Catalog {
     await recoverPending();
     await db.update('scan_jobs',{'state':'interrupted'},where:'state=?',whereArgs:['running']);
   }
-  Future<void> _upgrade(Database d,int old,int next) async {if(old<2)await _storageSchema(d);if(old<3)await _scanSchema(d);if(old<4)await _volumeSchema(d);if(old<5)await _metadataSchema(d);if(old<6)await _visualSchema(d);if(old<7)await _peopleSchema(d);if(old<8)await _identitySchema(d);if(old<9)await _clusterSchema(d);}
+  Future<void> _upgrade(Database d,int old,int next) async {if(old<2)await _storageSchema(d);if(old<3)await _scanSchema(d);if(old<4)await _volumeSchema(d);if(old<5)await _metadataSchema(d);if(old<6)await _visualSchema(d);if(old<7)await _peopleSchema(d);if(old<8)await _identitySchema(d);if(old<9)await _clusterSchema(d);if(old<10)await _contentSchema(d);}
   Future<void> _storageSchema(DatabaseExecutor d) async {
     await d.execute('CREATE TABLE IF NOT EXISTS external_refs(path TEXT PRIMARY KEY,photo TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE)');
     await d.execute('CREATE INDEX IF NOT EXISTS external_refs_photo ON external_refs(photo)');
@@ -109,8 +110,14 @@ class Catalog {
     await d.execute('CREATE INDEX IF NOT EXISTS cluster_members_group ON face_cluster_members(cluster,face)');
     await d.execute('CREATE TABLE IF NOT EXISTS face_pair_rejections(a INTEGER NOT NULL REFERENCES faces(id) ON DELETE CASCADE,b INTEGER NOT NULL REFERENCES faces(id) ON DELETE CASCADE,CHECK(a<b),PRIMARY KEY(a,b))');
   }
+  Future<void> _contentSchema(DatabaseExecutor d) async {
+    await d.execute('CREATE TABLE IF NOT EXISTS content_labels(photo TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,label TEXT NOT NULL,source TEXT NOT NULL,score REAL NOT NULL CHECK(score>=0 AND score<=1),PRIMARY KEY(photo,label,source))');
+    await d.execute('CREATE INDEX IF NOT EXISTS content_label_lookup ON content_labels(label,photo)');
+    await d.execute('CREATE TABLE IF NOT EXISTS content_suppressed(photo TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,label TEXT NOT NULL,PRIMARY KEY(photo,label))');
+    await d.execute('CREATE TABLE IF NOT EXISTS content_scans(photo TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,source TEXT NOT NULL,completed INTEGER NOT NULL,PRIMARY KEY(photo,source))');
+  }
   Future<void> _configure(Database d) async {await d.execute('PRAGMA foreign_keys=ON');}
-  Future<void> _create(Database d,int v) async {await d.execute('CREATE TABLE photos(id TEXT PRIMARY KEY,name TEXT NOT NULL,bytes INTEGER NOT NULL,date INTEGER NOT NULL,extension TEXT NOT NULL,favorite INTEGER DEFAULT 0,trashed INTEGER DEFAULT 0,tags TEXT DEFAULT \'\',primary_album TEXT)');await d.execute('CREATE TABLE albums(id TEXT PRIMARY KEY,name TEXT UNIQUE COLLATE NOCASE NOT NULL)');await d.execute('CREATE TABLE memberships(photo TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,album TEXT NOT NULL REFERENCES albums(id) ON DELETE CASCADE,PRIMARY KEY(photo,album))');await d.execute('CREATE INDEX membership_album ON memberships(album,photo)');await d.execute('CREATE TABLE sources(source TEXT PRIMARY KEY,photo TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,modified INTEGER NOT NULL)');await d.execute('CREATE INDEX photo_date ON photos(date DESC)');await d.execute('CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)');await _storageSchema(d);await _scanSchema(d);await _volumeSchema(d);await _metadataSchema(d);await _visualSchema(d);await _peopleSchema(d);await _identitySchema(d);await _clusterSchema(d);}
+  Future<void> _create(Database d,int v) async {await d.execute('CREATE TABLE photos(id TEXT PRIMARY KEY,name TEXT NOT NULL,bytes INTEGER NOT NULL,date INTEGER NOT NULL,extension TEXT NOT NULL,favorite INTEGER DEFAULT 0,trashed INTEGER DEFAULT 0,tags TEXT DEFAULT \'\',primary_album TEXT)');await d.execute('CREATE TABLE albums(id TEXT PRIMARY KEY,name TEXT UNIQUE COLLATE NOCASE NOT NULL)');await d.execute('CREATE TABLE memberships(photo TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,album TEXT NOT NULL REFERENCES albums(id) ON DELETE CASCADE,PRIMARY KEY(photo,album))');await d.execute('CREATE INDEX membership_album ON memberships(album,photo)');await d.execute('CREATE TABLE sources(source TEXT PRIMARY KEY,photo TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,modified INTEGER NOT NULL)');await d.execute('CREATE INDEX photo_date ON photos(date DESC)');await d.execute('CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)');await _storageSchema(d);await _scanSchema(d);await _volumeSchema(d);await _metadataSchema(d);await _visualSchema(d);await _peopleSchema(d);await _identitySchema(d);await _clusterSchema(d);await _contentSchema(d);}
   String original(Map<String,Object?> photo)=>p.join(root.path,'originals',photo['id'].toString()+photo['extension'].toString());
   String thumb(String id)=>p.join(root.path,'thumbs',id+'.jpg');
   Future<bool> known(String source,int modified) async {final r=await db.rawQuery('SELECT photos.id,photos.extension FROM sources JOIN photos ON photos.id=sources.photo WHERE source=? AND modified=?',[source,modified]);return r.isNotEmpty&&await File(original(r.first)).exists();}
@@ -130,14 +137,44 @@ class Catalog {
     await t.insert('sources',{'source':row['source'],'photo':id,'modified':row['modified']},conflictAlgorithm:ConflictAlgorithm.replace);
     if(reference!=null){await t.insert('external_refs',{'path':reference,'photo':id},conflictAlgorithm:ConflictAlgorithm.replace);}
   }
+  Future<void> storeContentLabels(String photo,String source,Map<String,double> raw) async {
+    if(![rulesSource,modelSource].contains(source))throw ArgumentError('Unknown content source');
+    final labels=sanitizeLabels(raw,minimum:source==rulesSource?1:0.65);
+    await db.transaction((t)async{
+      await t.delete('content_labels',where:'photo=? AND source=?',whereArgs:[photo,source]);
+      for(final e in labels.entries){await t.insert('content_labels',{'photo':photo,'label':e.key,'source':source,'score':e.value});}
+      await t.insert('content_scans',{'photo':photo,'source':source,'completed':DateTime.now().millisecondsSinceEpoch},conflictAlgorithm:ConflictAlgorithm.replace);
+    });
+  }
+  Future<void> indexRuleLabels(String id,String name) async {
+    final rows=await db.query('photo_metadata',where:'photo=?',whereArgs:[id],limit:1);
+    if(rows.isEmpty)return;
+    await storeContentLabels(id,rulesSource,metadataLabels(name,rows.single));
+  }
+  Future<List<Map<String,Object?>>> pendingContent(String source,{String after='',int limit=100})=>db.rawQuery('SELECT p.id,p.name FROM photos p WHERE p.id>? AND p.trashed=0 AND NOT EXISTS (SELECT 1 FROM content_scans s WHERE s.photo=p.id AND s.source=?) ORDER BY p.id LIMIT ?',[after,source,limit]);
+  Future<List<Map<String,Object?>>> contentCollections()=>db.rawQuery('SELECT c.label,COUNT(DISTINCT c.photo) AS count FROM content_labels c JOIN photos p ON p.id=c.photo WHERE p.trashed=0 AND NOT EXISTS (SELECT 1 FROM content_suppressed s WHERE s.photo=c.photo AND s.label=c.label) GROUP BY c.label ORDER BY count DESC,c.label');
+  Future<List<Map<String,Object?>>> contentFor(String photo)=>db.rawQuery('SELECT c.label,c.source,c.score,CASE WHEN s.label IS NULL THEN 0 ELSE 1 END AS hidden FROM content_labels c LEFT JOIN content_suppressed s ON s.photo=c.photo AND s.label=c.label WHERE c.photo=? ORDER BY c.label,c.source',[photo]);
+  Future<void> setContentHidden(String photo,String raw,bool hidden) async {
+    final label=canonicalLabel(raw);
+    if(!validContentLabel(label))throw ArgumentError('Invalid label');
+    if(hidden){await db.insert('content_suppressed',{'photo':photo,'label':label},conflictAlgorithm:ConflictAlgorithm.ignore);}
+    else{await db.delete('content_suppressed',where:'photo=? AND label=?',whereArgs:[photo,label]);}
+  }
+  Future<void> clearModelLabels() async {
+    await db.transaction((t)async{
+      await t.delete('content_labels',where:'source=?',whereArgs:[modelSource]);
+      await t.delete('content_scans',where:'source=?',whereArgs:[modelSource]);
+    });
+  }
   Future<bool> indexMetadata(File file,String id,String name) async {
     try{
-      if((await db.query('photo_metadata',where:'photo=?',whereArgs:[id],limit:1)).isNotEmpty)return true;
+      if((await db.query('photo_metadata',where:'photo=?',whereArgs:[id],limit:1)).isNotEmpty){if((await db.query('content_scans',where:'photo=? AND source=?',whereArgs:[id,rulesSource],limit:1)).isEmpty)await indexRuleLabels(id,name);return true;}
       final before=await file.stat();
       final metadata=await readPhotoMetadata(file);
       final actual=await digestFile(file),after=await file.stat();
       if(actual!=id||before.size!=after.size||before.modified!=after.modified||before.changed!=after.changed)return false;
       await db.insert('photo_metadata',{'photo':id,...metadata,'screenshot':screenshotName(name)?1:0},conflictAlgorithm:ConflictAlgorithm.ignore);
+      await indexRuleLabels(id,name);
       return true;
     }catch(e){debugPrint('Metadata indexing deferred: $e');return false;}
   }
@@ -495,14 +532,15 @@ class Catalog {
     if(view=='unfiled')where.add('NOT EXISTS (SELECT 1 FROM memberships a WHERE a.photo=p.id)');
     if(view=='screenshots')where.add('m.screenshot=1');
     if(view=='located')where.add('m.latitude IS NOT NULL AND m.longitude IS NOT NULL');
+    if(view.startsWith('content:')){where.add('EXISTS (SELECT 1 FROM content_labels c WHERE c.photo=p.id AND c.label=? AND NOT EXISTS (SELECT 1 FROM content_suppressed s WHERE s.photo=c.photo AND s.label=c.label))');args.add(canonicalLabel(view.substring(8)));}
     if(view=='unassigned-faces')where.add('EXISTS (SELECT 1 FROM faces f WHERE f.photo=p.id AND f.person IS NULL AND f.ignored=0)');
     if(view.startsWith('person:')){where.add('EXISTS (SELECT 1 FROM faces f WHERE f.photo=p.id AND f.person=? AND f.ignored=0)');args.add(int.tryParse(view.substring(7))??-1);}
     if(view.startsWith('year:')){where.add('substr('+timeline+',1,4)=?');args.add(view.substring(5));}
     if(view.startsWith('camera:')){where.add("trim(COALESCE(m.make,'')||' '||COALESCE(m.model,''))=?");args.add(view.substring(7));}
     if(view.startsWith('album:')){where.add('EXISTS (SELECT 1 FROM memberships a WHERE a.photo=p.id AND a.album=?)');args.add(view.substring(6));}
     for(final term in q.trim().split(RegExp(r'\s+')).where((s)=>s.isNotEmpty).take(12)){
-      where.add("(instr(lower(p.name),lower(?))>0 OR instr(lower(p.tags),lower(?))>0 OR instr(lower(COALESCE(m.make,'')||' '||COALESCE(m.model,'')||' '||COALESCE(m.format,'')||' '||"+timeline+"),lower(?))>0 OR EXISTS (SELECT 1 FROM memberships a JOIN albums b ON b.id=a.album WHERE a.photo=p.id AND instr(lower(b.name),lower(?))>0) OR EXISTS (SELECT 1 FROM faces f JOIN people z ON z.id=f.person WHERE f.photo=p.id AND f.ignored=0 AND instr(lower(z.name),lower(?))>0))");
-      args.addAll([term,term,term,term,term]);
+      where.add("(instr(lower(p.name),lower(?))>0 OR instr(lower(p.tags),lower(?))>0 OR instr(lower(COALESCE(m.make,'')||' '||COALESCE(m.model,'')||' '||COALESCE(m.format,'')||' '||"+timeline+"),lower(?))>0 OR EXISTS (SELECT 1 FROM memberships a JOIN albums b ON b.id=a.album WHERE a.photo=p.id AND instr(lower(b.name),lower(?))>0) OR EXISTS (SELECT 1 FROM faces f JOIN people z ON z.id=f.person WHERE f.photo=p.id AND f.ignored=0 AND instr(lower(z.name),lower(?))>0) OR EXISTS (SELECT 1 FROM content_labels c WHERE c.photo=p.id AND instr(c.label,lower(?))>0 AND NOT EXISTS (SELECT 1 FROM content_suppressed s WHERE s.photo=c.photo AND s.label=c.label)))");
+      args.addAll([term,term,term,term,term,term]);
     }
     args.add(limit);
     return db.rawQuery('SELECT p.*,m.format,m.captured,m.make,m.model,m.width,m.height,m.orientation,m.latitude,m.longitude,m.screenshot FROM photos p LEFT JOIN photo_metadata m ON m.photo=p.id WHERE '+where.join(' AND ')+' ORDER BY '+timeline+' DESC,p.id DESC LIMIT ?',args);
