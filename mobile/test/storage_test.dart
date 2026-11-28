@@ -124,7 +124,10 @@ void main(){
       await cat.setting('auto','1');
       final root=cat.root;
       // Reconstruct the prior additive schema using the unchanged base tables.
-      await cat.db.execute('DROP TABLE photo_metadata');
+      await cat.db.execute('DROP TABLE visual_pairs');
+    await cat.db.execute('DROP TABLE visual_bands');
+    await cat.db.execute('DROP TABLE visual_hashes');
+    await cat.db.execute('DROP TABLE photo_metadata');
       await cat.db.execute('DROP TABLE scan_entries');
       await cat.db.execute('DROP TABLE scan_jobs');
       if(version==1){
@@ -221,6 +224,9 @@ void main(){
     final job=await cat.beginScan(dir.path,'copy');
     await cat.setScanState(job,'paused');
     final root=cat.root;
+    await cat.db.execute('DROP TABLE visual_pairs');
+    await cat.db.execute('DROP TABLE visual_bands');
+    await cat.db.execute('DROP TABLE visual_hashes');
     await cat.db.execute('DROP TABLE photo_metadata');
     await cat.db.execute('DROP INDEX scan_jobs_volume');
     await cat.db.execute('ALTER TABLE scan_jobs DROP COLUMN volume_id');
@@ -252,6 +258,9 @@ void main(){
     final item=(await all()).single,id=item['id'] as String;
     await cat.flag(id,'favorite',true);
     final root=cat.root;
+    await cat.db.execute('DROP TABLE visual_pairs');
+    await cat.db.execute('DROP TABLE visual_bands');
+    await cat.db.execute('DROP TABLE visual_hashes');
     await cat.db.execute('DROP TABLE photo_metadata');
     await cat.db.setVersion(4);
     await cat.db.close();
@@ -278,5 +287,48 @@ void main(){
     expect(await cat.photos('located','',10),hasLength(1));
     expect(await cat.photos('year:2020','',10),isEmpty);
     expect(await source.readAsString(),'test-original');
+  });
+
+  test('visual pair detection uses Hamming threshold, preserves review and survives restart',()async{
+    await copy(source);
+    final other=await File(p.join(dir.path,'other.jpg')).writeAsString('other distinct bytes');
+    final far=await File(p.join(dir.path,'far.jpg')).writeAsString('far distinct bytes');
+    await copy(other);await copy(far);
+    final a=await digestFile(source),b=await digestFile(other),z=await digestFile(far);
+    await cat.storeVisualHash(a,'123456789abcdef0');
+    await cat.storeVisualHash(b,'123456789abcdef1');
+    await cat.storeVisualHash(z,'edcba9876543210f');
+    final pair=(await cat.visualReview()).single;
+    expect(pair['distance'],1);
+    final first=pair['a'] as String,second=pair['b'] as String;
+    await cat.reviewVisual(first,second,'distinct');
+    expect(await cat.visualReview(),isEmpty);
+    final root=cat.root;
+    await cat.db.close();
+    cat=Catalog();
+    await cat.open(directory:root,factory:databaseFactoryFfi);
+    expect((await cat.visualReview(decision:'distinct')).single['a'],first);
+    await cat.storeVisualHash(a,'123456789abcdef0');
+    expect(await cat.visualReview(),isEmpty);
+    await cat.reviewVisual(first,second,'pending');
+    expect(await cat.visualReview(),hasLength(1));
+    expect(await all(),hasLength(3));
+    expect(await source.readAsString(),'test-original');
+  });
+  test('schema 5 upgrades and visual index can be populated on existing photos',()async{
+    await copy(source);
+    final id=await digestFile(source),root=cat.root;
+    await cat.db.execute('DROP TABLE visual_pairs');
+    await cat.db.execute('DROP TABLE visual_bands');
+    await cat.db.execute('DROP TABLE visual_hashes');
+    await cat.db.setVersion(5);
+    await cat.db.close();
+    cat=Catalog();
+    await cat.open(directory:root,factory:databaseFactoryFfi);
+    expect(await cat.db.getVersion(),Catalog.schema);
+    expect((await cat.pendingVisual()).single['id'],id);
+    await cat.storeVisualHash(id,'123456789abcdef0');
+    expect(await cat.pendingVisual(),isEmpty);
+    expect(await cat.resolveOriginal((await all()).single),isNotNull);
   });
 }
