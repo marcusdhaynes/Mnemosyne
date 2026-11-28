@@ -26,32 +26,71 @@ import 'metadata_override.dart';
 import 'media_export.dart';
 import 'privacy_controls.dart';
 import 'encrypted_backup.dart';
+import 'library_lock.dart';
+import 'private_stage.dart';
 import 'volumes.dart';
 import 'scan_walk.dart';
 const buildCommit=String.fromEnvironment('BUILD_SHA',defaultValue:'local-development');
 const buildChannel=String.fromEnvironment('BUILD_CHANNEL',defaultValue:'development');
 void main(){WidgetsFlutterBinding.ensureInitialized();final cache=PaintingBinding.instance.imageCache;cache.maximumSize=200;cache.maximumSizeBytes=64*1024*1024;runApp(const IrisApp());}
-class IrisApp extends StatelessWidget{const IrisApp({super.key});@override Widget build(BuildContext context)=>MaterialApp(title:'Mnemosyne',debugShowCheckedModeBanner:false,theme:ThemeData(colorScheme:ColorScheme.fromSeed(seedColor:const Color(0xffb9a4ff),brightness:Brightness.dark),useMaterial3:true),home:const Library());}
+final libraryLocked=ValueNotifier<bool>(false);
+LibraryLockVerifier? activeLockVerifier;
+bool invalidLockRecord=false;
+class IrisApp extends StatelessWidget{
+ const IrisApp({super.key});
+ @override Widget build(BuildContext context)=>MaterialApp(title:'Mnemosyne',debugShowCheckedModeBanner:false,theme:ThemeData(colorScheme:ColorScheme.fromSeed(seedColor:const Color(0xffb9a4ff),brightness:Brightness.dark),useMaterial3:true),home:const Library(),builder:(context,child)=>ValueListenableBuilder<bool>(valueListenable:libraryLocked,builder:(context,locked,_)=>
+   Stack(fit:StackFit.expand,children:[
+     Offstage(offstage:locked,child:ExcludeFocus(excluding:locked,child:ExcludeSemantics(excluding:locked,child:child??const SizedBox.shrink()))),
+     if(locked)const LibraryUnlockScreen()
+   ])));
+}
+class LibraryUnlockScreen extends StatefulWidget{
+ const LibraryUnlockScreen({super.key});
+ @override State<LibraryUnlockScreen> createState()=>_LibraryUnlockScreenState();
+}
+class _LibraryUnlockScreenState extends State<LibraryUnlockScreen>{
+ final password=TextEditingController();
+ bool checking=false;String error='';
+ @override void dispose(){password.dispose();super.dispose();}
+ Future<void> unlock()async{
+   if(checking||invalidLockRecord||activeLockVerifier==null)return;
+   setState((){checking=true;error='';});
+   var ok=false;
+   try{ok=await activeLockVerifier!.matches(password.text);}catch(_){}
+   if(!mounted)return;
+   password.clear();
+   if(ok){libraryLocked.value=false;return;}
+   await Future<void>.delayed(const Duration(seconds:2));
+   if(mounted)setState((){checking=false;error='Password incorrect or unavailable';});
+ }
+ @override Widget build(BuildContext context)=>Material(color:Theme.of(context).colorScheme.surface,child:SafeArea(child:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:420),child:Padding(padding:const EdgeInsets.all(24),child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
+   const Icon(Icons.lock_outline,size:64),const SizedBox(height:16),Text('Mnemosyne locked',style:Theme.of(context).textTheme.headlineSmall),
+   const Text('Library viewing protection. Files on disk are not encrypted.'),
+   if(invalidLockRecord)const Text('Lock record is invalid. Restore a trusted backup or contact support.'),
+   if(!invalidLockRecord)...[const SizedBox(height:16),TextField(controller:password,obscureText:true,autocorrect:false,enableSuggestions:false,enabled:!checking,decoration:InputDecoration(labelText:'Library password',errorText:error.isEmpty?null:error),onSubmitted:(_)=>unlock()),const SizedBox(height:12),FilledButton(onPressed:checking?null:unlock,child:Text(checking?'Checking…':'Unlock'))]
+ ])))))));
+}
+
 class Library extends StatefulWidget{const Library({super.key});@override State<Library> createState()=>_LibraryState();}
 class _LibraryState extends State<Library> with WidgetsBindingObserver{
  final cat=Catalog(),search=TextEditingController();final bulkSelected=<String>{};bool selecting=false,bulkApplying=false;List<Map<String,Object?>> photos=[],albums=[];String view='all',status='Opening library…';bool ready=false,busy=false,cancel=false,auto=false,again=false;int limit=120,revision=0,scanErrors=0;Timer? debounce,volumeTimer,searchTimer,taskTimer;late final taskQueue=LibraryTaskQueue(cat);bool taskEnabled=false,taskForeground=true;SearchCursor? pageCursor;final previousPages=<SearchCursor?>[];bool hasNext=false,loadingPage=false;bool autoVolumes=false,checkingVolumes=false,referenceFolders=true;Map<String,MountedVolume> volumes={};Set<String> seenVolumeIds={};bool get desktop=>Platform.isWindows||Platform.isLinux||Platform.isMacOS;bool get mobile=>Platform.isAndroid||Platform.isIOS||Platform.isMacOS;
- @override void initState(){super.initState();WidgetsBinding.instance.addObserver(this);init();}
- Future<void> init()async{try{await cat.open();await taskQueue.recover();taskTimer=Timer.periodic(const Duration(seconds:2),(_)=>unawaited(runTaskSlice()));auto=await cat.readSetting('auto')=='1';autoVolumes=await cat.readSetting('autoVolumes')=='1';referenceFolders=await cat.readSetting('referenceFolders')!='0';if(autoVolumes&&desktop)await startVolumes();if(!mounted)return;setState(()=>ready=true);await refresh();message(cat.recoveryWarnings==0?'Library ready':'Library ready · ${cat.recoveryWarnings} recovery warnings; staged data retained');if(auto&&mobile){await observe();await scanLibrary(prompt:false);}}catch(e){message('Cannot open library: $e');}}
+ @override void initState(){super.initState();WidgetsBinding.instance.addObserver(this);libraryLocked.addListener(onLockChanged);init();}
+ Future<void> init()async{try{await cat.open();final rawLock=await cat.readSetting(libraryLockKey);if(rawLock!=null){try{activeLockVerifier=LibraryLockVerifier.decode(rawLock);}catch(_){invalidLockRecord=true;}libraryLocked.value=true;}await taskQueue.recover();taskTimer=Timer.periodic(const Duration(seconds:2),(_)=>unawaited(runTaskSlice()));auto=await cat.readSetting('auto')=='1';autoVolumes=await cat.readSetting('autoVolumes')=='1';referenceFolders=await cat.readSetting('referenceFolders')!='0';if(autoVolumes&&desktop)await startVolumes();if(!mounted)return;setState(()=>ready=true);await refresh();message(cat.recoveryWarnings==0?'Library ready':'Library ready · ${cat.recoveryWarnings} recovery warnings; staged data retained');if(auto&&mobile&&!libraryLocked.value){await observe();await scanLibrary(prompt:false);}}catch(e){message('Cannot open library: $e');}}
  Future<void> observe()async{if(!mobile)return;PhotoManager.removeChangeCallback(changed);PhotoManager.addChangeCallback(changed);await PhotoManager.startChangeNotify();}
- void changed(MethodCall call){if(!auto)return;debounce?.cancel();debounce=Timer(const Duration(seconds:2),()=>scanLibrary(prompt:false));}
- @override void didChangeAppLifecycleState(AppLifecycleState state){taskForeground=state==AppLifecycleState.resumed;if(taskForeground&&ready&&auto&&mobile)scanLibrary(prompt:false);}
- @override void dispose(){WidgetsBinding.instance.removeObserver(this);debounce?.cancel();volumeTimer?.cancel();searchTimer?.cancel();taskTimer?.cancel();if(mobile){PhotoManager.removeChangeCallback(changed);PhotoManager.stopChangeNotify();}search.dispose();super.dispose();}
+ void changed(MethodCall call){if(!auto||libraryLocked.value)return;debounce?.cancel();debounce=Timer(const Duration(seconds:2),()=>scanLibrary(prompt:false));}
+ @override void didChangeAppLifecycleState(AppLifecycleState state){taskForeground=state==AppLifecycleState.resumed;if((state==AppLifecycleState.hidden||state==AppLifecycleState.paused)&&activeLockVerifier!=null)lockLibrary();if(taskForeground&&ready&&auto&&mobile&&!libraryLocked.value)scanLibrary(prompt:false);}
+ @override void dispose(){WidgetsBinding.instance.removeObserver(this);libraryLocked.removeListener(onLockChanged);debounce?.cancel();volumeTimer?.cancel();searchTimer?.cancel();taskTimer?.cancel();if(mobile){PhotoManager.removeChangeCallback(changed);PhotoManager.stopChangeNotify();}search.dispose();super.dispose();}
  Future<void> startVolumes()async{
    volumeTimer?.cancel();seenVolumeIds.clear();
    volumeTimer=Timer.periodic(const Duration(seconds:2),(_)=>unawaited(pollVolumes()));
    unawaited(pollVolumes());
  }
  Future<void> pollVolumes()async{
-   if(checkingVolumes||!mounted||!ready||!autoVolumes)return;
+   if(checkingVolumes||!mounted||!ready||!autoVolumes||libraryLocked.value)return;
    checkingVolumes=true;
    try{
      final current=await discoverVolumes();
-     if(!mounted||!autoVolumes)return;
+     if(!mounted||!autoVolumes||libraryLocked.value)return;
      final ids=current.values.map((v)=>v.identity).whereType<String>().toSet();
      final previous=seenVolumeIds;
      volumes=current;
@@ -59,17 +98,17 @@ class _LibraryState extends State<Library> with WidgetsBindingObserver{
        final id=v.identity;
        if(id==null||previous.contains(id))continue;
        final mode=await cat.volumeTrust(id);
-       if(mode!=null&&autoVolumes)await cat.queueVolume(id,v.path,mode);
+       if(mode!=null&&autoVolumes&&!libraryLocked.value)await cat.queueVolume(id,v.path,mode);
      }
      seenVolumeIds=ids;
-     if(!busy&&autoVolumes&&mounted){
+     if(!busy&&autoVolumes&&mounted&&!libraryLocked.value){
        for(final job in await cat.queuedVolumes()){
          final id=job['volume_id'] as String;
          final matching=current.values.where((v)=>v.identity==id).toList();
          if(matching.length!=1)continue;
          final mode=await cat.volumeTrust(id);
          if(mode==null||mode!=job['mode'])continue;
-         if(!busy&&mounted&&autoVolumes)unawaited(importDirectory(matching.single.path,resumeJob:job['id'] as int,previousMode:mode,expectedVolume:id));
+         if(!busy&&mounted&&autoVolumes&&!libraryLocked.value)unawaited(importDirectory(matching.single.path,resumeJob:job['id'] as int,previousMode:mode,expectedVolume:id));
          break;
        }
      }
@@ -163,7 +202,7 @@ class _LibraryState extends State<Library> with WidgetsBindingObserver{
    finally{if(mounted){setState(()=>busy=false);await refresh();}}
  }
  Future<void> runTaskSlice()async{
-   if(!ready||!mounted||busy||!taskEnabled||!taskForeground||loadingPage||ModalRoute.of(context)?.isCurrent!=true)return;
+   if(!ready||!mounted||busy||!taskEnabled||!taskForeground||libraryLocked.value||loadingPage||ModalRoute.of(context)?.isCurrent!=true)return;
    setState((){busy=true;cancel=false;});
    LibraryTask? task;
    try{
@@ -235,6 +274,64 @@ class _LibraryState extends State<Library> with WidgetsBindingObserver{
        else{await taskQueue.enqueue(parts[1],restart:parts[0]=='restart');}
      }catch(e){message('Task queue unavailable: '+e.runtimeType.toString());return;}
    }
+ }
+ void lockLibrary(){
+   if(activeLockVerifier==null||libraryLocked.value)return;
+   FocusManager.instance.primaryFocus?.unfocus();
+   libraryLocked.value=true;
+ }
+ void onLockChanged(){
+   if(!mounted)return;
+   if(libraryLocked.value){
+     cancel=true;again=false;taskEnabled=false;debounce?.cancel();
+     PaintingBinding.instance.imageCache.clear();
+     PaintingBinding.instance.imageCache.clearLiveImages();
+   }else if(ready){
+     seenVolumeIds.clear();
+     if(autoVolumes&&desktop)unawaited(pollVolumes());
+     if(auto&&mobile)unawaited(observe().then((_)=>scanLibrary(prompt:false)).catchError((Object e){debugPrint('Observer unavailable');}));
+   }
+   setState((){});
+ }
+ Future<void> configureLibraryLock()async{
+   if(!ready||busy||libraryLocked.value||!mounted)return;
+   final existing=activeLockVerifier,first=TextEditingController(),second=TextEditingController(),current=TextEditingController();
+   try{
+     final action=await showDialog<String>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Library viewing lock'),content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
+       const Text('Optional screen lock for this library. It hides the application interface on lock or backgrounding. It does not encrypt files, protect against local filesystem access, or guarantee OS task-switcher concealment. No password recovery.'),
+       if(existing!=null)TextField(controller:current,obscureText:true,autocorrect:false,enableSuggestions:false,decoration:const InputDecoration(labelText:'Current password')),
+       TextField(controller:first,obscureText:true,autocorrect:false,enableSuggestions:false,decoration:const InputDecoration(labelText:'New password (12+ characters)')),
+       TextField(controller:second,obscureText:true,autocorrect:false,enableSuggestions:false,decoration:const InputDecoration(labelText:'Confirm new password'))
+     ])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancel')),if(existing!=null)TextButton(onPressed:()=>Navigator.pop(ctx,'disable'),child:const Text('Disable')),FilledButton(onPressed:()=>Navigator.pop(ctx,'save'),child:const Text('Save'))]));
+     if(action==null||busy||!mounted||libraryLocked.value)return;
+     setState(()=>busy=true);
+     try{
+       if(existing!=null&&!await existing.matches(current.text)){message('Current password incorrect');return;}
+       if(libraryLocked.value)return;
+       if(action=='disable'){
+         await cat.db.delete('settings',where:'key=?',whereArgs:[libraryLockKey]);activeLockVerifier=null;message('Library viewing lock disabled');
+       }else{
+         if(!validLockPassword(first.text)||first.text!=second.text){message('Password length or confirmation invalid');return;}
+         final verifier=await LibraryLockVerifier.create(first.text);
+         if(libraryLocked.value)return;
+         await cat.setting(libraryLockKey,verifier.encode());activeLockVerifier=verifier;message('Library viewing lock enabled');
+       }
+     }finally{if(mounted)setState(()=>busy=false);}
+   }catch(e){message('Lock configuration failed: '+e.runtimeType.toString());}
+   finally{first.dispose();second.dispose();current.dispose();}
+ }
+ Future<void> cleanupPrivateStages()async{
+   if(!mounted||busy||libraryLocked.value)return;
+   try{
+     final home=await libraryHome(),stages=await stalePrivateStages(home);
+     if(!mounted||busy||libraryLocked.value)return;
+     if(stages.isEmpty){message('No marked temporary stages older than 24 hours');return;}
+     final ok=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Remove stale temporary plaintext?'),content:Text(stages.length.toString()+' marked OCR or encryption staging directories older than 24 hours. Close every other Mnemosyne instance first. This is ordinary file deletion, not forensic erasure. Backups and libraries are not selected.'),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Remove stale stages'))]));
+     if(ok!=true||!mounted||busy||libraryLocked.value)return;
+     setState(()=>busy=true);
+     try{final count=await removeStalePrivateStages(home,stages);message('Removed '+count.toString()+' marked temporary directories');}
+     finally{if(mounted)setState(()=>busy=false);}
+   }catch(e){message('Temporary cleanup failed: '+e.runtimeType.toString());}
  }
  Future<void> showPrivacyControls()async{
    if(busy||!mounted)return;
@@ -328,12 +425,14 @@ class _LibraryState extends State<Library> with WidgetsBindingObserver{
      ListTile(title:const Text('Create unencrypted backup folder'),onTap:()=>Navigator.pop(ctx,'backup')),
      ListTile(title:const Text('Restore trusted backup folder'),onTap:()=>Navigator.pop(ctx,'restore')),
      ListTile(title:const Text('Switch local library on next launch'),onTap:()=>Navigator.pop(ctx,'switch')),
+     ListTile(title:const Text('Remove stale temporary plaintext'),onTap:()=>Navigator.pop(ctx,'cleanup')),
      ListTile(title:const Text('Rebuild missing previews'),onTap:()=>Navigator.pop(ctx,'previews'))
    ])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Close'))]));
    if(action==null||busy||!mounted)return;
    if(action=='encrypt'||action=='decrypt'){await encryptedBackupTools(action=='decrypt');return;}
    if(action=='export'){await showExport();return;}
    if(action=='switch'){await chooseLibrary();return;}
+   if(action=='cleanup'){await cleanupPrivateStages();return;}
    if(action=='previews'){await rebuildPreviews();return;}
    try{
      final selected=await FilePicker.getDirectoryPath();
@@ -400,8 +499,8 @@ class _LibraryState extends State<Library> with WidgetsBindingObserver{
      }
    }
  }
- Future<void> runScan(Future<void> Function(void Function(bool) count) scan)async{if(busy||!mounted)return;setState((){busy=true;cancel=false;});int added=0,linked=0;scanErrors=0;final scanClock=Stopwatch()..start();var lastRefresh=0,lastStatus=0;void count(bool fresh){fresh?added++:linked++;final elapsed=scanClock.elapsedMilliseconds;if(elapsed-lastStatus>=200){lastStatus=elapsed;message('$added new · $linked already indexed');}if(elapsed-lastRefresh>=2000&&!loadingPage){lastRefresh=elapsed;unawaited(refresh());}}bool interrupted=false;try{await scan(count);}catch(e){interrupted=true;scanErrors++;debugPrint('Scan interrupted: $e');}finally{if(mounted){try{await refresh();}catch(e){interrupted=true;scanErrors++;debugPrint('Catalog refresh failed: $e');}if(mounted){setState(()=>busy=false);message((interrupted?'Interrupted':cancel?'Paused':scanErrors>0?'Finished with errors':'Finished')+': $added new · $linked known · $scanErrors scan errors');}}if(mounted&&again&&auto){again=false;unawaited(scanLibrary(prompt:false));}}}
- Future<void> scanLibrary({required bool prompt})async{if(!ready||!mobile)return;if(busy){if(auto)again=true;return;}try{final permission=prompt?await PhotoManager.requestPermissionExtend():await PhotoManager.getPermissionState(requestOption:const PermissionRequestOption());if(!permission.hasAccess){message('Photo access not granted.');return;}await runScan((count)async{final paths=await PhotoManager.getAssetPathList(type:RequestType.common,onlyAll:true);for(final album in paths){for(int page=0;!cancel;page++){final items=await album.getAssetListPaged(page:page,size:100);if(items.isEmpty)break;for(final asset in items){if(cancel)break;final source='gallery:'+asset.id,modified=asset.modifiedDateTime.millisecondsSinceEpoch;try{final f=await asset.originFile;if(f==null){scanErrors++;continue;}var title=asset.title??p.basename(f.path);if(asset.type==AssetType.video&&!isVideo(title)){final ext=p.extension(f.path);if(!isVideo('video'+ext)){scanErrors++;continue;}title+=ext;}count(await cat.ingest(f,name:title,source:source,modified:modified,date:asset.createDateTime.millisecondsSinceEpoch));}catch(e){scanErrors++;debugPrint('Asset import failed: $e');}}if(items.length<100)break;}}});}catch(e){message('Photo access error: $e');}}
+ Future<void> runScan(Future<void> Function(void Function(bool) count) scan)async{if(busy||!mounted||libraryLocked.value)return;setState((){busy=true;cancel=false;});int added=0,linked=0;scanErrors=0;final scanClock=Stopwatch()..start();var lastRefresh=0,lastStatus=0;void count(bool fresh){fresh?added++:linked++;final elapsed=scanClock.elapsedMilliseconds;if(elapsed-lastStatus>=200){lastStatus=elapsed;message('$added new · $linked already indexed');}if(elapsed-lastRefresh>=2000&&!loadingPage){lastRefresh=elapsed;unawaited(refresh());}}bool interrupted=false;try{await scan(count);}catch(e){interrupted=true;scanErrors++;debugPrint('Scan interrupted: $e');}finally{if(mounted){try{await refresh();}catch(e){interrupted=true;scanErrors++;debugPrint('Catalog refresh failed: $e');}if(mounted){setState(()=>busy=false);message((interrupted?'Interrupted':cancel?'Paused':scanErrors>0?'Finished with errors':'Finished')+': $added new · $linked known · $scanErrors scan errors');}}if(mounted&&again&&auto){again=false;unawaited(scanLibrary(prompt:false));}}}
+ Future<void> scanLibrary({required bool prompt})async{if(!ready||!mobile||libraryLocked.value)return;if(busy){if(auto)again=true;return;}try{final permission=prompt?await PhotoManager.requestPermissionExtend():await PhotoManager.getPermissionState(requestOption:const PermissionRequestOption());if(!permission.hasAccess){message('Photo access not granted.');return;}await runScan((count)async{final paths=await PhotoManager.getAssetPathList(type:RequestType.common,onlyAll:true);for(final album in paths){for(int page=0;!cancel;page++){final items=await album.getAssetListPaged(page:page,size:100);if(items.isEmpty)break;for(final asset in items){if(cancel)break;final source='gallery:'+asset.id,modified=asset.modifiedDateTime.millisecondsSinceEpoch;try{final f=await asset.originFile;if(f==null){scanErrors++;continue;}var title=asset.title??p.basename(f.path);if(asset.type==AssetType.video&&!isVideo(title)){final ext=p.extension(f.path);if(!isVideo('video'+ext)){scanErrors++;continue;}title+=ext;}count(await cat.ingest(f,name:title,source:source,modified:modified,date:asset.createDateTime.millisecondsSinceEpoch));}catch(e){scanErrors++;debugPrint('Asset import failed: $e');}}if(items.length<100)break;}}});}catch(e){message('Photo access error: $e');}}
  Future<void> pickFiles()async{try{final files=await FilePicker.pickFiles(allowMultiple:true,type:FileType.custom,allowedExtensions:['jpg','jpeg','png','gif','webp','heic','heif','avif','bmp','tif','tiff','dng','cr2','cr3','nef','arw','raf','orf','rw2',...videoExtensions]);if(files==null)return;await runScan((count)async{for(final f in files.files){if(cancel)break;if(f.path==null){scanErrors++;continue;}try{final file=File(f.path!);final m=(await file.lastModified()).millisecondsSinceEpoch;count(await cat.ingest(file,name:f.name,source:'file:'+file.path,modified:m,date:m));}catch(e){scanErrors++;debugPrint('File import failed: $e');}}});}catch(e){message('Picker unavailable: $e');}}
  Future<void> showTrackedSources()async{
    final sources=TrackedSources(cat);
@@ -956,7 +1055,7 @@ class _LibraryState extends State<Library> with WidgetsBindingObserver{
    try{
      engine=LocalOcr(languages:languages);
      await cat.setting('ocrLanguages',languages);
-     temp=await Directory.systemTemp.createTemp('mnemosyne-ocr-');
+     temp=await createPrivateStage(await libraryHome(),'ocr');
      while(mounted&&!cancel){
        final rows=await cat.pendingOcr(engine.source,after:cursor);
        if(rows.isEmpty)break;
@@ -1233,5 +1332,5 @@ class _LibraryState extends State<Library> with WidgetsBindingObserver{
  }
  Future<void> openPhoto(Map<String,Object?> item)async{final id=item['id'] as String,groups=await cat.members(id);String? primary=item['primary_album'] as String?;final tags=TextEditingController(text:item['tags'] as String);final originalFile=await cat.resolveOriginal(item);if(!mounted){tags.dispose();return;}await showDialog<void>(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,setLocal)=>AlertDialog(title:Text(item['name'] as String),content:SizedBox(width:500,child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[if(item['video_id']!=null)Column(children:[Image.file(File(cat.thumb(id)),height:180,fit:BoxFit.contain,errorBuilder:(_,__,___)=>const Icon(Icons.video_library_outlined,size:72)),Text(durationLabel(item['duration_ms'])),if(item['video_width']!=null&&item['video_height']!=null)Text(item['video_width'].toString()+' × '+item['video_height'].toString()),FilledButton.icon(onPressed:originalFile==null?null:()async{Navigator.pop(ctx);await playVideo(item);},icon:const Icon(Icons.play_arrow),label:const Text('Play video')),if(originalFile==null)const Text('Reconnect original source to play.')])else if(originalFile==null)Column(children:[Image.file(File(cat.thumb(id)),height:180,fit:BoxFit.contain,errorBuilder:(_,__,___)=>const Icon(Icons.image_not_supported_outlined)),const Text('Original unavailable or changed. Reconnect the source or rescan; cached preview may still be available.')])else Image.file(originalFile,height:220,fit:BoxFit.contain,cacheWidth:1000,errorBuilder:(_,__,___)=>const Text('Preview not supported; original is preserved.')),Text(item['bytes'].toString()+' bytes · SHA-256 '+id.substring(0,12)),if(item['captured']!=null)Text('Captured: '+item['captured'].toString()+(item['corrected_capture']!=null?' (catalog correction)':' (camera local time)')),if(item['corrected_gps']=='hide')const Text('GPS hidden in catalog; embedded GPS unchanged'),if(item['corrected_gps']=='set')const Text('GPS corrected in catalog'),if(item['make']!=null||item['model']!=null)Text('Camera: '+[item['make'],item['model']].whereType<String>().join(' ')),if(item['width']!=null&&item['height']!=null)Text(item['width'].toString()+' × '+item['height'].toString()+' · '+(item['format']?.toString()??'')),if(item['latitude']!=null&&item['longitude']!=null)Text('GPS: '+item['latitude'].toString()+', '+item['longitude'].toString()),if(item['screenshot']==1)const Text('Possible screenshot (filename match)'),TextField(controller:tags,decoration:const InputDecoration(labelText:'Tags')),const SizedBox(height:12),const Text('Virtual albums'),...albums.map((a){final aid=a['id'] as String;return CheckboxListTile(title:Text(a['name'] as String),value:groups.contains(aid),onChanged:(v)=>setLocal((){if(v==true){groups.add(aid);}else{groups.remove(aid);if(primary==aid)primary=null;}}));}),DropdownButton<String>(isExpanded:true,value:groups.contains(primary)?primary:'',items:[const DropdownMenuItem(value:'',child:Text('Automatic primary album')),...albums.where((a)=>groups.contains(a['id'])).map((a)=>DropdownMenuItem(value:a['id'] as String,child:Text(a['name'] as String)))],onChanged:(v)=>setLocal(()=>primary=v))]))),actions:[if(item['trashed']!=1)TextButton(onPressed:busy?null:()async{Navigator.pop(ctx);await editMetadata({id});},child:const Text('Metadata')),if(item['video_id']==null)TextButton(onPressed:()async{Navigator.pop(ctx);await reviewOcr(id);},child:const Text('Text')),if(item['video_id']==null)TextButton(onPressed:()async{Navigator.pop(ctx);await reviewContent(id);},child:const Text('Labels')),if(item['video_id']==null)TextButton(onPressed:()async{Navigator.pop(ctx);await editPhotoPeople(item);},child:const Text('People')),TextButton(onPressed:()async{await cat.flag(id,'favorite',item['favorite']!=1);if(ctx.mounted)Navigator.pop(ctx);},child:Text(item['favorite']==1?'Unfavorite':'Favorite')),TextButton(onPressed:()async{await cat.flag(id,'trashed',item['trashed']!=1);if(ctx.mounted)Navigator.pop(ctx);},child:Text(item['trashed']==1?'Restore':'Trash')),FilledButton(onPressed:()async{await cat.edit(id,groups,primary,tags.text);if(ctx.mounted)Navigator.pop(ctx);},child:const Text('Save'))])));tags.dispose();await refresh();}
  void select(String v){searchTimer?.cancel();setState((){view=v;resetPages();bulkSelected.clear();selecting=false;});refresh();}
- @override Widget build(BuildContext context){if(!ready)return Scaffold(body:Center(child:Text(status)));return Scaffold(appBar:AppBar(title:const Text('Mnemosyne'),actions:[IconButton(tooltip:'Build information',icon:const Icon(Icons.info_outline),onPressed:()=>showAboutDialog(context:context,applicationName:'Mnemosyne',applicationVersion:'0.4.6 · $buildChannel',children:[Text('Commit: $buildCommit'),Text('Catalog schema: ${Catalog.schema}')])) ,IconButton(tooltip:'Media sources',onPressed:busy?null:showTrackedSources,icon:const Icon(Icons.cloud_outlined)),IconButton(tooltip:'Maintenance queue',onPressed:busy?null:showTaskQueue,icon:const Icon(Icons.task_alt)),IconButton(tooltip:'Privacy controls',onPressed:busy?null:showPrivacyControls,icon:const Icon(Icons.privacy_tip_outlined)),IconButton(tooltip:'Backup and recovery',onPressed:busy?null:backupTools,icon:const Icon(Icons.backup_outlined)),IconButton(tooltip:'Scan history',onPressed:showScanHistory,icon:const Icon(Icons.history)),IconButton(tooltip:'Review visual duplicates',onPressed:showVisualReview,icon:const Icon(Icons.compare_outlined)),IconButton(tooltip:'People collections',onPressed:showPeople,icon:const Icon(Icons.people_outline)),IconButton(tooltip:'Smart collections',onPressed:showSmartCollections,icon:const Icon(Icons.auto_awesome_mosaic_outlined)),IconButton(tooltip:'New album',onPressed:addAlbum,icon:const Icon(Icons.create_new_folder_outlined)),PopupMenuButton<String>(enabled:!busy,onSelected:(v){if(v=='library')scanLibrary(prompt:true);if(v=='files')pickFiles();if(v=='folder')scanFolder();},itemBuilder:(_)=>[if(mobile)const PopupMenuItem(value:'library',child:Text('Scan device media')),const PopupMenuItem(value:'files',child:Text('Select media')),const PopupMenuItem(value:'folder',child:Text('Select folder / drive'))],icon:const Icon(Icons.add_photo_alternate_outlined))]),body:SafeArea(child:Column(children:[Padding(padding:const EdgeInsets.symmetric(horizontal:12),child:TextField(controller:search,decoration:InputDecoration(prefixIcon:const Icon(Icons.search),hintText:'Search text, people, tags; type:video',suffixIcon:IconButton(tooltip:'Search tools',onPressed:busy?null:showSearchTools,icon:const Icon(Icons.tune))),onChanged:searchChanged)),SizedBox(height:50,child:ListView(scrollDirection:Axis.horizontal,padding:const EdgeInsets.symmetric(horizontal:10),children:[for(final entry in {'all':'All media','images':'Photos','videos':'Videos','shorts':'Shorts (≤3 min)','long-videos':'Long videos','unknown-duration':'Unknown duration','favorites':'Favorites','unfiled':'Unfiled','trash':'Trash','ocr-all':'Recognized text',if(view.startsWith('ocr:'))view:view.substring(4),if(view.startsWith('content:'))view:view.substring(8),if(view.startsWith('person:'))view:'Person collection',if(view=='unassigned-faces')view:'Unnamed faces',if(view.startsWith('year:'))view:view.substring(5),if(view.startsWith('month:'))view:view.substring(6),if(view.startsWith('day:'))view:view.substring(4),if(view.startsWith('place:'))view:timelineLabel('place',view.substring(6)),if(view.startsWith('event:'))view:timelineLabel('event',view.substring(6)),if(view.startsWith('camera:'))view:view.substring(7),'screenshots':'Screenshots','located':'GPS photos',for(final a in albums)'album:'+a['id'].toString():a['name'] as String}.entries)Padding(padding:const EdgeInsets.only(right:6),child:ChoiceChip(label:Text(entry.value),selected:view==entry.key,onSelected:(_)=>select(entry.key)))])),if(desktop)SwitchListTile(dense:true,title:const Text('Automatically scan authorized drives'),subtitle:const Text('Only individually approved, identifiable drives'),value:autoVolumes,onChanged:busy?null:toggleVolumes),if(desktop)ListTile(dense:true,title:const Text('Connected drives'),trailing:const Icon(Icons.usb),onTap:busy?null:showVolumes),if(desktop)SwitchListTile(dense:true,title:const Text('Reference folder media in place'),subtitle:const Text('No extra original copy. Keep source connected to open full resolution.'),value:referenceFolders,onChanged:busy?null:(v)async{await cat.setting('referenceFolders',v?'1':'0');if(mounted)setState(()=>referenceFolders=v);}),if(mobile)SwitchListTile(dense:true,title:const Text('Automatically index device media'),subtitle:const Text('While active or when returning to Mnemosyne'),value:auto,onChanged:busy?null:toggleAuto),Padding(padding:const EdgeInsets.symmetric(horizontal:12),child:Row(children:[Expanded(child:Text(status,style:Theme.of(context).textTheme.bodySmall)),if(busy&&!bulkApplying)TextButton(onPressed:()=>cancel=true,child:const Text('Pause'))])),if(busy||loadingPage)const LinearProgressIndicator(),if(!busy)Wrap(spacing:6,alignment:WrapAlignment.center,children:[TextButton.icon(onPressed:loadingPage?null:()=>setState((){selecting=!selecting;if(!selecting)bulkSelected.clear();}),icon:Icon(selecting?Icons.close:Icons.check_box_outlined),label:Text(selecting?'Cancel selection':'Select media')),if(selecting)...[TextButton(onPressed:loadingPage?null:selectPage,child:const Text('Select page')),TextButton(onPressed:bulkSelected.isEmpty?null:()=>setState(()=>bulkSelected.clear()),child:const Text('Clear')),FilledButton(onPressed:bulkSelected.isEmpty||loadingPage?null:editSelected,child:Text('Organize '+bulkSelected.length.toString()))]]),Row(mainAxisAlignment:MainAxisAlignment.center,children:[IconButton(tooltip:'Previous page',onPressed:loadingPage||previousPages.isEmpty?null:previousPage,icon:const Icon(Icons.chevron_left)),Text('Page '+(previousPages.length+1).toString()),IconButton(tooltip:'Next page',onPressed:loadingPage||!hasNext?null:nextPage,icon:const Icon(Icons.chevron_right))]),Expanded(child:photos.isEmpty?const Center(child:Text('No media here. Use + to import.')):GridView.builder(padding:const EdgeInsets.all(10),gridDelegate:const SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent:155,crossAxisSpacing:6,mainAxisSpacing:6),itemCount:photos.length,itemBuilder:(context,i){final item=photos[i],id=item['id'] as String;return InkWell(onLongPress:busy||loadingPage?null:()=>toggleBulk(id),onTap:(){if(selecting){toggleBulk(id);}else if(!bulkApplying){openPhoto(item);}},child:Card(clipBehavior:Clip.antiAlias,margin:EdgeInsets.zero,child:Stack(fit:StackFit.expand,children:[Image.file(File(cat.thumb(id)),fit:BoxFit.cover,cacheWidth:320,errorBuilder:(_,__,___)=>Center(child:Icon(item['video_id']!=null?Icons.video_library_outlined:Icons.image_outlined))),if(item['video_id']!=null)Positioned(top:5,left:5,child:Container(color:Colors.black54,padding:const EdgeInsets.all(3),child:Text(durationLabel(item['duration_ms']),style:const TextStyle(fontSize:10)))),Align(alignment:Alignment.bottomCenter,child:Container(width:double.infinity,color:Colors.black54,padding:const EdgeInsets.all(5),child:Text(item['name'] as String,maxLines:1,overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:11)))),if(item['favorite']==1&&!selecting)const Positioned(top:5,right:5,child:Icon(Icons.star,color:Colors.amber)),if(selecting)Positioned(top:0,right:0,child:Checkbox(value:bulkSelected.contains(id),onChanged:busy||loadingPage?null:(_)=>toggleBulk(id)))])));} ))])));}
+ @override Widget build(BuildContext context){if(!ready)return Scaffold(body:Center(child:Text(status)));return Scaffold(appBar:AppBar(title:const Text('Mnemosyne'),actions:[IconButton(tooltip:'Build information',icon:const Icon(Icons.info_outline),onPressed:()=>showAboutDialog(context:context,applicationName:'Mnemosyne',applicationVersion:'0.4.7 · $buildChannel',children:[Text('Commit: $buildCommit'),Text('Catalog schema: ${Catalog.schema}')])) ,IconButton(tooltip:'Media sources',onPressed:busy?null:showTrackedSources,icon:const Icon(Icons.cloud_outlined)),IconButton(tooltip:'Maintenance queue',onPressed:busy?null:showTaskQueue,icon:const Icon(Icons.task_alt)),IconButton(tooltip:'Lock settings',onPressed:busy?null:configureLibraryLock,icon:const Icon(Icons.lock_person_outlined)),if(activeLockVerifier!=null)IconButton(tooltip:'Lock library',onPressed:lockLibrary,icon:const Icon(Icons.lock_outline)),IconButton(tooltip:'Privacy controls',onPressed:busy?null:showPrivacyControls,icon:const Icon(Icons.privacy_tip_outlined)),IconButton(tooltip:'Backup and recovery',onPressed:busy?null:backupTools,icon:const Icon(Icons.backup_outlined)),IconButton(tooltip:'Scan history',onPressed:showScanHistory,icon:const Icon(Icons.history)),IconButton(tooltip:'Review visual duplicates',onPressed:showVisualReview,icon:const Icon(Icons.compare_outlined)),IconButton(tooltip:'People collections',onPressed:showPeople,icon:const Icon(Icons.people_outline)),IconButton(tooltip:'Smart collections',onPressed:showSmartCollections,icon:const Icon(Icons.auto_awesome_mosaic_outlined)),IconButton(tooltip:'New album',onPressed:addAlbum,icon:const Icon(Icons.create_new_folder_outlined)),PopupMenuButton<String>(enabled:!busy,onSelected:(v){if(v=='library')scanLibrary(prompt:true);if(v=='files')pickFiles();if(v=='folder')scanFolder();},itemBuilder:(_)=>[if(mobile)const PopupMenuItem(value:'library',child:Text('Scan device media')),const PopupMenuItem(value:'files',child:Text('Select media')),const PopupMenuItem(value:'folder',child:Text('Select folder / drive'))],icon:const Icon(Icons.add_photo_alternate_outlined))]),body:SafeArea(child:Column(children:[Padding(padding:const EdgeInsets.symmetric(horizontal:12),child:TextField(controller:search,decoration:InputDecoration(prefixIcon:const Icon(Icons.search),hintText:'Search text, people, tags; type:video',suffixIcon:IconButton(tooltip:'Search tools',onPressed:busy?null:showSearchTools,icon:const Icon(Icons.tune))),onChanged:searchChanged)),SizedBox(height:50,child:ListView(scrollDirection:Axis.horizontal,padding:const EdgeInsets.symmetric(horizontal:10),children:[for(final entry in {'all':'All media','images':'Photos','videos':'Videos','shorts':'Shorts (≤3 min)','long-videos':'Long videos','unknown-duration':'Unknown duration','favorites':'Favorites','unfiled':'Unfiled','trash':'Trash','ocr-all':'Recognized text',if(view.startsWith('ocr:'))view:view.substring(4),if(view.startsWith('content:'))view:view.substring(8),if(view.startsWith('person:'))view:'Person collection',if(view=='unassigned-faces')view:'Unnamed faces',if(view.startsWith('year:'))view:view.substring(5),if(view.startsWith('month:'))view:view.substring(6),if(view.startsWith('day:'))view:view.substring(4),if(view.startsWith('place:'))view:timelineLabel('place',view.substring(6)),if(view.startsWith('event:'))view:timelineLabel('event',view.substring(6)),if(view.startsWith('camera:'))view:view.substring(7),'screenshots':'Screenshots','located':'GPS photos',for(final a in albums)'album:'+a['id'].toString():a['name'] as String}.entries)Padding(padding:const EdgeInsets.only(right:6),child:ChoiceChip(label:Text(entry.value),selected:view==entry.key,onSelected:(_)=>select(entry.key)))])),if(desktop)SwitchListTile(dense:true,title:const Text('Automatically scan authorized drives'),subtitle:const Text('Only individually approved, identifiable drives'),value:autoVolumes,onChanged:busy?null:toggleVolumes),if(desktop)ListTile(dense:true,title:const Text('Connected drives'),trailing:const Icon(Icons.usb),onTap:busy?null:showVolumes),if(desktop)SwitchListTile(dense:true,title:const Text('Reference folder media in place'),subtitle:const Text('No extra original copy. Keep source connected to open full resolution.'),value:referenceFolders,onChanged:busy?null:(v)async{await cat.setting('referenceFolders',v?'1':'0');if(mounted)setState(()=>referenceFolders=v);}),if(mobile)SwitchListTile(dense:true,title:const Text('Automatically index device media'),subtitle:const Text('While active or when returning to Mnemosyne'),value:auto,onChanged:busy?null:toggleAuto),Padding(padding:const EdgeInsets.symmetric(horizontal:12),child:Row(children:[Expanded(child:Text(status,style:Theme.of(context).textTheme.bodySmall)),if(busy&&!bulkApplying)TextButton(onPressed:()=>cancel=true,child:const Text('Pause'))])),if(busy||loadingPage)const LinearProgressIndicator(),if(!busy)Wrap(spacing:6,alignment:WrapAlignment.center,children:[TextButton.icon(onPressed:loadingPage?null:()=>setState((){selecting=!selecting;if(!selecting)bulkSelected.clear();}),icon:Icon(selecting?Icons.close:Icons.check_box_outlined),label:Text(selecting?'Cancel selection':'Select media')),if(selecting)...[TextButton(onPressed:loadingPage?null:selectPage,child:const Text('Select page')),TextButton(onPressed:bulkSelected.isEmpty?null:()=>setState(()=>bulkSelected.clear()),child:const Text('Clear')),FilledButton(onPressed:bulkSelected.isEmpty||loadingPage?null:editSelected,child:Text('Organize '+bulkSelected.length.toString()))]]),Row(mainAxisAlignment:MainAxisAlignment.center,children:[IconButton(tooltip:'Previous page',onPressed:loadingPage||previousPages.isEmpty?null:previousPage,icon:const Icon(Icons.chevron_left)),Text('Page '+(previousPages.length+1).toString()),IconButton(tooltip:'Next page',onPressed:loadingPage||!hasNext?null:nextPage,icon:const Icon(Icons.chevron_right))]),Expanded(child:photos.isEmpty?const Center(child:Text('No media here. Use + to import.')):GridView.builder(padding:const EdgeInsets.all(10),gridDelegate:const SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent:155,crossAxisSpacing:6,mainAxisSpacing:6),itemCount:photos.length,itemBuilder:(context,i){final item=photos[i],id=item['id'] as String;return InkWell(onLongPress:busy||loadingPage?null:()=>toggleBulk(id),onTap:(){if(selecting){toggleBulk(id);}else if(!bulkApplying){openPhoto(item);}},child:Card(clipBehavior:Clip.antiAlias,margin:EdgeInsets.zero,child:Stack(fit:StackFit.expand,children:[Image.file(File(cat.thumb(id)),fit:BoxFit.cover,cacheWidth:320,errorBuilder:(_,__,___)=>Center(child:Icon(item['video_id']!=null?Icons.video_library_outlined:Icons.image_outlined))),if(item['video_id']!=null)Positioned(top:5,left:5,child:Container(color:Colors.black54,padding:const EdgeInsets.all(3),child:Text(durationLabel(item['duration_ms']),style:const TextStyle(fontSize:10)))),Align(alignment:Alignment.bottomCenter,child:Container(width:double.infinity,color:Colors.black54,padding:const EdgeInsets.all(5),child:Text(item['name'] as String,maxLines:1,overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:11)))),if(item['favorite']==1&&!selecting)const Positioned(top:5,right:5,child:Icon(Icons.star,color:Colors.amber)),if(selecting)Positioned(top:0,right:0,child:Checkbox(value:bulkSelected.contains(id),onChanged:busy||loadingPage?null:(_)=>toggleBulk(id)))])));} ))])));}
 }

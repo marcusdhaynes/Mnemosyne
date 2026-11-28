@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import 'catalog.dart';
 import 'library_backup.dart';
 import 'library_location.dart';
+import 'private_stage.dart';
 
 const encryptedChunk=1024*1024;
 const encryptedIterations=600000;
@@ -144,7 +145,7 @@ Future<EncryptedBackupResult> createEncryptedLibraryBackup(Catalog catalog,Direc
   final base=await parent.resolveSymbolicLinks(),active=await catalog.root.resolveSymbolicLinks();
   if(base==active||p.isWithin(active,base))throw ArgumentError('Choose a destination outside the active library');
   final home=await libraryHome();await home.create(recursive:true);
-  final scratch=await home.createTemp('Mnemosyne-crypto-stage-');
+  final scratch=await createPrivateStage(home,'crypto');
   try{
     final plain=await createLibraryBackup(catalog,scratch,cancelled:cancelled,progress:progress);
     final target=File(p.join(base,'Mnemosyne-backup-'+libraryToken()+'.mnbak'));
@@ -154,7 +155,7 @@ Future<EncryptedBackupResult> createEncryptedLibraryBackup(Catalog catalog,Direc
 }
 Future<BackupResult> restoreEncryptedLibraryBackup(File source,Directory home,String password,{required bool Function() cancelled,required void Function(int,int) progress,void Function(int)? cryptoProgress})async{
   await home.create(recursive:true);
-  final scratch=await home.createTemp('Mnemosyne-crypto-stage-');
+  final scratch=await createPrivateStage(home,'crypto');
   try{
     final extracted=Directory(p.join(scratch.path,'extracted'));
     await decryptBackupFile(source,extracted,password,cancelled:cancelled,progress:cryptoProgress);
