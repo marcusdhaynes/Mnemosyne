@@ -24,11 +24,12 @@ Future<Uint8List?> makeThumb(String path,String expectedDigest) async {
   ui.Image? frame;
   try {
     final file=File(path);
-    if(await file.length()>maxThumbnailEncodedBytes)return null;
+    final length=await file.length();
+    if(length<=0||length>maxThumbnailEncodedBytes)return null;
     final handle=await file.open();
     final Uint8List bytes;
-    try{bytes=await handle.read(maxThumbnailEncodedBytes+1);}finally{await handle.close();}
-    if(bytes.isEmpty||bytes.length>maxThumbnailEncodedBytes||sha256.convert(bytes).toString()!=expectedDigest)return null;
+    try{bytes=await handle.read(length+1);}finally{await handle.close();}
+    if(bytes.length!=length||sha256.convert(bytes).toString()!=expectedDigest)return null;
     buffer=await ui.ImmutableBuffer.fromUint8List(bytes);
     descriptor=await ui.ImageDescriptor.encoded(buffer);
     final width=descriptor.width,height=descriptor.height;
