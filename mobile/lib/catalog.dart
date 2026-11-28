@@ -13,10 +13,10 @@ import 'video_metadata.dart';
 import 'video_preview.dart';
 import 'ocr_text.dart';
 import 'search_spec.dart';
+import 'library_location.dart';
 import 'package:flutter/foundation.dart';
 import 'package:image/image.dart' as im;
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart' as ffi;
 bool isPhoto(String name) => RegExp(r'\.(jpe?g|png|gif|webp|heic|heif|avif|bmp|tiff?|dng|cr2|cr3|nef|arw|raf|orf|rw2)$', caseSensitive:false).hasMatch(name);
@@ -61,7 +61,7 @@ class Catalog {
   bool searchAccelerated=false;
   int recoveryWarnings=0;
   Future<void> open({Directory? directory,DatabaseFactory? factory}) async {
-    root=directory??Directory(p.join((await getApplicationSupportDirectory()).path,'Iris'));
+    root=directory??await activeLibrary(await libraryHome());
     await root.create(recursive:true);
     for(final name in ['originals','thumbs']){await Directory(p.join(root.path,name)).create(recursive:true);}
     if(factory==null&&(Platform.isWindows||Platform.isLinux)){ffi.sqfliteFfiInit();factory=ffi.databaseFactoryFfi;}
@@ -244,6 +244,15 @@ class Catalog {
   }
   Future<void> clearOcr()async{await db.delete('photo_text');}
   Future<List<Map<String,Object?>>> ocrCollections()=>db.rawQuery("SELECT o.kind AS label,COUNT(*) AS count FROM photo_text o JOIN photos p ON p.id=o.photo WHERE p.trashed=0 AND o.hidden=0 AND o.kind<>'empty' GROUP BY o.kind ORDER BY o.kind");
+  Future<List<Map<String,Object?>>> pendingPreviews({String after='',int limit=100})=>db.query('photos',where:'id>? AND trashed=0',whereArgs:[after],orderBy:'id',limit:limit);
+  Future<bool> rebuildPreview(Map<String,Object?> item)async{
+    final id=item['id'] as String;
+    if(await File(thumb(id)).exists())return true;
+    final file=await resolveOriginal(item);
+    if(file==null)return false;
+    await _cacheThumb(file,id,item['bytes'] as int);
+    return File(thumb(id)).exists();
+  }
   Future<List<Map<String,Object?>>> pendingVideos({String after='',int limit=100})=>db.rawQuery('SELECT p.* FROM photos p JOIN video_info v ON v.photo=p.id WHERE p.id>? AND p.trashed=0 ORDER BY p.id LIMIT ?',[after,limit]);
   Future<bool> refreshVideo(Map<String,Object?> item) async {
     final original=await resolveOriginal(item);
