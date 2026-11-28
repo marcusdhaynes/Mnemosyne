@@ -1,0 +1,1 @@
+import {sha256} from './fingerprint.js';self.onmessage=async e=>{try{self.postMessage({id:await sha256(e.data)})}catch(error){self.postMessage({error:String(error)})}};

@@ -1,0 +1,4 @@
+import 'dart:io';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:iris/catalog.dart';
+void main(){test('recognizes camera formats',(){expect(isPhoto('photo.HEIC'),true);expect(isPhoto('photo.DNG'),true);expect(isPhoto('not.txt'),false);});test('primary is a valid membership',(){expect(choosePrimary(['a','b'],'b'),'b');expect(choosePrimary(['a'],'b'),'a');expect(choosePrimary([],null),null);});test('streamed exact byte digest',()async{final d=await Directory.systemTemp.createTemp();try{final a=await File(d.path+'/a').writeAsString('abc');final b=await File(d.path+'/b').writeAsString('abc');expect(await digestFile(a),await digestFile(b));expect(await digestFile(a),'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');}finally{await d.delete(recursive:true);}});}

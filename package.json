@@ -1,18 +1,1 @@
-{
-  "name": "mnemosyne",
-  "version": "0.2.0",
-  "private": true,
-  "type": "module",
-  "description": "Private, local-first, cross-platform photographic atelier",
-  "scripts": {
-    "dev": "node scripts/serve.mjs web",
-    "build": "node scripts/build.mjs",
-    "preview": "node scripts/serve.mjs dist",
-    "test": "node --test core/tests/*.test.mjs",
-    "check": "npm run test && npm run build",
-    "tauri": "tauri"
-  },
-  "devDependencies": {
-    "@tauri-apps/cli": "2.9.4"
-  }
-}
+{"name":"iris-photo-manager","version":"0.1.0","private":true,"type":"module","scripts":{"test":"node --test tests/core.test.js","start":"python3 -m http.server 8080 --directory web"}}

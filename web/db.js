@@ -1,46 +1,9 @@
-const DB_NAME='mnemosyne-library';const DB_VERSION=1;
-let dbPromise;
-export function database(){
-  if(!dbPromise)dbPromise=new Promise((resolve,reject)=>{
-    if(!('indexedDB' in window))return reject(new Error('IndexedDB unavailable in this browser'));
-    const request=indexedDB.open(DB_NAME,DB_VERSION);
-    request.onupgradeneeded=()=>{const db=request.result;
-      if(!db.objectStoreNames.contains('photos')){const p=db.createObjectStore('photos',{keyPath:'id'});p.createIndex('hash','hash',{unique:false});p.createIndex('takenAt','takenAt',{unique:false});}
-      if(!db.objectStoreNames.contains('media'))db.createObjectStore('media',{keyPath:'id'});
-      if(!db.objectStoreNames.contains('albums'))db.createObjectStore('albums',{keyPath:'id'});
-    };
-    request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);
-  });return dbPromise;
-}
-export async function all(store){const db=await database();return new Promise((resolve,reject)=>{const r=db.transaction(store,'readonly').objectStore(store).getAll();r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});}
-export async function get(store,key){const db=await database();return new Promise((resolve,reject)=>{const r=db.transaction(store,'readonly').objectStore(store).get(key);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});}
-export async function put(store,item){const db=await database();return new Promise((resolve,reject)=>{const tx=db.transaction(store,'readwrite');tx.objectStore(store).put(item);tx.oncomplete=()=>resolve(item);tx.onerror=()=>reject(tx.error);});}
-export async function remove(store,key){const db=await database();return new Promise((resolve,reject)=>{const tx=db.transaction(store,'readwrite');tx.objectStore(store).delete(key);tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);});}
-export async function savePhoto(photo,original,thumbnail){const db=await database();return new Promise((resolve,reject)=>{const tx=db.transaction(['photos','media'],'readwrite');tx.objectStore('photos').put(photo);tx.objectStore('media').put({id:photo.id,original,thumbnail});tx.oncomplete=()=>resolve(photo);tx.onerror=()=>reject(tx.error);});}
-export async function destroyPhoto(id){const db=await database();return new Promise((resolve,reject)=>{const tx=db.transaction(['photos','media'],'readwrite');tx.objectStore('photos').delete(id);tx.objectStore('media').delete(id);tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);});}
-
-/** One transaction per page rather than hundreds of sequential transactions. */
-export async function mediaBatch(ids){
-  const db=await database();if(!ids.length)return [];
-  return new Promise((resolve,reject)=>{
-    const tx=db.transaction('media','readonly'),store=tx.objectStore('media'),result=new Array(ids.length);
-    ids.forEach((id,i)=>{const req=store.get(id);req.onsuccess=()=>{result[i]=req.result;};});
-    tx.oncomplete=()=>resolve(result);tx.onerror=()=>reject(tx.error);
-  });
-}
-export async function savePhotoBatch(entries){
-  if(!entries.length)return;
-  const db=await database();return new Promise((resolve,reject)=>{
-    const tx=db.transaction(['photos','media'],'readwrite'),p=tx.objectStore('photos'),m=tx.objectStore('media');
-    for(const entry of entries){p.put(entry.photo);m.put({id:entry.photo.id,original:entry.original,thumbnail:entry.thumbnail});}
-    tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||new Error('Import transaction aborted'));
-  });
-}
-export async function putPhotoBatch(photos){
-  if(!photos.length)return;
-  const db=await database();return new Promise((resolve,reject)=>{
-    const tx=db.transaction('photos','readwrite'),store=tx.objectStore('photos');
-    for(const p of photos)store.put(p);
-    tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);
-  });
-}
+const req=r=>new Promise((resolve,reject)=>{r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)});const done=t=>new Promise((resolve,reject)=>{t.oncomplete=resolve;t.onabort=()=>reject(t.error||new Error('Transaction aborted'));t.onerror=()=>reject(t.error)});
+export async function openLibrary(){const r=indexedDB.open('iris-library-v1',1);r.onupgradeneeded=()=>{const d=r.result;d.createObjectStore('photos',{keyPath:'id'});d.createObjectStore('originals');d.createObjectStore('thumbs');d.createObjectStore('albums',{keyPath:'id'});d.createObjectStore('settings');};return req(r)}
+export async function all(db,store){return req(db.transaction(store).objectStore(store).getAll())}
+export async function get(db,store,key){return req(db.transaction(store).objectStore(store).get(key))}
+export async function put(db,store,value,key){const t=db.transaction(store,'readwrite'),p=done(t);if(key===undefined)t.objectStore(store).put(value);else t.objectStore(store).put(value,key);return p}
+export async function ingest(db,{id,file,source,thumb,date,dateSource}){const t=db.transaction(['photos','originals','thumbs'],'readwrite'),p=done(t);try{const s=t.objectStore('photos'),old=await req(s.get(id));if(old){const key=JSON.stringify(source);if(!old.sources.some(x=>JSON.stringify(x)===key)){old.sources.push(source);s.put(old)}await p;return false}const photo={id,name:file.name,size:file.size,type:file.type,date,dateSource,imported:Date.now(),sources:[source],albums:[],primary:null,tags:[],favorite:false,trashed:false};s.add(photo);t.objectStore('originals').add(file,id);if(thumb)t.objectStore('thumbs').add(thumb,id);await p;return true}catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}}
+export async function edit(db,id,patch){const t=db.transaction('photos','readwrite'),p=done(t);const s=t.objectStore('photos'),v=await req(s.get(id));if(v)s.put({...v,...patch});await p;return v!==undefined}
+export async function addMembership(db,ids,album){const t=db.transaction(['photos','albums'],'readwrite'),p=done(t);const a=await req(t.objectStore('albums').get(album));if(!a){t.abort();await p.catch(()=>{});throw Error('Album missing')}const s=t.objectStore('photos');for(const id of ids){const v=await req(s.get(id));if(v&&!v.trashed){v.albums=[...new Set([...v.albums,album])];v.primary??=album;s.put(v)}}await p}
+export async function purge(db,id){const t=db.transaction(['photos','originals','thumbs'],'readwrite'),p=done(t);const v=await req(t.objectStore('photos').get(id));if(v?.trashed)for(const s of ['photos','originals','thumbs'])t.objectStore(s).delete(id);await p;return !!v?.trashed}
