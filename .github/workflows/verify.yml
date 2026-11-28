@@ -54,6 +54,7 @@ jobs:
       - run: python tests/check_duplicate_inventory.py
       - run: python tests/check_android_namespace.py
       - run: python tests/check_metadata_override.py
+      - run: python tests/check_media_export.py
       - run: python tests/check_backup_snapshot.py
       - run: python tests/check_cluster_schema.py
       - run: python tests/check_content_schema.py
