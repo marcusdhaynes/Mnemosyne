@@ -4,6 +4,7 @@ import 'package:image/image.dart' as im;
 import 'package:iris/catalog.dart';
 import 'package:iris/volumes.dart';
 import 'package:iris/photo_metadata.dart';
+import 'package:iris/search_spec.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -23,6 +24,16 @@ void main(){
   Future<bool> reference(File f)=>cat.reference(f,name:p.basename(f.path),source:'file:'+f.path,modified:1,date:1);
   Future<bool> copy(File f)=>cat.ingest(f,name:p.basename(f.path),source:'file:'+f.path,modified:1,date:1);
   Future<List<Map<String,Object?>>> all()=>cat.photos('all','',100);
+  Future<void> dropSearchSchema()async{
+    final triggers=await cat.db.rawQuery("SELECT name FROM sqlite_master WHERE type='trigger' AND name GLOB 'search_*'");
+    for(final trigger in triggers){await cat.db.execute('DROP TRIGGER IF EXISTS '+(trigger['name'] as String));}
+    await cat.db.execute('DROP TABLE IF EXISTS search_fts');
+    await cat.db.execute('DROP TABLE IF EXISTS search_docs');
+    await cat.db.execute('DROP TABLE IF EXISTS search_dirty');
+    await cat.db.execute('DROP TABLE IF EXISTS saved_searches');
+    await cat.db.execute('DROP INDEX IF EXISTS photo_active_date');
+  }
+
   test('reference indexes without creating a managed original; duplicate paths are aliases',()async{
     expect(await reference(source),true);
     final other=await source.copy(p.join(dir.path,'same.jpg'));
@@ -124,7 +135,8 @@ void main(){
       await cat.setting('auto','1');
       final root=cat.root;
       // Reconstruct the prior additive schema using the unchanged base tables.
-      await cat.db.execute('DROP TABLE photo_text');
+      await dropSearchSchema();
+    await cat.db.execute('DROP TABLE photo_text');
     await cat.db.execute('DROP TABLE video_info');
     await cat.db.execute('DROP TABLE content_scans');
     await cat.db.execute('DROP TABLE content_suppressed');
@@ -237,6 +249,7 @@ void main(){
     final job=await cat.beginScan(dir.path,'copy');
     await cat.setScanState(job,'paused');
     final root=cat.root;
+    await dropSearchSchema();
     await cat.db.execute('DROP TABLE photo_text');
     await cat.db.execute('DROP TABLE video_info');
     await cat.db.execute('DROP TABLE content_scans');
@@ -284,6 +297,7 @@ void main(){
     final item=(await all()).single,id=item['id'] as String;
     await cat.flag(id,'favorite',true);
     final root=cat.root;
+    await dropSearchSchema();
     await cat.db.execute('DROP TABLE photo_text');
     await cat.db.execute('DROP TABLE video_info');
     await cat.db.execute('DROP TABLE content_scans');
@@ -357,6 +371,7 @@ void main(){
   test('schema 5 upgrades and visual index can be populated on existing photos',()async{
     await copy(source);
     final id=await digestFile(source),root=cat.root;
+    await dropSearchSchema();
     await cat.db.execute('DROP TABLE photo_text');
     await cat.db.execute('DROP TABLE video_info');
     await cat.db.execute('DROP TABLE content_scans');
@@ -438,6 +453,7 @@ void main(){
   test('schema 6 upgrade retains photo data and creates people collections',()async{
     await copy(source);
     final photo=await digestFile(source),root=cat.root;
+    await dropSearchSchema();
     await cat.db.execute('DROP TABLE photo_text');
     await cat.db.execute('DROP TABLE video_info');
     await cat.db.execute('DROP TABLE content_scans');
@@ -499,6 +515,7 @@ void main(){
     final photo=await digestFile(source),root=cat.root;
     final person=await cat.addPerson('Example');
     await cat.addManualFace(photo,person);
+    await dropSearchSchema();
     await cat.db.execute('DROP TABLE photo_text');
     await cat.db.execute('DROP TABLE video_info');
     await cat.db.execute('DROP TABLE content_scans');
@@ -569,6 +586,7 @@ void main(){
     final face=(await cat.facesFor(photo)).single['id'] as int;
     final model=List.filled(64,'c').join();
     await cat.storeEmbedding(face,model,List<double>.filled(128,0)..[0]=1);
+    await dropSearchSchema();
     await cat.db.execute('DROP TABLE photo_text');
     await cat.db.execute('DROP TABLE video_info');
     await cat.db.execute('DROP TABLE content_scans');
@@ -611,6 +629,7 @@ void main(){
   test('schema 9 upgrade preserves photos and exposes classification backfill',()async{
     await copy(source);
     final id=await digestFile(source),root=cat.root;
+    await dropSearchSchema();
     await cat.db.execute('DROP TABLE photo_text');
     await cat.db.execute('DROP TABLE video_info');
     await cat.db.execute('DROP TABLE content_scans');
@@ -649,6 +668,7 @@ void main(){
   test('schema 10 migration retains photo library and creates video catalog',()async{
     await copy(source);
     final id=await digestFile(source),root=cat.root;
+    await dropSearchSchema();
     await cat.db.execute('DROP TABLE photo_text');
     await cat.db.execute('DROP TABLE video_info');
     await cat.db.setVersion(10);
@@ -698,11 +718,56 @@ void main(){
   test('schema 11 migrates without altering media',()async{
     await copy(source);
     final id=await digestFile(source),root=cat.root;
+    await dropSearchSchema();
     await cat.db.execute('DROP TABLE photo_text');
     await cat.db.setVersion(11);
     await cat.db.close();cat=Catalog();await cat.open(directory:root,factory:databaseFactoryFfi);
     expect(await cat.db.getVersion(),Catalog.schema);
     expect((await all()).single['id'],id);
     expect(await cat.pendingOcr('test'),hasLength(1));
+  });
+
+  test('combined search and index invalidation preserve exact results and hidden OCR privacy',()async{
+    await copy(source);
+    final id=await digestFile(source);
+    await cat.storeOcr(id,'test','Invoice 001 amount due 250');
+    await cat.flag(id,'favorite',true);
+    expect(await cat.photos('all','type:photo favorite:true ocr:invoice "amount due"',10),hasLength(1));
+    expect(await cat.photos('all','type:video invoice',10),isEmpty);
+    if(cat.searchAccelerated){
+      while(await cat.fillSearchIndex()>0){}
+      expect(await cat.photos('all','invoice',10),hasLength(1));
+    }
+    await cat.hideOcr(id,true);
+    expect(await cat.photos('all','invoice',10),isEmpty);
+    await cat.hideOcr(id,false);
+    await cat.correctOcr(id,'Receipt total 300');
+    expect(await cat.photos('all','invoice',10),isEmpty);
+    expect(await cat.photos('all','receipt 300',10),hasLength(1));
+    final fast=cat.searchAccelerated;
+    cat.searchAccelerated=false;
+    expect(await cat.photos('all','receipt 300',10),hasLength(1));
+    cat.searchAccelerated=fast;
+  });
+  test('keyset pages avoid duplicates and saved searches persist',()async{
+    for(var i=0;i<5;i++){
+      final f=await File(p.join(dir.path,'page-$i.jpg')).writeAsString('photo $i');await copy(f);
+    }
+    final first=await cat.photos('all','',2);
+    final last=first.last;
+    final second=await cat.photos('all','',2,before:SearchCursor(last['search_time'] as String,last['id'] as String));
+    expect([...first,...second].map((r)=>r['id']).toSet(),hasLength(4));
+    final saved=await cat.saveSearch('Favorites','favorite:true type:photo','all');
+    final root=cat.root;await cat.db.close();cat=Catalog();await cat.open(directory:root,factory:databaseFactoryFfi);
+    expect((await cat.savedSearches()).single['query'],'favorite:true type:photo');
+    await cat.deleteSearch(saved);expect(await cat.savedSearches(),isEmpty);
+  });
+  test('schema 12 migrates to searchable catalog without losing photos',()async{
+    await copy(source);final id=await digestFile(source),root=cat.root;
+    await cat.storeOcr(id,'test','migration invoice');
+    await dropSearchSchema();await cat.db.setVersion(12);
+    await cat.db.close();cat=Catalog();await cat.open(directory:root,factory:databaseFactoryFfi);
+    expect(await cat.db.getVersion(),Catalog.schema);
+    expect(await cat.photos('all','migration',10),hasLength(1));
   });
 }
