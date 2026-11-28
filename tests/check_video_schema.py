@@ -2,10 +2,10 @@ from pathlib import Path
 import re
 import sqlite3
 source=(Path(__file__).resolve().parents[1]/'mobile/lib/catalog.dart').read_text()
-schema=source.split('Future<void> _videoSchema(DatabaseExecutor d) async {',1)[1].split('Future<void> _configure',1)[0]
+schema=source.split('Future<void> _videoSchema(DatabaseExecutor d) async {',1)[1].split('Future<void> _ocrSchema',1)[0]
 ddl=re.findall(r"await d\.execute\('([^'\n]+)'\);",schema)
 assert len(ddl)==2,ddl
-assert 'await _videoSchema(d);}' in source.split('Future<void> _create(',1)[1].split('String original(',1)[0]
+assert 'await _videoSchema(d);' in source.split('Future<void> _create(',1)[1].split('String original(',1)[0]
 db=sqlite3.connect(':memory:')
 db.execute('PRAGMA foreign_keys=ON')
 db.execute('CREATE TABLE photos(id TEXT PRIMARY KEY,trashed INTEGER DEFAULT 0)')
