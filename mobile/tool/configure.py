@@ -157,3 +157,16 @@ if config.exists():
   elif 'mnemosyne_ocr_classes' not in s:
    s+="\n// mnemosyne_ocr_classes\ndependencies {\n"+''.join("    implementation 'com.google.mlkit:text-recognition-"+script+":16.0.1'\n" for script in ('chinese','devanagari','japanese','korean'))+"}\n"
   gradle.write_text(s)
+
+# Linux package smoke observed SIGSEGV at shutdown after resizing, with
+# Impeller/OpenGLESDF and failed DRI3 acceleration under Xvfb. Test the
+# documented legacy renderer fallback on Linux only; retain strict exit checks.
+# https://docs.flutter.dev/perf/impeller
+runner=Path('linux/runner/my_application.cc')
+if runner.exists():
+ s=runner.read_text()
+ anchor='g_autoptr(FlDartProject) project = fl_dart_project_new();'
+ setting='fl_dart_project_set_enable_impeller(project, FALSE);'
+ if setting not in s:
+  if s.count(anchor)!=1: raise RuntimeError('Unexpected Linux runner template')
+  runner.write_text(s.replace(anchor,anchor+'\n  '+setting))

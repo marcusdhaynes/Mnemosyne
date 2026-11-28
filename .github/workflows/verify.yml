@@ -177,10 +177,20 @@ jobs:
           overwrite: true
       - name: Install Linux UI smoke test dependencies
         if: matrix.target == 'linux'
-        run: sudo apt-get update && sudo apt-get install -y xvfb xauth openbox xdotool scrot
+        run: sudo apt-get update && sudo apt-get install -y xvfb xauth openbox xdotool scrot gdb gsettings-desktop-schemas
       - name: Launch actual Linux release package and exercise album UI
         if: matrix.target == 'linux'
         run: xvfb-run -a -s '-screen 0 1280x900x24' python tool/linux_package_smoke.py --qualified qualified --output smoke-results
+      - name: Diagnose failed Linux package run with native backtraces
+        if: failure() && matrix.target == 'linux'
+        continue-on-error: true
+        env:
+          MNEMOSYNE_SMOKE_GDB: '1'
+        run: |
+          if [ -f qualified/manifest.json ]; then
+            xvfb-run -a -s '-screen 0 1280x900x24' python tool/linux_package_smoke.py --qualified qualified --output smoke-results/debug || true
+            find smoke-results/debug -name '*.log' -print -exec tail -n 160 {} \;
+          fi
       - name: Preserve Linux application launch evidence
         if: always() && matrix.target == 'linux'
         uses: actions/upload-artifact@v4

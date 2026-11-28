@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import signal
 import subprocess
 import tarfile
 import tempfile
@@ -28,11 +29,18 @@ def xdo(*args):
     return subprocess.check_output(['xdotool',*map(str,args)],text=True,stderr=subprocess.DEVNULL).strip()
 
 def window(pid):
-    try:
-        ids=xdo('search','--onlyvisible','--pid',pid).splitlines()
-        for wid in ids:
-            if xdo('getwindowname',wid):return wid
-    except subprocess.CalledProcessError:pass
+    # In diagnostic mode GDB is the parent of the actual application.
+    candidates=[pid]
+    if os.environ.get('MNEMOSYNE_SMOKE_GDB')=='1':
+        children=Path('/proc')/str(pid)/'task'/str(pid)/'children'
+        try:candidates.extend(int(p) for p in children.read_text().split())
+        except OSError:pass
+    for candidate in candidates:
+        try:
+            ids=xdo('search','--onlyvisible','--pid',candidate).splitlines()
+            for wid in ids:
+                if xdo('getwindowname',wid):return wid
+        except subprocess.CalledProcessError:pass
 
 def database(data):
     matches=list(data.rglob('catalog.db'))
@@ -71,7 +79,10 @@ def run(qualified,output):
                 log=output/f'launch-{phase}.log'
                 with log.open('wb') as stream:
                     started=time.monotonic()
-                    process=subprocess.Popen([str(exe)],cwd=exe.parent,env=env,stdout=stream,stderr=subprocess.STDOUT)
+                    args=[str(exe)]
+                    if os.environ.get('MNEMOSYNE_SMOKE_GDB')=='1':
+                        args=['gdb','--batch','--return-child-result','-ex','set pagination off','-ex','set startup-with-shell off','-ex','run','-ex','thread apply all bt','--args',str(exe)]
+                    process=subprocess.Popen(args,cwd=exe.parent,env=env,stdout=stream,stderr=subprocess.STDOUT,start_new_session=True)
                     wid=wait_for(lambda:window(process.pid),'visible application window',process)
                     db=wait_for(lambda:database(data),'initialized catalog',process)
                     elapsed=round((time.monotonic()-started)*1000)
@@ -89,21 +100,33 @@ def run(qualified,output):
                     xdo('key','Return')
                     wait_for(lambda:album in names(db),'album created through UI',process)
                     report['checks'].append({'name':f'create_album_ui_{phase}','status':'passed'})
+                    # Let the route dismissal and redraw finish before capturing
+                    # the settled screen. The real WM-close gate stays strict.
+                    time.sleep(1)
                     subprocess.run(['scrot','-o',str(output/f'launch-{phase}.png')],check=True)
                     xdo('key','--clearmodifiers','alt+F4')
-                    process.wait(timeout=20)
-                    if process.returncode!=0:raise RuntimeError(f'Unexpected exit {process.returncode}')
+                    process.wait(timeout=40 if os.environ.get('MNEMOSYNE_SMOKE_GDB')=='1' else 20)
+                    if process.returncode!=0:
+                        report['checks'].append({'name':f'close_{phase}','status':'failed','exit_code':process.returncode})
+                        raise RuntimeError(f'Unexpected exit {process.returncode}')
                     report['checks'].append({'name':f'close_{phase}','status':'passed'})
                     process=None
             with sqlite3.connect(db.resolve().as_uri()+'?mode=ro',uri=True) as conn:
                 assert conn.execute('PRAGMA quick_check').fetchone()==('ok',)
                 assert conn.execute('PRAGMA foreign_key_check').fetchall()==[]
             report['checks'].append({'name':'catalog_integrity','status':'passed'})
+        except Exception as error:
+            report['error']=str(error)
+            raise
         finally:
             if process is not None and process.poll() is None:
-                process.terminate()
+                try:os.killpg(process.pid,signal.SIGTERM)
+                except ProcessLookupError:pass
                 try:process.wait(timeout=5)
-                except subprocess.TimeoutExpired:process.kill();process.wait()
+                except subprocess.TimeoutExpired:
+                    try:os.killpg(process.pid,signal.SIGKILL)
+                    except ProcessLookupError:pass
+                    process.wait()
             wm.terminate()
             try:wm.wait(timeout=5)
             except subprocess.TimeoutExpired:wm.kill();wm.wait()
