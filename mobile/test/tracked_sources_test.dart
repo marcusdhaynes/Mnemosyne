@@ -55,7 +55,7 @@ void main(){
     await cat.ingest(file,name:'a.jpg',source:'fixture',modified:1,date:1);
     final root=cat.root;await cat.db.execute('DROP TABLE tracked_entries');await cat.db.execute('DROP TABLE tracked_sources');await cat.db.setVersion(14);
     await cat.db.close();cat=Catalog();await cat.open(directory:root,factory:databaseFactoryFfi);sources=TrackedSources(cat);
-    expect(await cat.db.getVersion(),15);expect(await cat.photos('all','',10),hasLength(1));expect(await sources.list(),isEmpty);
+    expect(await cat.db.getVersion(),Catalog.schema);expect(await cat.photos('all','',10),hasLength(1));expect(await sources.list(),isEmpty);
   });
   test('relative paths reject traversal and absolute paths',(){
     expect(validRelativeSourcePath('DCIM/a.jpg'),true);expect(validRelativeSourcePath('../a.jpg'),false);expect(validRelativeSourcePath('/a.jpg'),false);expect(validRelativeSourcePath('C:/a.jpg'),false);
