@@ -128,3 +128,13 @@ plugins.withId('org.jetbrains.kotlin.android') {
 }
 """
     gradle.write_text(s)
+
+# Temporary AGP 9 compatibility for pinned TensorFlow Lite 2.11.0 AARs
+# sharing org.tensorflow.lite. Remove after a verified dependency migration.
+# https://developer.android.com/build/releases/agp-9-0-0-release-notes
+if config.exists() and any(x['name']=='tflite_flutter' for x in packages):
+ props=Path('android/gradle.properties')
+ if props.exists():
+  s=props.read_text()
+  s=re.sub(r'(?m)^\s*android\.uniquePackageNames\s*=.*(?:\n|$)','',s)
+  props.write_text(s.rstrip()+'\n# Temporary TFLite namespace compatibility\nandroid.uniquePackageNames=false\n' if '# Temporary TFLite namespace compatibility' not in s else s.rstrip()+'\nandroid.uniquePackageNames=false\n')

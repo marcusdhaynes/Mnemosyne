@@ -66,6 +66,7 @@ jobs:
       - run: python tests/check_ocr_schema.py
       - run: python tests/check_search_schema.py
       - run: python tests/check_release_package.py
+      - run: python tests/check_release_set.py
       - run: pip install playwright && python -m playwright install --with-deps chromium
       - run: command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
       - run: |
@@ -141,9 +142,34 @@ jobs:
           name: mnemosyne-beta-${{ matrix.target }}-${{ github.sha }}
           path: mobile/qualified/
           if-no-files-found: error
+          overwrite: true
+  qualify-release:
+    needs: [web, native]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: mnemosyne-beta-*-${{ github.sha }}
+          path: native-artifacts
+          merge-multiple: false
+      - name: Validate all five native packages
+        run: |
+          VERSION="$(sed -n 's/^version: *//p' mobile/pubspec.yaml)"
+          python mobile/tool/verify_release.py --root native-artifacts --commit "$GITHUB_SHA" --version "$VERSION" --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" --output release-qualification.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-qualification-${{ github.sha }}
+          path: release-qualification.json
+          if-no-files-found: error
+          overwrite: true
   deploy:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    needs: [web, native]
+    needs: [qualify-release]
     runs-on: ubuntu-latest
     permissions:
       contents: read
