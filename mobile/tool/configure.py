@@ -104,3 +104,27 @@ if config.exists():
     cleaned=re.sub(r'(<manifest\b[^>]*?)\s+package\s*=\s*["\x27][A-Za-z_][A-Za-z0-9_.]*["\x27]',r'\1',ms,count=1)
     if cleaned!=ms: manifest.write_text(cleaned)
    if updated!=s: gradle.write_text(updated)
+
+# file_picker 11.0.3 on AGP 9 with legacy Kotlin: upstream issue #2200.
+# Read the actual Gradle flag, not only the AGP major version.
+if config.exists():
+ plugin=next((x for x in packages if x['name']=='file_picker'),None)
+ if plugin:
+  uri=urlparse(plugin['rootUri'])
+  root=Path(url2pathname(uri.path)) if uri.scheme=='file' else (config.parent/unquote(plugin['rootUri'])).resolve()
+  gradle=root/'android/build.gradle'
+  if gradle.exists():
+   s=gradle.read_text()
+   if 'mnemosyne_filepicker_kotlin' not in s:
+    anchor="if (!isAgp9OrAbove) {"
+    if anchor not in s: raise RuntimeError('Unexpected file_picker Gradle Kotlin condition')
+    s=s.replace(anchor,"if (!isAgp9OrAbove || !providers.gradleProperty('android.builtInKotlin').map { it.toBoolean() }.orElse(true).get()) {")
+    s+="""
+// mnemosyne_filepicker_kotlin: align Kotlin bytecode to Java 17.
+plugins.withId('org.jetbrains.kotlin.android') {
+    tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+        compilerOptions { jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17 }
+    }
+}
+"""
+    gradle.write_text(s)

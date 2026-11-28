@@ -12,7 +12,7 @@ db=sqlite3.connect(':memory:')
 db.execute('PRAGMA foreign_keys=ON')
 db.executescript("""
 CREATE TABLE photos(id TEXT PRIMARY KEY,name TEXT NOT NULL,tags TEXT NOT NULL DEFAULT '',date INTEGER NOT NULL,extension TEXT NOT NULL,trashed INTEGER DEFAULT 0,favorite INTEGER DEFAULT 0);
-CREATE TABLE photo_metadata(photo TEXT PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,make TEXT,model TEXT,format TEXT,captured TEXT);
+CREATE TABLE photo_metadata(photo TEXT PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,make TEXT,model TEXT,format TEXT,captured TEXT,width INTEGER,height INTEGER,orientation INTEGER,latitude REAL,longitude REAL,screenshot INTEGER);
 CREATE TABLE video_info(photo TEXT PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,container TEXT,duration_ms INTEGER);
 CREATE TABLE photo_text(photo TEXT PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,hidden INTEGER,search_text TEXT,kind TEXT);
 CREATE TABLE albums(id TEXT PRIMARY KEY,name TEXT);
@@ -34,7 +34,7 @@ for table in ['photo_metadata','video_info','photo_text','memberships','faces','
 
 count=50000 if '--benchmark' in sys.argv else 1000
 db.executemany('INSERT INTO photos(id,name,tags,date,extension) VALUES(?,?,?,?,?)',((f'{i:08d}',f'IMG_{i:06d}.jpg','holiday summer' if i%3==0 else 'family',1700000000000+i*1000,'.jpg') for i in range(count)))
-db.executemany('INSERT INTO photo_metadata VALUES(?,?,?,?,?)',((f'{i:08d}','Canon','R6','JPEG',None) for i in range(0,count,2)))
+db.executemany('INSERT INTO photo_metadata(photo,make,model,format,captured) VALUES(?,?,?,?,?)',((f'{i:08d}','Canon','R6','JPEG',None) for i in range(0,count,2)))
 db.executemany('INSERT INTO photo_text VALUES(?,?,?,?)',((f'{i:08d}',0,'invoice zirconium 250' if i%1000==0 else 'ordinary document with text','invoice') for i in range(0,count,5)))
 db.executescript("""
 INSERT INTO albums VALUES('a','Archive');
@@ -48,7 +48,7 @@ candidate=re.search(r"where\.add\('(p\.id IN \(SELECT d\.photo FROM search_fts[^
 timeline=re.search(r'const timeline="([^"\n]+)";',source).group(1)
 exact_line=next(line.strip() for line in source.splitlines() if 'where.add("(instr(lower(p.name)' in line)
 exact=exact_line.split('where.add("',1)[1].rsplit('");',1)[0].replace('"+timeline+"',timeline)
-base='SELECT p.id,'+timeline+' AS search_time FROM photos p LEFT JOIN photo_metadata m ON m.photo=p.id LEFT JOIN video_info v ON v.photo=p.id LEFT JOIN photo_text o ON o.photo=p.id WHERE p.trashed=0 AND '
+base='SELECT p.id,'+timeline+' AS search_time FROM photos p LEFT JOIN effective_metadata m ON m.photo=p.id LEFT JOIN video_info v ON v.photo=p.id LEFT JOIN photo_text o ON o.photo=p.id WHERE p.trashed=0 AND '
 end=' ORDER BY '+timeline+' DESC,p.id DESC LIMIT ?'
 def query(term,accelerated=True,limit=121):
     return db.execute(base+(candidate+' AND ' if accelerated else '')+exact+end,([f'"{term.lower()}"'] if accelerated else [])+[term]*7+[limit]).fetchall()

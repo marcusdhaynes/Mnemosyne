@@ -25,6 +25,8 @@ void main(){
   Future<bool> copy(File f)=>cat.ingest(f,name:p.basename(f.path),source:'file:'+f.path,modified:1,date:1);
   Future<List<Map<String,Object?>>> all()=>cat.photos('all','',100);
   Future<void> dropSearchSchema()async{
+    await cat.db.execute('DROP VIEW IF EXISTS effective_metadata');
+    await cat.db.execute('DROP TABLE IF EXISTS metadata_overrides');
     await cat.db.execute('DROP TABLE IF EXISTS tracked_entries');
     await cat.db.execute('DROP TABLE IF EXISTS tracked_sources');
     final triggers=await cat.db.rawQuery("SELECT name FROM sqlite_master WHERE type='trigger' AND name GLOB 'search_*'");
