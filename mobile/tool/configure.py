@@ -51,3 +51,30 @@ for p in [Path('android/app/build.gradle'),Path('android/app/build.gradle.kts')]
   s=p.read_text()
   s=re.sub(r'(minSdk(?:Version)?\s*(?:=\s*)?)flutter.minSdkVersion',r'\g<1>23',s)
   p.write_text(s)
+
+# Align TensorFlow Lite 0.11.0 Java bytecode with Flutter's Kotlin JVM 17.
+# Only patch the resolved, pinned plugin, not global Gradle validation.
+import json
+from urllib.parse import urlparse, unquote
+from urllib.request import url2pathname
+config=Path('.dart_tool/package_config.json')
+if config.exists():
+ packages=json.loads(config.read_text())['packages']
+ plugin=next((x for x in packages if x['name']=='tflite_flutter'),None)
+ if plugin:
+  uri=urlparse(plugin['rootUri'])
+  root=Path(url2pathname(uri.path)) if uri.scheme=='file' else (config.parent/unquote(plugin['rootUri'])).resolve()
+  gradle=root/'android/build.gradle'
+  if gradle.exists():
+   s=gradle.read_text()
+   if 'mnemosyne_jvm17' not in s:
+    s += '''
+// mnemosyne_jvm17: align Java with Flutter's Kotlin target.
+android {
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+'''
+    gradle.write_text(s)

@@ -51,6 +51,7 @@ jobs:
       - run: python tests/check_video_schema.py
       - run: python tests/check_ocr_schema.py
       - run: python tests/check_search_schema.py
+      - run: python tests/check_release_package.py
       - run: pip install playwright && python -m playwright install --with-deps chromium
       - run: |
           python -m http.server 8765 --directory web &
@@ -103,15 +104,12 @@ jobs:
         run: flutter build ios --release --no-codesign --dart-define=BUILD_SHA=$GITHUB_SHA --dart-define=BUILD_CHANNEL=beta
       - if: matrix.target != 'ios'
         run: flutter build ${{ matrix.target }} --release --dart-define=BUILD_SHA=$GITHUB_SHA --dart-define=BUILD_CHANNEL=beta
+      - name: Package native build and SHA-256 manifest
+        run: python tool/qualify.py --target ${{ matrix.target }} --output qualified
       - uses: actions/upload-artifact@v4
         with:
           name: mnemosyne-beta-${{ matrix.target }}-${{ github.sha }}
-          path: |
-            mobile/build/app/outputs/flutter-apk/*.apk
-            mobile/build/ios/iphoneos/*.app
-            mobile/build/macos/Build/Products/Release/*.app
-            mobile/build/windows/x64/runner/Release/
-            mobile/build/linux/x64/release/bundle/
+          path: mobile/qualified/
           if-no-files-found: error
   deploy:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
