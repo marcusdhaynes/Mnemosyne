@@ -15,6 +15,7 @@ import 'ocr_text.dart';
 import 'search_spec.dart';
 import 'library_location.dart';
 import 'timeline.dart';
+import 'album_rules.dart';
 import 'package:flutter/foundation.dart';
 import 'package:image/image.dart' as im;
 import 'package:path/path.dart' as p;
@@ -187,10 +188,12 @@ class Catalog {
   String _extension(String name)=>p.extension(name).toLowerCase().replaceAll(RegExp(r'[^a-z0-9.]'),'');
   Future<void> _attach(DatabaseExecutor t,Map<String,Object?> row,{String? reference}) async {
     final id=row['id'] as String;
+    final isNew=(await t.query('photos',columns:['id'],where:'id=?',whereArgs:[id],limit:1)).isEmpty;
     await t.insert('photos',{'id':id,'name':row['name'],'bytes':row['bytes'],'date':row['date'],'extension':row['extension']},conflictAlgorithm:ConflictAlgorithm.ignore);
     if(isVideo(row['extension'].toString()))await t.insert('video_info',{'photo':id},conflictAlgorithm:ConflictAlgorithm.ignore);
     await t.insert('sources',{'source':row['source'],'photo':id,'modified':row['modified']},conflictAlgorithm:ConflictAlgorithm.replace);
     if(reference!=null){await t.insert('external_refs',{'path':reference,'photo':id},conflictAlgorithm:ConflictAlgorithm.replace);}
+    if(isNew)await applyAutomaticAlbumRules(t,id);
   }
   Future<void> storeContentLabels(String photo,String source,Map<String,double> raw) async {
     if(![rulesSource,modelSource].contains(source))throw ArgumentError('Unknown content source');
