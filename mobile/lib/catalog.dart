@@ -14,7 +14,7 @@ String? choosePrimary(List<String> members,String? requested) => members.contain
 Uint8List? makeThumb(String path) { try { final original=im.decodeImage(File(path).readAsBytesSync()); if(original==null)return null; final fixed=im.bakeOrientation(original); final factor=min(1.0,320/max(fixed.width,fixed.height)); final thumb=im.copyResize(fixed,width:max(1,(fixed.width*factor).round()),height:max(1,(fixed.height*factor).round()));return Uint8List.fromList(im.encodeJpg(thumb,quality:75)); } catch (_) { return null; } }
 class Catalog {
   late final Database db; late final Directory root; bool _ingesting=false;
-  static const schema=2;
+  static const schema=3;
   int recoveryWarnings=0;
   Future<void> open({Directory? directory,DatabaseFactory? factory}) async {
     root=directory??Directory(p.join((await getApplicationSupportDirectory()).path,'Iris'));
@@ -24,15 +24,21 @@ class Catalog {
     final path=p.join(root.path,'catalog.db');
     db=factory!=null?await factory.openDatabase(path,options:OpenDatabaseOptions(version:schema,onConfigure:_configure,onCreate:_create,onUpgrade:_upgrade)):await openDatabase(path,version:schema,onConfigure:_configure,onCreate:_create,onUpgrade:_upgrade);
     await recoverPending();
+    await db.update('scan_jobs',{'state':'interrupted'},where:'state=?',whereArgs:['running']);
   }
-  Future<void> _upgrade(Database d,int old,int next) async {if(old<2)await _storageSchema(d);}
+  Future<void> _upgrade(Database d,int old,int next) async {if(old<2)await _storageSchema(d);if(old<3)await _scanSchema(d);}
   Future<void> _storageSchema(DatabaseExecutor d) async {
     await d.execute('CREATE TABLE IF NOT EXISTS external_refs(path TEXT PRIMARY KEY,photo TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE)');
     await d.execute('CREATE INDEX IF NOT EXISTS external_refs_photo ON external_refs(photo)');
     await d.execute('CREATE TABLE IF NOT EXISTS pending_imports(job TEXT PRIMARY KEY,id TEXT NOT NULL,name TEXT NOT NULL,bytes INTEGER NOT NULL,date INTEGER NOT NULL,extension TEXT NOT NULL,source TEXT NOT NULL,modified INTEGER NOT NULL)');
   }
+  Future<void> _scanSchema(DatabaseExecutor d) async {
+    await d.execute("CREATE TABLE IF NOT EXISTS scan_jobs(id INTEGER PRIMARY KEY AUTOINCREMENT,root TEXT NOT NULL,mode TEXT NOT NULL,state TEXT NOT NULL,created INTEGER NOT NULL,updated INTEGER NOT NULL,added INTEGER DEFAULT 0,linked INTEGER DEFAULT 0,errors INTEGER DEFAULT 0)");
+    await d.execute('CREATE TABLE IF NOT EXISTS scan_entries(job INTEGER NOT NULL REFERENCES scan_jobs(id) ON DELETE CASCADE,path TEXT NOT NULL,size INTEGER NOT NULL,modified INTEGER NOT NULL,changed INTEGER NOT NULL,PRIMARY KEY(job,path))');
+    await d.execute('CREATE INDEX IF NOT EXISTS scan_jobs_state ON scan_jobs(state,updated)');
+  }
   Future<void> _configure(Database d) async {await d.execute('PRAGMA foreign_keys=ON');}
-  Future<void> _create(Database d,int v) async {await d.execute('CREATE TABLE photos(id TEXT PRIMARY KEY,name TEXT NOT NULL,bytes INTEGER NOT NULL,date INTEGER NOT NULL,extension TEXT NOT NULL,favorite INTEGER DEFAULT 0,trashed INTEGER DEFAULT 0,tags TEXT DEFAULT \'\',primary_album TEXT)');await d.execute('CREATE TABLE albums(id TEXT PRIMARY KEY,name TEXT UNIQUE COLLATE NOCASE NOT NULL)');await d.execute('CREATE TABLE memberships(photo TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,album TEXT NOT NULL REFERENCES albums(id) ON DELETE CASCADE,PRIMARY KEY(photo,album))');await d.execute('CREATE INDEX membership_album ON memberships(album,photo)');await d.execute('CREATE TABLE sources(source TEXT PRIMARY KEY,photo TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,modified INTEGER NOT NULL)');await d.execute('CREATE INDEX photo_date ON photos(date DESC)');await d.execute('CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)');await _storageSchema(d);}
+  Future<void> _create(Database d,int v) async {await d.execute('CREATE TABLE photos(id TEXT PRIMARY KEY,name TEXT NOT NULL,bytes INTEGER NOT NULL,date INTEGER NOT NULL,extension TEXT NOT NULL,favorite INTEGER DEFAULT 0,trashed INTEGER DEFAULT 0,tags TEXT DEFAULT \'\',primary_album TEXT)');await d.execute('CREATE TABLE albums(id TEXT PRIMARY KEY,name TEXT UNIQUE COLLATE NOCASE NOT NULL)');await d.execute('CREATE TABLE memberships(photo TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,album TEXT NOT NULL REFERENCES albums(id) ON DELETE CASCADE,PRIMARY KEY(photo,album))');await d.execute('CREATE INDEX membership_album ON memberships(album,photo)');await d.execute('CREATE TABLE sources(source TEXT PRIMARY KEY,photo TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,modified INTEGER NOT NULL)');await d.execute('CREATE INDEX photo_date ON photos(date DESC)');await d.execute('CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)');await _storageSchema(d);await _scanSchema(d);}
   String original(Map<String,Object?> photo)=>p.join(root.path,'originals',photo['id'].toString()+photo['extension'].toString());
   String thumb(String id)=>p.join(root.path,'thumbs',id+'.jpg');
   Future<bool> known(String source,int modified) async {final r=await db.rawQuery('SELECT photos.id,photos.extension FROM sources JOIN photos ON photos.id=sources.photo WHERE source=? AND modified=?',[source,modified]);return r.isNotEmpty&&await File(original(r.first)).exists();}
@@ -78,37 +84,7 @@ class Catalog {
   File _destination(Map<String,Object?> row)=>File(p.join(root.path,'originals',row['id'].toString()+row['extension'].toString()));
   Future<void> _finishPending(Map<String,Object?> row) async {
     final job=row['job'] as String,id=row['id'] as String;
-    if(!RegExp(r'^[0-9]+
-  Future<List<Map<String,Object?>>> albums()=>db.query('albums',orderBy:'name COLLATE NOCASE');
-  Future<void> addAlbum(String name) async {name=name.trim();if(name.isEmpty)throw ArgumentError('Empty name');await db.insert('albums',{'id':DateTime.now().microsecondsSinceEpoch.toString(),'name':name});}
-  Future<List<Map<String,Object?>>> photos(String view,String q,int limit) async {final args=<Object?>[];final where=<String>[view=='trash'?'p.trashed=1':'p.trashed=0'];if(view=='favorites')where.add('p.favorite=1');if(view=='unfiled')where.add('NOT EXISTS (SELECT 1 FROM memberships m WHERE m.photo=p.id)');if(view.startsWith('album:')){where.add('EXISTS (SELECT 1 FROM memberships m WHERE m.photo=p.id AND m.album=?)');args.add(view.substring(6));}if(q.isNotEmpty){where.add('(instr(lower(p.name),lower(?))>0 OR instr(lower(p.tags),lower(?))>0 OR EXISTS (SELECT 1 FROM memberships m JOIN albums a ON a.id=m.album WHERE m.photo=p.id AND instr(lower(a.name),lower(?))>0))');args.addAll([q,q,q]);}args.add(limit);return db.rawQuery('SELECT p.* FROM photos p WHERE '+where.join(' AND ')+' ORDER BY p.date DESC LIMIT ?',args);}
-  Future<List<String>> members(String id)async=>(await db.query('memberships',where:'photo=?',whereArgs:[id])).map((x)=>x['album'] as String).toList();
-  Future<void> edit(String id,List<String> groups,String? primary,String tags)async{await db.transaction((t)async{await t.delete('memberships',where:'photo=?',whereArgs:[id]);for(final group in groups.toSet()){await t.insert('memberships',{'photo':id,'album':group});}await t.update('photos',{'primary_album':choosePrimary(groups,primary),'tags':tags},where:'id=?',whereArgs:[id]);});}
-  Future<void> flag(String id,String field,bool value)async{if(!['favorite','trashed'].contains(field))throw ArgumentError('Invalid field');await db.update('photos',{field:value?1:0},where:'id=?',whereArgs:[id]);}
-  Future<void> setting(String key,String value)async{await db.insert('settings',{'key':key,'value':value},conflictAlgorithm:ConflictAlgorithm.replace);}
-  Future<String?> readSetting(String key)async{final rows=await db.query('settings',where:'key=?',whereArgs:[key]);return rows.isEmpty?null:rows.first['value'] as String;}
-}
-).hasMatch(job)||!RegExp(r'^[0-9a-f]{64}
-  Future<List<Map<String,Object?>>> albums()=>db.query('albums',orderBy:'name COLLATE NOCASE');
-  Future<void> addAlbum(String name) async {name=name.trim();if(name.isEmpty)throw ArgumentError('Empty name');await db.insert('albums',{'id':DateTime.now().microsecondsSinceEpoch.toString(),'name':name});}
-  Future<List<Map<String,Object?>>> photos(String view,String q,int limit) async {final args=<Object?>[];final where=<String>[view=='trash'?'p.trashed=1':'p.trashed=0'];if(view=='favorites')where.add('p.favorite=1');if(view=='unfiled')where.add('NOT EXISTS (SELECT 1 FROM memberships m WHERE m.photo=p.id)');if(view.startsWith('album:')){where.add('EXISTS (SELECT 1 FROM memberships m WHERE m.photo=p.id AND m.album=?)');args.add(view.substring(6));}if(q.isNotEmpty){where.add('(instr(lower(p.name),lower(?))>0 OR instr(lower(p.tags),lower(?))>0 OR EXISTS (SELECT 1 FROM memberships m JOIN albums a ON a.id=m.album WHERE m.photo=p.id AND instr(lower(a.name),lower(?))>0))');args.addAll([q,q,q]);}args.add(limit);return db.rawQuery('SELECT p.* FROM photos p WHERE '+where.join(' AND ')+' ORDER BY p.date DESC LIMIT ?',args);}
-  Future<List<String>> members(String id)async=>(await db.query('memberships',where:'photo=?',whereArgs:[id])).map((x)=>x['album'] as String).toList();
-  Future<void> edit(String id,List<String> groups,String? primary,String tags)async{await db.transaction((t)async{await t.delete('memberships',where:'photo=?',whereArgs:[id]);for(final group in groups.toSet()){await t.insert('memberships',{'photo':id,'album':group});}await t.update('photos',{'primary_album':choosePrimary(groups,primary),'tags':tags},where:'id=?',whereArgs:[id]);});}
-  Future<void> flag(String id,String field,bool value)async{if(!['favorite','trashed'].contains(field))throw ArgumentError('Invalid field');await db.update('photos',{field:value?1:0},where:'id=?',whereArgs:[id]);}
-  Future<void> setting(String key,String value)async{await db.insert('settings',{'key':key,'value':value},conflictAlgorithm:ConflictAlgorithm.replace);}
-  Future<String?> readSetting(String key)async{final rows=await db.query('settings',where:'key=?',whereArgs:[key]);return rows.isEmpty?null:rows.first['value'] as String;}
-}
-).hasMatch(id)||!RegExp(r'^(\.[a-z0-9]+)?
-  Future<List<Map<String,Object?>>> albums()=>db.query('albums',orderBy:'name COLLATE NOCASE');
-  Future<void> addAlbum(String name) async {name=name.trim();if(name.isEmpty)throw ArgumentError('Empty name');await db.insert('albums',{'id':DateTime.now().microsecondsSinceEpoch.toString(),'name':name});}
-  Future<List<Map<String,Object?>>> photos(String view,String q,int limit) async {final args=<Object?>[];final where=<String>[view=='trash'?'p.trashed=1':'p.trashed=0'];if(view=='favorites')where.add('p.favorite=1');if(view=='unfiled')where.add('NOT EXISTS (SELECT 1 FROM memberships m WHERE m.photo=p.id)');if(view.startsWith('album:')){where.add('EXISTS (SELECT 1 FROM memberships m WHERE m.photo=p.id AND m.album=?)');args.add(view.substring(6));}if(q.isNotEmpty){where.add('(instr(lower(p.name),lower(?))>0 OR instr(lower(p.tags),lower(?))>0 OR EXISTS (SELECT 1 FROM memberships m JOIN albums a ON a.id=m.album WHERE m.photo=p.id AND instr(lower(a.name),lower(?))>0))');args.addAll([q,q,q]);}args.add(limit);return db.rawQuery('SELECT p.* FROM photos p WHERE '+where.join(' AND ')+' ORDER BY p.date DESC LIMIT ?',args);}
-  Future<List<String>> members(String id)async=>(await db.query('memberships',where:'photo=?',whereArgs:[id])).map((x)=>x['album'] as String).toList();
-  Future<void> edit(String id,List<String> groups,String? primary,String tags)async{await db.transaction((t)async{await t.delete('memberships',where:'photo=?',whereArgs:[id]);for(final group in groups.toSet()){await t.insert('memberships',{'photo':id,'album':group});}await t.update('photos',{'primary_album':choosePrimary(groups,primary),'tags':tags},where:'id=?',whereArgs:[id]);});}
-  Future<void> flag(String id,String field,bool value)async{if(!['favorite','trashed'].contains(field))throw ArgumentError('Invalid field');await db.update('photos',{field:value?1:0},where:'id=?',whereArgs:[id]);}
-  Future<void> setting(String key,String value)async{await db.insert('settings',{'key':key,'value':value},conflictAlgorithm:ConflictAlgorithm.replace);}
-  Future<String?> readSetting(String key)async{final rows=await db.query('settings',where:'key=?',whereArgs:[key]);return rows.isEmpty?null:rows.first['value'] as String;}
-}
-).hasMatch(row['extension'] as String))throw StateError('Invalid import journal');
+    if(!RegExp(r'^[0-9]+$').hasMatch(job)||!RegExp(r'^[0-9a-f]{64}$').hasMatch(id)||!RegExp(r'^(\.[a-z0-9]+)?$').hasMatch(row['extension'] as String))throw StateError('Invalid import journal');
     final stage=_stage(job),dest=_destination(row);
     if(await dest.exists()){
       if(await digestFile(dest)!=id)throw StateError('Managed original failed verification; retained');
@@ -154,6 +130,27 @@ class Catalog {
     }finally{
       try{if(!journaled&&staged!=null&&await staged.exists())await staged.delete();}finally{_ingesting=false;}
     }
+  }
+  Future<int> beginScan(String rootPath,String mode) async {
+    final now=DateTime.now().millisecondsSinceEpoch;
+    return db.insert('scan_jobs',{'root':rootPath,'mode':mode,'state':'running','created':now,'updated':now});
+  }
+  Future<List<Map<String,Object?>>> scanHistory()=>db.query('scan_jobs',orderBy:'updated DESC',limit:100);
+  Future<void> setScanState(int job,String state) async {
+    if(!['running','paused','interrupted','finished','errors','discarded'].contains(state))throw ArgumentError('Invalid scan state');
+    await db.update('scan_jobs',{'state':state,'updated':DateTime.now().millisecondsSinceEpoch},where:'id=?',whereArgs:[job]);
+  }
+  Future<bool> scanEntryDone(int job,String path,FileStat stat) async {
+    return (await db.query('scan_entries',where:'job=? AND path=? AND size=? AND modified=? AND changed=?',whereArgs:[job,path,stat.size,stat.modified.millisecondsSinceEpoch,stat.changed.millisecondsSinceEpoch],limit:1)).isNotEmpty;
+  }
+  Future<void> recordScanEntry(int job,String path,FileStat stat,bool fresh) async {
+    await db.transaction((t)async{
+      await t.insert('scan_entries',{'job':job,'path':path,'size':stat.size,'modified':stat.modified.millisecondsSinceEpoch,'changed':stat.changed.millisecondsSinceEpoch},conflictAlgorithm:ConflictAlgorithm.replace);
+      await t.rawUpdate('UPDATE scan_jobs SET added=added+?,linked=linked+?,updated=? WHERE id=?',[fresh?1:0,fresh?0:1,DateTime.now().millisecondsSinceEpoch,job]);
+    });
+  }
+  Future<void> recordScanError(int job) async {
+    await db.rawUpdate('UPDATE scan_jobs SET errors=errors+1,updated=? WHERE id=?',[DateTime.now().millisecondsSinceEpoch,job]);
   }
   Future<List<Map<String,Object?>>> albums()=>db.query('albums',orderBy:'name COLLATE NOCASE');
   Future<void> addAlbum(String name) async {name=name.trim();if(name.isEmpty)throw ArgumentError('Empty name');await db.insert('albums',{'id':DateTime.now().microsecondsSinceEpoch.toString(),'name':name});}

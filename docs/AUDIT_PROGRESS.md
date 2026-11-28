@@ -21,3 +21,9 @@ Storage paths, SQLite schema and IndexedDB identifiers intentionally stay unchan
 - SQLite schema 2 additive migration preserves existing photos, settings and memberships. Journal records staged imports before file promotion, retries on restart, and retains corrupt or untracked stages for recovery. Five storage regression tests authored; execution and migration tests pending.
 - Connected desktop volumes present at watcher startup are queued, not ignored. OS-native hotplug notifications, trust per volume, crash-safe queue and mobile background/USB work remain open.
 - Storage work relates to categories 02, 03, 04, 05, 10, 13. No new item is marked fully verified. No performance claims; hashing all bytes on preview and import adds I/O until optimized safely. Physical primary folder routing still outstanding. Native build remains unverified.
+
+## Round 03 — persistent folder scans (0.2.2 native)
+- Repaired malformed duplicated Dart source in the Round 02 import journal validation.
+- Schema 3 adds durable scan jobs and per-file attempt records; running jobs become interrupted after restart. History and explicit authorized retry added. Retry re-enumerates and rehashes rather than skipping files on timestamp evidence alone.
+- Folder traversal isolates nested directory failures, excludes internal library paths and does not follow symbolic links. Three walk tests added; native execution remains pending.
+- Categories 02, 04, 10 and 13 advanced. OS background execution, USB identity and incremental journal optimization remain open. Verified complete count unchanged: 0/125.

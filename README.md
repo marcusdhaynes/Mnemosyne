@@ -17,3 +17,6 @@ Original application preserved at checkpoint/pre-photo-manager-replacement.
 
 ## Native storage update (0.2.1)
 Desktop folder scans now default to reference-in-place, with an option to copy instead. Mobile media-picker/gallery import still copies. External references retain thumbnails if disconnected; full resolution requires verified original bytes. Schema 2 adds a recovery journal and external-reference table without resetting existing storage. No external source is deleted. Native builds and storage tests must pass before release.
+
+## Native scan history (0.2.2)
+Folder scans persist progress and attempt counts in SQLite schema 3. Use Scan history to retry paused, interrupted or failed jobs after confirming the source. Retry rehashes files, keeping one catalog item per content digest. Native verification is pending.
