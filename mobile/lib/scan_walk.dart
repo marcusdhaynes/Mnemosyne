@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'catalog.dart';
+import 'video_metadata.dart';
 
 class ScanEntry {
   final String path;
@@ -23,7 +24,7 @@ Stream<ScanEntry> walkPhotos(Directory root,{required String excludedRoot,requir
       if(path==excluded||p.isWithin(excluded,path))continue;
       if(entry is Directory){
         yield* walkPhotos(entry,excludedRoot:excluded,cancelled:cancelled);
-      }else if(entry is File&&isPhoto(entry.path)){
+      }else if(entry is File&&(isPhoto(entry.path)||isVideo(entry.path))){
         yield ScanEntry.file(entry);
       }
     }
