@@ -43,15 +43,29 @@ def run(*args):
                           text=True, timeout=180).stdout
 
 
-def identity(path, tools):
+def signing_certificates(text):
+    """Accept legacy and scheme-qualified labels, fail closed on ambiguity."""
+    if not re.search(r'^Verifies[ \t]*\r?$', text, re.M):
+        raise ValueError('Signature verification not confirmed')
+    counts=re.findall(r'^Number of signers:[ \t]*(\d+)[ \t]*\r?$', text,re.M)
+    if counts!=['1']:
+        raise ValueError('Expected exactly one verified signer')
+    values=re.findall(r'^(?:Signer #1|V(?:1|2|3(?:\.[12])?|4) Signer(?: #1)?):? certificate SHA-256 digest:[ \t]*([0-9a-fA-F]{64})[ \t]*\r?$',text,re.M)
+    digests={v.lower() for v in values}
+    if len(digests)!=1:
+        raise ValueError('Missing or inconsistent signing certificate')
+    return sorted(digests)
+
+
+def identity(path, tools, output):
     text = run(tools / 'aapt2', 'dump', 'badging', path)
+    (output / (path.name + '.badging.txt')).write_text(text, encoding='utf-8')
     match = re.search(r"^package: name='([^']+)' versionCode='(\d+)' versionName='([^']+)'", text, re.M)
     if not match:
         raise ValueError('Missing Android package identity')
     sig = run(tools / 'apksigner', 'verify', '--verbose', '--print-certs', path)
-    certs = sorted(re.findall(r'Signer #\d+ certificate SHA-256 digest: ([0-9a-fA-F]+)', sig))
-    if not certs:
-        raise ValueError('Missing verified signing certificate')
+    (output / (path.name + '.signature.txt')).write_text(sig, encoding='utf-8')
+    certs = signing_certificates(sig)
     return {'package': match[1], 'version_code': int(match[2]), 'version_name': match[3],
             'certificates': certs}
 
@@ -59,8 +73,9 @@ def identity(path, tools):
 def qualify(universal, splits, tools, output, commit, version):
     name, code = version.split('+')
     code = int(code)
+    output.mkdir(parents=True, exist_ok=True)
     baseline = inspect_archive(universal, ABIS)
-    base_identity = identity(universal, tools)
+    base_identity = identity(universal, tools, output)
     if (base_identity['package'], base_identity['version_name'], base_identity['version_code']) != ('app.iris.iris', name, code):
         raise ValueError('Universal APK identity mismatch')
     report = {'commit': commit, 'version': version, 'universal': baseline, 'candidates': {},
@@ -68,7 +83,7 @@ def qualify(universal, splits, tools, output, commit, version):
     for abi in ABIS:
         apk = splits / f'app-{abi}-release.apk'
         result = inspect_archive(apk, [abi])
-        ident = identity(apk, tools)
+        ident = identity(apk, tools, output)
         if (ident['package'], ident['version_name'], ident['certificates']) != (base_identity['package'], name, base_identity['certificates']):
             raise ValueError(f'Package/version/signing mismatch: {abi}')
         if ident['version_code'] not in (code, ABI_CODES[abi] * 1000 + code):
@@ -112,6 +127,17 @@ def self_test():
                 continue
             raise AssertionError('Invalid APK fixture accepted')
     print('PASS: universal, 3 ABI splits, unexpected ABI, missing library, duplicate entry')
+
+    header='Verifies\nNumber of signers: 1\n'
+    cert='a'*64
+    for label in ('Signer #1','V2 Signer:','V3.1 Signer:','V3 Signer #1:'):
+        assert signing_certificates(header+label+' certificate SHA-256 digest: '+cert+'\n')==[cert]
+    assert signing_certificates(header+'V2 Signer: certificate SHA-256 digest: '+cert+'\nV3 Signer: certificate SHA-256 digest: '+cert.upper()+'\n')==[cert]
+    for bad in (header,header.replace('1','2')+'V2 Signer: certificate SHA-256 digest: '+cert,header+'V2 Signer: certificate SHA-256 digest: abc\n',header+'V2 Signer: public key SHA-256 digest: '+cert+'\n',header+'V2 Signer: certificate SHA-256 digest: '+cert+'\nV3 Signer: certificate SHA-256 digest: '+'b'*64+'\n','DOES NOT VERIFY\nNumber of signers: 1\nV2 Signer: certificate SHA-256 digest: '+cert+'\n'):
+        try: signing_certificates(bad)
+        except ValueError: continue
+        raise AssertionError('Invalid certificate fixture accepted')
+    print('PASS: 11 signing-output compatibility and rejection fixtures')
 
 
 if __name__ == '__main__':
