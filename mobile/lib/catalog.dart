@@ -10,6 +10,7 @@ import 'identity_matching.dart';
 import 'face_clustering.dart';
 import 'content_labels.dart';
 import 'video_metadata.dart';
+import 'video_preview.dart';
 import 'package:flutter/foundation.dart';
 import 'package:image/image.dart' as im;
 import 'package:path/path.dart' as p;
@@ -173,6 +174,15 @@ class Catalog {
       await t.delete('content_scans',where:'source=?',whereArgs:[modelSource]);
     });
   }
+  Future<List<Map<String,Object?>>> pendingVideos({String after='',int limit=100})=>db.rawQuery('SELECT p.* FROM photos p JOIN video_info v ON v.photo=p.id WHERE p.id>? AND p.trashed=0 ORDER BY p.id LIMIT ?',[after,limit]);
+  Future<bool> refreshVideo(Map<String,Object?> item) async {
+    final original=await resolveOriginal(item);
+    if(original==null)return false;
+    final id=item['id'] as String;
+    final ok=await indexVideoMetadata(original,id);
+    await _cacheThumb(original,id,item['bytes'] as int);
+    return ok;
+  }
   Future<bool> indexVideoMetadata(File file,String id) async {
     try{
       final row=await db.query('video_info',where:'photo=?',whereArgs:[id]);
@@ -240,10 +250,18 @@ class Catalog {
     if(changed!=1)throw StateError('Unknown visual pair');
   }
   Future<void> _cacheThumb(File file,String id,int bytes) async {
-    if((await db.query('video_info',where:'photo=?',whereArgs:[id],limit:1)).isNotEmpty)return;
+    final video=(await db.query('video_info',where:'photo=?',whereArgs:[id],limit:1)).isNotEmpty;
     final destination=File(thumb(id)),temporary=File(thumb(id)+'.tmp');
     try{
-      if(await destination.exists()){await indexVisual(id);return;}
+      if(await destination.exists()){if(!video)await indexVisual(id);return;}
+      if(video){
+        if(!videoThumbnailSupported)return;
+        final before=await file.stat();
+        final data=await createVideoThumbnail(file);
+        final after=await file.stat();
+        if(data==null||data.length>1024*1024||before.size!=after.size||before.modified!=after.modified||before.changed!=after.changed||await digestFile(file)!=id)return;
+        await temporary.writeAsBytes(data,flush:true);await temporary.rename(destination.path);return;
+      }
       if(bytes>maxThumbnailEncodedBytes)return;
       final thumbnail=await makeThumb(file.path,id);
       if(thumbnail==null)return;
