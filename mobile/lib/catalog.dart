@@ -11,6 +11,7 @@ import 'face_clustering.dart';
 import 'content_labels.dart';
 import 'video_metadata.dart';
 import 'video_preview.dart';
+import 'ocr_text.dart';
 import 'package:flutter/foundation.dart';
 import 'package:image/image.dart' as im;
 import 'package:path/path.dart' as p;
@@ -25,7 +26,7 @@ String? choosePrimary(List<String> members,String? requested) => members.contain
 const maxThumbnailEncodedBytes=40*1024*1024;
 const maxThumbnailSourcePixels=32000000;
 bool thumbnailDimensionsAllowed(int width,int height)=>width>0&&height>0&&width<=16384&&height<=16384&&width*height<=maxThumbnailSourcePixels;
-Future<Uint8List?> makeThumb(String path,String expectedDigest) async {
+Future<Uint8List?> makeThumb(String path,String expectedDigest,{int maxEdge=320}) async {
   ui.ImmutableBuffer? buffer;
   ui.ImageDescriptor? descriptor;
   ui.Codec? codec;
@@ -42,7 +43,7 @@ Future<Uint8List?> makeThumb(String path,String expectedDigest) async {
     descriptor=await ui.ImageDescriptor.encoded(buffer);
     final width=descriptor.width,height=descriptor.height;
     if(!thumbnailDimensionsAllowed(width,height))return null;
-    final scale=min(1.0,320/max(width,height));
+    final scale=min(1.0,maxEdge.clamp(320,2048)/max(width,height));
     codec=await descriptor.instantiateCodec(targetWidth:max(1,(width*scale).round()),targetHeight:max(1,(height*scale).round()));
     frame=(await codec.getNextFrame()).image;
     final rgba=await frame.toByteData(format:ui.ImageByteFormat.rawStraightRgba);
@@ -55,7 +56,7 @@ Future<Uint8List?> makeThumb(String path,String expectedDigest) async {
 }
 class Catalog {
   late final Database db; late final Directory root; bool _ingesting=false;
-  static const schema=11;
+  static const schema=12;
   int recoveryWarnings=0;
   Future<void> open({Directory? directory,DatabaseFactory? factory}) async {
     root=directory??Directory(p.join((await getApplicationSupportDirectory()).path,'Iris'));
@@ -67,7 +68,7 @@ class Catalog {
     await recoverPending();
     await db.update('scan_jobs',{'state':'interrupted'},where:'state=?',whereArgs:['running']);
   }
-  Future<void> _upgrade(Database d,int old,int next) async {if(old<2)await _storageSchema(d);if(old<3)await _scanSchema(d);if(old<4)await _volumeSchema(d);if(old<5)await _metadataSchema(d);if(old<6)await _visualSchema(d);if(old<7)await _peopleSchema(d);if(old<8)await _identitySchema(d);if(old<9)await _clusterSchema(d);if(old<10)await _contentSchema(d);if(old<11)await _videoSchema(d);}
+  Future<void> _upgrade(Database d,int old,int next) async {if(old<2)await _storageSchema(d);if(old<3)await _scanSchema(d);if(old<4)await _volumeSchema(d);if(old<5)await _metadataSchema(d);if(old<6)await _visualSchema(d);if(old<7)await _peopleSchema(d);if(old<8)await _identitySchema(d);if(old<9)await _clusterSchema(d);if(old<10)await _contentSchema(d);if(old<11)await _videoSchema(d);if(old<12)await _ocrSchema(d);}
   Future<void> _storageSchema(DatabaseExecutor d) async {
     await d.execute('CREATE TABLE IF NOT EXISTS external_refs(path TEXT PRIMARY KEY,photo TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE)');
     await d.execute('CREATE INDEX IF NOT EXISTS external_refs_photo ON external_refs(photo)');
@@ -122,8 +123,12 @@ class Catalog {
     await d.execute('CREATE TABLE IF NOT EXISTS video_info(photo TEXT PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,duration_ms INTEGER CHECK(duration_ms>0),video_width INTEGER CHECK(video_width>0),video_height INTEGER CHECK(video_height>0),container TEXT,scanned INTEGER NOT NULL DEFAULT 0)');
     await d.execute('CREATE INDEX IF NOT EXISTS video_duration ON video_info(duration_ms,photo)');
   }
+  Future<void> _ocrSchema(DatabaseExecutor d) async {
+    await d.execute("CREATE TABLE IF NOT EXISTS photo_text(photo TEXT PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,source TEXT NOT NULL,extracted TEXT NOT NULL,corrected TEXT,search_text TEXT NOT NULL,kind TEXT NOT NULL CHECK(kind IN ('empty','text','document','receipt','invoice')),hidden INTEGER NOT NULL DEFAULT 0 CHECK(hidden IN (0,1)),completed INTEGER NOT NULL)");
+    await d.execute('CREATE INDEX IF NOT EXISTS photo_text_kind ON photo_text(kind,hidden,photo)');
+  }
   Future<void> _configure(Database d) async {await d.execute('PRAGMA foreign_keys=ON');}
-  Future<void> _create(Database d,int v) async {await d.execute('CREATE TABLE photos(id TEXT PRIMARY KEY,name TEXT NOT NULL,bytes INTEGER NOT NULL,date INTEGER NOT NULL,extension TEXT NOT NULL,favorite INTEGER DEFAULT 0,trashed INTEGER DEFAULT 0,tags TEXT DEFAULT \'\',primary_album TEXT)');await d.execute('CREATE TABLE albums(id TEXT PRIMARY KEY,name TEXT UNIQUE COLLATE NOCASE NOT NULL)');await d.execute('CREATE TABLE memberships(photo TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,album TEXT NOT NULL REFERENCES albums(id) ON DELETE CASCADE,PRIMARY KEY(photo,album))');await d.execute('CREATE INDEX membership_album ON memberships(album,photo)');await d.execute('CREATE TABLE sources(source TEXT PRIMARY KEY,photo TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,modified INTEGER NOT NULL)');await d.execute('CREATE INDEX photo_date ON photos(date DESC)');await d.execute('CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)');await _storageSchema(d);await _scanSchema(d);await _volumeSchema(d);await _metadataSchema(d);await _visualSchema(d);await _peopleSchema(d);await _identitySchema(d);await _clusterSchema(d);await _contentSchema(d);await _videoSchema(d);}
+  Future<void> _create(Database d,int v) async {await d.execute('CREATE TABLE photos(id TEXT PRIMARY KEY,name TEXT NOT NULL,bytes INTEGER NOT NULL,date INTEGER NOT NULL,extension TEXT NOT NULL,favorite INTEGER DEFAULT 0,trashed INTEGER DEFAULT 0,tags TEXT DEFAULT \'\',primary_album TEXT)');await d.execute('CREATE TABLE albums(id TEXT PRIMARY KEY,name TEXT UNIQUE COLLATE NOCASE NOT NULL)');await d.execute('CREATE TABLE memberships(photo TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,album TEXT NOT NULL REFERENCES albums(id) ON DELETE CASCADE,PRIMARY KEY(photo,album))');await d.execute('CREATE INDEX membership_album ON memberships(album,photo)');await d.execute('CREATE TABLE sources(source TEXT PRIMARY KEY,photo TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,modified INTEGER NOT NULL)');await d.execute('CREATE INDEX photo_date ON photos(date DESC)');await d.execute('CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)');await _storageSchema(d);await _scanSchema(d);await _volumeSchema(d);await _metadataSchema(d);await _visualSchema(d);await _peopleSchema(d);await _identitySchema(d);await _clusterSchema(d);await _contentSchema(d);await _videoSchema(d);await _ocrSchema(d);}
   String original(Map<String,Object?> photo)=>p.join(root.path,'originals',photo['id'].toString()+photo['extension'].toString());
   String thumb(String id)=>p.join(root.path,'thumbs',id+'.jpg');
   Future<bool> known(String source,int modified) async {final r=await db.rawQuery('SELECT photos.id,photos.extension FROM sources JOIN photos ON photos.id=sources.photo WHERE source=? AND modified=?',[source,modified]);return r.isNotEmpty&&await File(original(r.first)).exists();}
@@ -174,6 +179,36 @@ class Catalog {
       await t.delete('content_scans',where:'source=?',whereArgs:[modelSource]);
     });
   }
+  Future<List<Map<String,Object?>>> pendingOcr(String source,{String after='',int limit=60})=>db.rawQuery('SELECT p.* FROM photos p WHERE p.id>? AND p.trashed=0 AND NOT EXISTS(SELECT 1 FROM video_info v WHERE v.photo=p.id) AND NOT EXISTS(SELECT 1 FROM photo_text o WHERE o.photo=p.id AND (o.source=? OR o.hidden=1)) ORDER BY p.id LIMIT ?',[after,source,limit]);
+  Future<Map<String,Object?>?> textFor(String photo)async{
+    final rows=await db.query('photo_text',where:'photo=?',whereArgs:[photo],limit:1);
+    return rows.isEmpty?null:rows.single;
+  }
+  Future<void> storeOcr(String photo,String source,String raw)async{
+    final extracted=cleanOcrText(raw);
+    await db.transaction((t)async{
+      if((await t.query('video_info',where:'photo=?',whereArgs:[photo],limit:1)).isNotEmpty)throw ArgumentError('OCR only supports still images');
+      final rows=await t.query('photo_text',where:'photo=?',whereArgs:[photo],limit:1);
+      final old=rows.isEmpty?null:rows.single;
+      if(old?['hidden']==1)return;
+      final corrected=old?['corrected'] as String?;
+      final effective=corrected??extracted;
+      await t.insert('photo_text',{'photo':photo,'source':source,'extracted':extracted,'corrected':corrected,'search_text':searchableOcrText(effective),'kind':documentKind(effective),'hidden':0,'completed':DateTime.now().millisecondsSinceEpoch},conflictAlgorithm:ConflictAlgorithm.replace);
+    });
+  }
+  Future<void> correctOcr(String photo,String? raw)async{
+    await db.transaction((t)async{
+      final rows=await t.query('photo_text',where:'photo=?',whereArgs:[photo],limit:1);
+      if(rows.isEmpty)throw StateError('No OCR record');
+      final corrected=raw==null?null:cleanOcrText(raw),effective=corrected??rows.single['extracted'] as String;
+      await t.update('photo_text',{'corrected':corrected,'search_text':searchableOcrText(effective),'kind':documentKind(effective)},where:'photo=?',whereArgs:[photo]);
+    });
+  }
+  Future<void> hideOcr(String photo,bool hidden)async{
+    await db.update('photo_text',{'hidden':hidden?1:0},where:'photo=?',whereArgs:[photo]);
+  }
+  Future<void> clearOcr()async{await db.delete('photo_text');}
+  Future<List<Map<String,Object?>>> ocrCollections()=>db.rawQuery("SELECT o.kind AS label,COUNT(*) AS count FROM photo_text o JOIN photos p ON p.id=o.photo WHERE p.trashed=0 AND o.hidden=0 AND o.kind<>'empty' GROUP BY o.kind ORDER BY o.kind");
   Future<List<Map<String,Object?>>> pendingVideos({String after='',int limit=100})=>db.rawQuery('SELECT p.* FROM photos p JOIN video_info v ON v.photo=p.id WHERE p.id>? AND p.trashed=0 ORDER BY p.id LIMIT ?',[after,limit]);
   Future<bool> refreshVideo(Map<String,Object?> item) async {
     final original=await resolveOriginal(item);
@@ -567,6 +602,8 @@ class Catalog {
     final args=<Object?>[],where=<String>[view=='trash'?'p.trashed=1':'p.trashed=0'];
     const timeline="COALESCE(m.captured,strftime('%Y-%m-%d %H:%M:%S',p.date/1000,'unixepoch'))";
     if(view=='favorites')where.add('p.favorite=1');
+    if(view=='ocr-all')where.add("o.hidden=0 AND o.kind<>'empty'");
+    if(view.startsWith('ocr:')){where.add('o.hidden=0 AND o.kind=?');args.add(view.substring(4));}
     if(view=='images')where.add('v.photo IS NULL');
     if(view=='videos')where.add('v.photo IS NOT NULL');
     if(view=='shorts')where.add('v.duration_ms IS NOT NULL AND v.duration_ms<=180000');
@@ -582,11 +619,11 @@ class Catalog {
     if(view.startsWith('camera:')){where.add("trim(COALESCE(m.make,'')||' '||COALESCE(m.model,''))=?");args.add(view.substring(7));}
     if(view.startsWith('album:')){where.add('EXISTS (SELECT 1 FROM memberships a WHERE a.photo=p.id AND a.album=?)');args.add(view.substring(6));}
     for(final term in q.trim().split(RegExp(r'\s+')).where((s)=>s.isNotEmpty).take(12)){
-      where.add("(instr(lower(p.name),lower(?))>0 OR instr(lower(p.tags),lower(?))>0 OR instr(lower(COALESCE(m.make,'')||' '||COALESCE(m.model,'')||' '||COALESCE(m.format,v.container,'')||' '||p.extension||' '||CASE WHEN v.photo IS NULL THEN 'photo' ELSE 'video' END||' '||"+timeline+"),lower(?))>0 OR EXISTS (SELECT 1 FROM memberships a JOIN albums b ON b.id=a.album WHERE a.photo=p.id AND instr(lower(b.name),lower(?))>0) OR EXISTS (SELECT 1 FROM faces f JOIN people z ON z.id=f.person WHERE f.photo=p.id AND f.ignored=0 AND instr(lower(z.name),lower(?))>0) OR EXISTS (SELECT 1 FROM content_labels c WHERE c.photo=p.id AND instr(c.label,lower(?))>0 AND NOT EXISTS (SELECT 1 FROM content_suppressed s WHERE s.photo=c.photo AND s.label=c.label)))");
-      args.addAll([term,term,term,term,term,term]);
+      where.add("(instr(lower(p.name),lower(?))>0 OR instr(lower(p.tags),lower(?))>0 OR instr(lower(COALESCE(m.make,'')||' '||COALESCE(m.model,'')||' '||COALESCE(m.format,v.container,'')||' '||p.extension||' '||CASE WHEN v.photo IS NULL THEN 'photo' ELSE 'video' END||' '||"+timeline+"),lower(?))>0 OR EXISTS (SELECT 1 FROM memberships a JOIN albums b ON b.id=a.album WHERE a.photo=p.id AND instr(lower(b.name),lower(?))>0) OR EXISTS (SELECT 1 FROM faces f JOIN people z ON z.id=f.person WHERE f.photo=p.id AND f.ignored=0 AND instr(lower(z.name),lower(?))>0) OR EXISTS (SELECT 1 FROM content_labels c WHERE c.photo=p.id AND instr(c.label,lower(?))>0 AND NOT EXISTS (SELECT 1 FROM content_suppressed s WHERE s.photo=c.photo AND s.label=c.label)) OR (o.hidden=0 AND instr(o.search_text,lower(?))>0))");
+      args.addAll([term,term,term,term,term,term,term.toLowerCase()]);
     }
     args.add(limit);
-    return db.rawQuery('SELECT p.*,m.format,m.captured,m.make,m.model,m.width,m.height,m.orientation,m.latitude,m.longitude,m.screenshot,v.photo AS video_id,v.duration_ms,v.video_width,v.video_height,v.container AS video_container FROM photos p LEFT JOIN photo_metadata m ON m.photo=p.id LEFT JOIN video_info v ON v.photo=p.id WHERE '+where.join(' AND ')+' ORDER BY '+timeline+' DESC,p.id DESC LIMIT ?',args);
+    return db.rawQuery('SELECT p.*,m.format,m.captured,m.make,m.model,m.width,m.height,m.orientation,m.latitude,m.longitude,m.screenshot,v.photo AS video_id,v.duration_ms,v.video_width,v.video_height,v.container AS video_container FROM photos p LEFT JOIN photo_metadata m ON m.photo=p.id LEFT JOIN video_info v ON v.photo=p.id LEFT JOIN photo_text o ON o.photo=p.id WHERE '+where.join(' AND ')+' ORDER BY '+timeline+' DESC,p.id DESC LIMIT ?',args);
   }
   Future<List<String>> members(String id)async=>(await db.query('memberships',where:'photo=?',whereArgs:[id])).map((x)=>x['album'] as String).toList();
   Future<void> edit(String id,List<String> groups,String? primary,String tags)async{await db.transaction((t)async{await t.delete('memberships',where:'photo=?',whereArgs:[id]);for(final group in groups.toSet()){await t.insert('memberships',{'photo':id,'album':group});}await t.update('photos',{'primary_album':choosePrimary(groups,primary),'tags':tags},where:'id=?',whereArgs:[id]);});}
