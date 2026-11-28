@@ -47,7 +47,7 @@ Future<Uint8List?> makeThumb(String path,String expectedDigest) async {
 }
 class Catalog {
   late final Database db; late final Directory root; bool _ingesting=false;
-  static const schema=3;
+  static const schema=4;
   int recoveryWarnings=0;
   Future<void> open({Directory? directory,DatabaseFactory? factory}) async {
     root=directory??Directory(p.join((await getApplicationSupportDirectory()).path,'Iris'));
@@ -59,7 +59,7 @@ class Catalog {
     await recoverPending();
     await db.update('scan_jobs',{'state':'interrupted'},where:'state=?',whereArgs:['running']);
   }
-  Future<void> _upgrade(Database d,int old,int next) async {if(old<2)await _storageSchema(d);if(old<3)await _scanSchema(d);}
+  Future<void> _upgrade(Database d,int old,int next) async {if(old<2)await _storageSchema(d);if(old<3)await _scanSchema(d);if(old<4)await _volumeSchema(d);}
   Future<void> _storageSchema(DatabaseExecutor d) async {
     await d.execute('CREATE TABLE IF NOT EXISTS external_refs(path TEXT PRIMARY KEY,photo TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE)');
     await d.execute('CREATE INDEX IF NOT EXISTS external_refs_photo ON external_refs(photo)');
@@ -70,8 +70,12 @@ class Catalog {
     await d.execute('CREATE TABLE IF NOT EXISTS scan_entries(job INTEGER NOT NULL REFERENCES scan_jobs(id) ON DELETE CASCADE,path TEXT NOT NULL,size INTEGER NOT NULL,modified INTEGER NOT NULL,changed INTEGER NOT NULL,PRIMARY KEY(job,path))');
     await d.execute('CREATE INDEX IF NOT EXISTS scan_jobs_state ON scan_jobs(state,updated)');
   }
+  Future<void> _volumeSchema(DatabaseExecutor d) async {
+    await d.execute('ALTER TABLE scan_jobs ADD COLUMN volume_id TEXT');
+    await d.execute('CREATE INDEX IF NOT EXISTS scan_jobs_volume ON scan_jobs(volume_id,state)');
+  }
   Future<void> _configure(Database d) async {await d.execute('PRAGMA foreign_keys=ON');}
-  Future<void> _create(Database d,int v) async {await d.execute('CREATE TABLE photos(id TEXT PRIMARY KEY,name TEXT NOT NULL,bytes INTEGER NOT NULL,date INTEGER NOT NULL,extension TEXT NOT NULL,favorite INTEGER DEFAULT 0,trashed INTEGER DEFAULT 0,tags TEXT DEFAULT \'\',primary_album TEXT)');await d.execute('CREATE TABLE albums(id TEXT PRIMARY KEY,name TEXT UNIQUE COLLATE NOCASE NOT NULL)');await d.execute('CREATE TABLE memberships(photo TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,album TEXT NOT NULL REFERENCES albums(id) ON DELETE CASCADE,PRIMARY KEY(photo,album))');await d.execute('CREATE INDEX membership_album ON memberships(album,photo)');await d.execute('CREATE TABLE sources(source TEXT PRIMARY KEY,photo TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,modified INTEGER NOT NULL)');await d.execute('CREATE INDEX photo_date ON photos(date DESC)');await d.execute('CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)');await _storageSchema(d);await _scanSchema(d);}
+  Future<void> _create(Database d,int v) async {await d.execute('CREATE TABLE photos(id TEXT PRIMARY KEY,name TEXT NOT NULL,bytes INTEGER NOT NULL,date INTEGER NOT NULL,extension TEXT NOT NULL,favorite INTEGER DEFAULT 0,trashed INTEGER DEFAULT 0,tags TEXT DEFAULT \'\',primary_album TEXT)');await d.execute('CREATE TABLE albums(id TEXT PRIMARY KEY,name TEXT UNIQUE COLLATE NOCASE NOT NULL)');await d.execute('CREATE TABLE memberships(photo TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,album TEXT NOT NULL REFERENCES albums(id) ON DELETE CASCADE,PRIMARY KEY(photo,album))');await d.execute('CREATE INDEX membership_album ON memberships(album,photo)');await d.execute('CREATE TABLE sources(source TEXT PRIMARY KEY,photo TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,modified INTEGER NOT NULL)');await d.execute('CREATE INDEX photo_date ON photos(date DESC)');await d.execute('CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)');await _storageSchema(d);await _scanSchema(d);await _volumeSchema(d);
   String original(Map<String,Object?> photo)=>p.join(root.path,'originals',photo['id'].toString()+photo['extension'].toString());
   String thumb(String id)=>p.join(root.path,'thumbs',id+'.jpg');
   Future<bool> known(String source,int modified) async {final r=await db.rawQuery('SELECT photos.id,photos.extension FROM sources JOIN photos ON photos.id=sources.photo WHERE source=? AND modified=?',[source,modified]);return r.isNotEmpty&&await File(original(r.first)).exists();}
@@ -191,9 +195,39 @@ class Catalog {
     final now=DateTime.now().millisecondsSinceEpoch;
     return db.insert('scan_jobs',{'root':rootPath,'mode':mode,'state':'running','created':now,'updated':now});
   }
+  /// A persistent queue entry is created only after explicit per-volume approval.
+  Future<int?> queueVolume(String identity,String path,String mode) async {
+    if(!['reference','copy'].contains(mode)||identity.isEmpty)throw ArgumentError('Invalid volume job');
+    return db.transaction((t)async{
+      final trust=await t.query('settings',where:'key=?',whereArgs:['volume-trust:'+identity]);
+      if(trust.isEmpty||trust.first['value']!=mode)return null;
+      final existing=await t.query('scan_jobs',where:"volume_id=? AND state IN ('queued','running','interrupted','errors','paused')",whereArgs:[identity],orderBy:'id DESC',limit:1);
+      if(existing.isNotEmpty){
+        final row=existing.single;
+        if(row['state']=='paused'||row['state']=='running')return null;
+        await t.update('scan_jobs',{'root':path,'state':'queued','updated':DateTime.now().millisecondsSinceEpoch},where:'id=?',whereArgs:[row['id']]);
+        return row['id'] as int;
+      }
+      final now=DateTime.now().millisecondsSinceEpoch;
+      return t.insert('scan_jobs',{'root':path,'mode':mode,'state':'queued','created':now,'updated':now,'volume_id':identity});
+    });
+  }
+  Future<List<Map<String,Object?>>> queuedVolumes()=>db.query('scan_jobs',where:"volume_id IS NOT NULL AND state='queued'",orderBy:'created,id');
+  Future<String?> volumeTrust(String id)=>readSetting('volume-trust:'+id);
+  Future<void> setVolumeTrust(String id,String? mode) async {
+    if(mode!=null&&!['reference','copy'].contains(mode))throw ArgumentError('Invalid mode');
+    await db.transaction((t)async{
+      if(mode==null){
+        await t.delete('settings',where:'key=?',whereArgs:['volume-trust:'+id]);
+        await t.update('scan_jobs',{'state':'discarded'},where:"volume_id=? AND state IN ('queued','interrupted','errors','paused')",whereArgs:[id]);
+      }else{
+        await t.insert('settings',{'key':'volume-trust:'+id,'value':mode},conflictAlgorithm:ConflictAlgorithm.replace);
+      }
+    });
+  }
   Future<List<Map<String,Object?>>> scanHistory()=>db.query('scan_jobs',orderBy:'updated DESC',limit:100);
   Future<void> setScanState(int job,String state) async {
-    if(!['running','paused','interrupted','finished','errors','discarded'].contains(state))throw ArgumentError('Invalid scan state');
+    if(!['queued','running','paused','interrupted','finished','errors','discarded'].contains(state))throw ArgumentError('Invalid scan state');
     await db.update('scan_jobs',{'state':state,'updated':DateTime.now().millisecondsSinceEpoch},where:'id=?',whereArgs:[job]);
   }
   Future<bool> scanEntryDone(int job,String path,FileStat stat) async {
