@@ -149,6 +149,20 @@ jobs:
           fi
       - name: Package native build and SHA-256 manifest
         run: python tool/qualify.py --target ${{ matrix.target }} --output qualified
+      - name: Install Linux UI smoke test dependencies
+        if: matrix.target == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y xvfb xauth openbox xdotool scrot
+      - name: Launch actual Linux release package and exercise album UI
+        if: matrix.target == 'linux'
+        run: xvfb-run -a -s '-screen 0 1280x900x24' python tool/linux_package_smoke.py --qualified qualified --output smoke-results
+      - name: Preserve Linux application launch evidence
+        if: always() && matrix.target == 'linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-ui-smoke-${{ github.sha }}
+          path: mobile/smoke-results/
+          if-no-files-found: ignore
+          overwrite: true
       - uses: actions/upload-artifact@v4
         with:
           name: mnemosyne-beta-${{ matrix.target }}-${{ github.sha }}

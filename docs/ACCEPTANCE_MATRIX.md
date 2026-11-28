@@ -29,3 +29,11 @@ Each native matrix job must run mobile/acceptance/library_acceptance_test.dart a
 The new scenarios are authored, not yet executed. Large-catalog test measures catalog traversal only, not photo decoding, rendering, import throughput, RAM or physical device performance. The acceptance suite does not interact with the Flutter UI, OS file pickers, removable devices, camera or permissions. Full device acceptance and original 125-item audit closure remain pending.
 
 Workflow: https://github.com/marcusdhaynes/Mnemosyne/actions
+
+## Round 35 confirmed Linux acceptance
+
+Revision 10aa06dbe6453a9ecc6bd46f03ccb099a970ff1b, workflow 46129550867, Linux job 140931675534: both native_catalog_acceptance and large_catalog_acceptance completed successfully. Actual catalog traversal: 10,000 synthetic rows, 84 pages, 2,010 ms, FTS enabled. This is not a render/import benchmark.
+
+## Round 36 package interaction gate
+
+Linux CI now extracts the exact hashed release package into an isolated directory, launches its executable under Xvfb/Openbox, waits for a visible window and initialized catalog, creates an album using real keyboard events, closes, relaunches, verifies persisted album state, repeats in a 600px wide window, and checks catalog integrity. Captures screenshots, logs and a JSON report separately from the qualified package. This test is authored, not yet run; no installed-device evidence on other targets. The app uses a compact tools menu under 1000 logical pixels and desktop Ctrl/Cmd+N for new albums. No new database schema.
