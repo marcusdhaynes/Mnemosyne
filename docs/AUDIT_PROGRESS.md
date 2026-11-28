@@ -27,3 +27,10 @@ Storage paths, SQLite schema and IndexedDB identifiers intentionally stay unchan
 - Schema 3 adds durable scan jobs and per-file attempt records; running jobs become interrupted after restart. History and explicit authorized retry added. Retry re-enumerates and rehashes rather than skipping files on timestamp evidence alone.
 - Folder traversal isolates nested directory failures, excludes internal library paths and does not follow symbolic links. Three walk tests added; native execution remains pending.
 - Categories 02, 04, 10 and 13 advanced. OS background execution, USB identity and incremental journal optimization remain open. Verified complete count unchanged: 0/125.
+
+## Round 04 — duplicate import and scan status hardening
+- Verified managed duplicates are linked directly without creating a full-size staging copy. New originals still use a uniquely reserved stage, verify the source snapshot and staged digest, and follow journaled promotion. Corrupt managed originals fail closed and are retained.
+- Recovery now validates the recorded byte count as well as SHA-256 before attaching a staged or managed original.
+- Scan completion no longer reports an interrupted scan as finished; final refresh remains inside the busy state.
+- Three storage regression cases added (duplicate reuse and metadata preservation, corrupt original preservation, journal byte-count mismatch). Native execution remains unverified.
+- Categories 04, 05, 10 and 13 advanced. Verified complete count unchanged: 0/125. Next: native CI evidence, bounded thumbnail decoding, migrations, and source identity / authorization durability.
