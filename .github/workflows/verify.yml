@@ -124,6 +124,18 @@ jobs:
       - run: bash tool/bootstrap.sh
       - run: flutter analyze --no-fatal-infos --no-fatal-warnings
       - run: flutter test
+      - name: Cross-feature and large-catalog acceptance
+        run: |
+          set -o pipefail
+          flutter test acceptance/library_acceptance_test.dart --machine | tee acceptance-results.jsonl
+      - name: Preserve acceptance evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: acceptance-${{ matrix.target }}-${{ github.sha }}
+          path: mobile/acceptance-results.jsonl
+          if-no-files-found: ignore
+          overwrite: true
       - if: matrix.target == 'ios'
         run: flutter build ios --release --no-codesign --dart-define=BUILD_SHA=$GITHUB_SHA --dart-define=BUILD_CHANNEL=beta
       - if: matrix.target != 'ios'
