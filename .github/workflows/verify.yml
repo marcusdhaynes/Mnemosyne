@@ -1,4 +1,4 @@
-name: Iris verification
+name: Mnemosyne verification and gated deployment
 on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
@@ -9,8 +9,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '22.16.0'
       - run: npm test
+      - run: node --test tests/walk.test.js
       - run: node --check web/app.js
       - uses: actions/setup-python@v5
         with:
@@ -59,12 +60,12 @@ jobs:
       - run: flutter analyze --no-fatal-infos --no-fatal-warnings
       - run: flutter test
       - if: matrix.target == 'ios'
-        run: flutter build ios --release --no-codesign
+        run: flutter build ios --release --no-codesign --dart-define=BUILD_SHA=$GITHUB_SHA --dart-define=BUILD_CHANNEL=beta
       - if: matrix.target != 'ios'
-        run: flutter build ${{ matrix.target }} --release
+        run: flutter build ${{ matrix.target }} --release --dart-define=BUILD_SHA=$GITHUB_SHA --dart-define=BUILD_CHANNEL=beta
       - uses: actions/upload-artifact@v4
         with:
-          name: iris-${{ matrix.target }}
+          name: mnemosyne-beta-${{ matrix.target }}-${{ github.sha }}
           path: |
             mobile/build/app/outputs/flutter-apk/*.apk
             mobile/build/ios/iphoneos/*.app
@@ -72,3 +73,31 @@ jobs:
             mobile/build/windows/x64/runner/Release/
             mobile/build/linux/x64/release/bundle/
           if-no-files-found: error
+  deploy:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: [web, native]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    concurrency:
+      group: mnemosyne-pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.16.0'
+      - run: node tools/stamp-build.mjs
+        env:
+          BUILD_CHANNEL: beta
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web
+      - id: deployment
+        uses: actions/deploy-pages@v4

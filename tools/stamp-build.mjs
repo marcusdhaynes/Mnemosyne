@@ -1,0 +1,10 @@
+import {readFileSync,writeFileSync} from 'node:fs';
+const sha=process.env.GITHUB_SHA;
+const channel=process.env.BUILD_CHANNEL||'development';
+if(!/^[0-9a-f]{40}$/.test(sha||''))throw Error('Valid build commit required');
+if(!['development','beta','stable'].includes(channel))throw Error('Invalid release channel');
+const version=JSON.parse(readFileSync('package.json','utf8')).version;
+writeFileSync('web/build-info.js','export const build = '+JSON.stringify({version,commit:sha,channel,schema:1})+';\n');
+const sw=readFileSync('web/sw.js','utf8');
+if(!sw.includes('iris-shell-v2-local-development'))throw Error('Missing shell cache stamp');
+writeFileSync('web/sw.js',sw.replace('iris-shell-v2-local-development','iris-shell-v2-'+sha));
