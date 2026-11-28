@@ -5,6 +5,8 @@ import 'dart:ui' as ui;
 import 'package:crypto/crypto.dart';
 import 'photo_metadata.dart';
 import 'visual_similarity.dart';
+import 'dart:convert';
+import 'identity_matching.dart';
 import 'package:flutter/foundation.dart';
 import 'package:image/image.dart' as im;
 import 'package:path/path.dart' as p;
@@ -49,7 +51,7 @@ Future<Uint8List?> makeThumb(String path,String expectedDigest) async {
 }
 class Catalog {
   late final Database db; late final Directory root; bool _ingesting=false;
-  static const schema=7;
+  static const schema=8;
   int recoveryWarnings=0;
   Future<void> open({Directory? directory,DatabaseFactory? factory}) async {
     root=directory??Directory(p.join((await getApplicationSupportDirectory()).path,'Iris'));
@@ -61,7 +63,7 @@ class Catalog {
     await recoverPending();
     await db.update('scan_jobs',{'state':'interrupted'},where:'state=?',whereArgs:['running']);
   }
-  Future<void> _upgrade(Database d,int old,int next) async {if(old<2)await _storageSchema(d);if(old<3)await _scanSchema(d);if(old<4)await _volumeSchema(d);if(old<5)await _metadataSchema(d);if(old<6)await _visualSchema(d);if(old<7)await _peopleSchema(d);}
+  Future<void> _upgrade(Database d,int old,int next) async {if(old<2)await _storageSchema(d);if(old<3)await _scanSchema(d);if(old<4)await _volumeSchema(d);if(old<5)await _metadataSchema(d);if(old<6)await _visualSchema(d);if(old<7)await _peopleSchema(d);if(old<8)await _identitySchema(d);}
   Future<void> _storageSchema(DatabaseExecutor d) async {
     await d.execute('CREATE TABLE IF NOT EXISTS external_refs(path TEXT PRIMARY KEY,photo TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE)');
     await d.execute('CREATE INDEX IF NOT EXISTS external_refs_photo ON external_refs(photo)');
@@ -95,8 +97,13 @@ class Catalog {
     await d.execute('CREATE INDEX IF NOT EXISTS faces_photo ON faces(photo)');
     await d.execute('CREATE TABLE IF NOT EXISTS face_scans(photo TEXT PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,detector TEXT NOT NULL,completed INTEGER NOT NULL)');
   }
+  Future<void> _identitySchema(DatabaseExecutor d) async {
+    await d.execute('CREATE TABLE IF NOT EXISTS face_embeddings(face INTEGER NOT NULL REFERENCES faces(id) ON DELETE CASCADE,model TEXT NOT NULL,vector TEXT NOT NULL,PRIMARY KEY(face,model))');
+    await d.execute('CREATE INDEX IF NOT EXISTS face_embeddings_model ON face_embeddings(model,face)');
+    await d.execute('CREATE TABLE IF NOT EXISTS identity_rejections(face INTEGER NOT NULL REFERENCES faces(id) ON DELETE CASCADE,person INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,PRIMARY KEY(face,person))');
+  }
   Future<void> _configure(Database d) async {await d.execute('PRAGMA foreign_keys=ON');}
-  Future<void> _create(Database d,int v) async {await d.execute('CREATE TABLE photos(id TEXT PRIMARY KEY,name TEXT NOT NULL,bytes INTEGER NOT NULL,date INTEGER NOT NULL,extension TEXT NOT NULL,favorite INTEGER DEFAULT 0,trashed INTEGER DEFAULT 0,tags TEXT DEFAULT \'\',primary_album TEXT)');await d.execute('CREATE TABLE albums(id TEXT PRIMARY KEY,name TEXT UNIQUE COLLATE NOCASE NOT NULL)');await d.execute('CREATE TABLE memberships(photo TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,album TEXT NOT NULL REFERENCES albums(id) ON DELETE CASCADE,PRIMARY KEY(photo,album))');await d.execute('CREATE INDEX membership_album ON memberships(album,photo)');await d.execute('CREATE TABLE sources(source TEXT PRIMARY KEY,photo TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,modified INTEGER NOT NULL)');await d.execute('CREATE INDEX photo_date ON photos(date DESC)');await d.execute('CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)');await _storageSchema(d);await _scanSchema(d);await _volumeSchema(d);await _metadataSchema(d);await _visualSchema(d);await _peopleSchema(d);}
+  Future<void> _create(Database d,int v) async {await d.execute('CREATE TABLE photos(id TEXT PRIMARY KEY,name TEXT NOT NULL,bytes INTEGER NOT NULL,date INTEGER NOT NULL,extension TEXT NOT NULL,favorite INTEGER DEFAULT 0,trashed INTEGER DEFAULT 0,tags TEXT DEFAULT \'\',primary_album TEXT)');await d.execute('CREATE TABLE albums(id TEXT PRIMARY KEY,name TEXT UNIQUE COLLATE NOCASE NOT NULL)');await d.execute('CREATE TABLE memberships(photo TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,album TEXT NOT NULL REFERENCES albums(id) ON DELETE CASCADE,PRIMARY KEY(photo,album))');await d.execute('CREATE INDEX membership_album ON memberships(album,photo)');await d.execute('CREATE TABLE sources(source TEXT PRIMARY KEY,photo TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,modified INTEGER NOT NULL)');await d.execute('CREATE INDEX photo_date ON photos(date DESC)');await d.execute('CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)');await _storageSchema(d);await _scanSchema(d);await _volumeSchema(d);await _metadataSchema(d);await _visualSchema(d);await _peopleSchema(d);await _identitySchema(d);
   String original(Map<String,Object?> photo)=>p.join(root.path,'originals',photo['id'].toString()+photo['extension'].toString());
   String thumb(String id)=>p.join(root.path,'thumbs',id+'.jpg');
   Future<bool> known(String source,int modified) async {final r=await db.rawQuery('SELECT photos.id,photos.extension FROM sources JOIN photos ON photos.id=sources.photo WHERE source=? AND modified=?',[source,modified]);return r.isNotEmpty&&await File(original(r.first)).exists();}
@@ -325,6 +332,114 @@ class Catalog {
   }
   Future<void> recordScanError(int job) async {
     await db.rawUpdate('UPDATE scan_jobs SET errors=errors+1,updated=? WHERE id=?',[DateTime.now().millisecondsSinceEpoch,job]);
+  }
+  Future<List<Map<String,Object?>>> pendingEmbeddings(String model,{int after=0,int limit=100})=>db.rawQuery("SELECT f.* FROM faces f JOIN photos p ON p.id=f.photo WHERE f.id>? AND f.origin='detected' AND f.ignored=0 AND p.trashed=0 AND NOT EXISTS (SELECT 1 FROM face_embeddings e WHERE e.face=f.id AND e.model=?) ORDER BY f.id LIMIT ?",[after,model,limit]);
+  Future<void> storeEmbedding(int face,String model,List<double> vector) async {
+    if(!RegExp(r'^[0-9a-f]{64}=>db.rawQuery('SELECT p.id,p.name,COUNT(DISTINCT CASE WHEN a.trashed=0 AND f.ignored=0 THEN f.photo END) AS count FROM people p LEFT JOIN faces f ON f.person=p.id LEFT JOIN photos a ON a.id=f.photo GROUP BY p.id,p.name ORDER BY p.name COLLATE NOCASE');
+  String _personName(String name){final n=name.trim();if(n.isEmpty||n.length>120)throw ArgumentError('Name must contain 1–120 characters');return n;}
+  Future<int> addPerson(String name)=>db.insert('people',{'name':_personName(name)});
+  Future<void> renamePerson(int id,String name) async {await db.update('people',{'name':_personName(name)},where:'id=?',whereArgs:[id]);}
+  Future<void> mergePeople(int from,int into) async {
+    if(from==into)return;
+    await db.transaction((t)async{
+      if((await t.query('people',where:'id=?',whereArgs:[into])).isEmpty)throw StateError('Unknown target person');
+      await t.update('faces',{'person':into},where:'person=?',whereArgs:[from]);
+      await t.delete('people',where:'id=?',whereArgs:[from]);
+    });
+  }
+  Future<void> removePerson(int id) async {await db.delete('people',where:'id=?',whereArgs:[id]);}
+  Future<List<Map<String,Object?>>> facesFor(String photo)=>db.rawQuery('SELECT f.*,p.name FROM faces f LEFT JOIN people p ON p.id=f.person WHERE f.photo=? ORDER BY f.id',[photo]);
+  Future<int> addManualFace(String photo,int person)=>db.insert('faces',{'photo':photo,'person':person,'origin':'manual'});
+  Future<void> assignFace(int face,int? person,{bool ignored=false}) async {
+    if(person!=null&&ignored)throw ArgumentError('Ignored face cannot be assigned');
+    await db.transaction((t)async{
+      final old=await t.query('faces',where:'id=?',whereArgs:[face],limit:1);
+      if(old.isEmpty)throw StateError('Unknown face');
+      final previous=old.single['person'];
+      if(previous!=null&&previous!=person)await t.insert('identity_rejections',{'face':face,'person':previous},conflictAlgorithm:ConflictAlgorithm.ignore);
+      if(person!=null)await t.delete('identity_rejections',where:'face=? AND person=?',whereArgs:[face,person]);
+      await t.update('faces',{'person':person,'ignored':ignored?1:0},where:'id=?',whereArgs:[face]);
+    });
+  }
+  Future<void> removeFace(int face) async {await db.delete('faces',where:'id=? AND origin=?',whereArgs:[face,'manual']);}
+  Future<void> storeDetectedFaces(String photo,List<Map<String,double>> boxes,String detector) async {
+    await db.transaction((t)async{
+      if((await t.query('face_scans',where:'photo=?',whereArgs:[photo])).isNotEmpty)return;
+      for(final box in boxes){
+        final x=box['x'],y=box['y'],w=box['w'],h=box['h'];
+        if(x==null||y==null||w==null||h==null||![x,y,w,h].every((v)=>v.isFinite)||x<0||y<0||w<=0||h<=0||x+w>1.000001||y+h>1.000001)throw ArgumentError('Invalid face bounds');
+        await t.insert('faces',{'photo':photo,'x':x,'y':y,'w':w,'h':h,'origin':'detected'});
+      }
+      await t.insert('face_scans',{'photo':photo,'detector':detector,'completed':DateTime.now().millisecondsSinceEpoch});
+    });
+  }
+  Future<List<Map<String,Object?>>> pendingFaces({String after='',int limit=100})=>db.rawQuery('SELECT p.* FROM photos p WHERE p.trashed=0 AND p.id>? AND NOT EXISTS (SELECT 1 FROM face_scans s WHERE s.photo=p.id) ORDER BY p.id LIMIT ?',[after,limit]);
+  Future<int> unassignedFaces() async => (await db.rawQuery('SELECT COUNT(*) AS n FROM faces f JOIN photos p ON p.id=f.photo WHERE p.trashed=0 AND f.person IS NULL AND f.ignored=0')).single['n'] as int;
+  Future<List<Map<String,Object?>>> albums()=>db.query('albums',orderBy:'name COLLATE NOCASE');
+  Future<void> addAlbum(String name) async {name=name.trim();if(name.isEmpty)throw ArgumentError('Empty name');await db.insert('albums',{'id':DateTime.now().microsecondsSinceEpoch.toString(),'name':name});}
+  Future<List<Map<String,Object?>>> photos(String view,String q,int limit) async {
+    final args=<Object?>[],where=<String>[view=='trash'?'p.trashed=1':'p.trashed=0'];
+    const timeline="COALESCE(m.captured,strftime('%Y-%m-%d %H:%M:%S',p.date/1000,'unixepoch'))";
+    if(view=='favorites')where.add('p.favorite=1');
+    if(view=='unfiled')where.add('NOT EXISTS (SELECT 1 FROM memberships a WHERE a.photo=p.id)');
+    if(view=='screenshots')where.add('m.screenshot=1');
+    if(view=='located')where.add('m.latitude IS NOT NULL AND m.longitude IS NOT NULL');
+    if(view=='unassigned-faces')where.add('EXISTS (SELECT 1 FROM faces f WHERE f.photo=p.id AND f.person IS NULL AND f.ignored=0)');
+    if(view.startsWith('person:')){where.add('EXISTS (SELECT 1 FROM faces f WHERE f.photo=p.id AND f.person=? AND f.ignored=0)');args.add(int.tryParse(view.substring(7))??-1);}
+    if(view.startsWith('year:')){where.add('substr('+timeline+',1,4)=?');args.add(view.substring(5));}
+    if(view.startsWith('camera:')){where.add("trim(COALESCE(m.make,'')||' '||COALESCE(m.model,''))=?");args.add(view.substring(7));}
+    if(view.startsWith('album:')){where.add('EXISTS (SELECT 1 FROM memberships a WHERE a.photo=p.id AND a.album=?)');args.add(view.substring(6));}
+    for(final term in q.trim().split(RegExp(r'\s+')).where((s)=>s.isNotEmpty).take(12)){
+      where.add("(instr(lower(p.name),lower(?))>0 OR instr(lower(p.tags),lower(?))>0 OR instr(lower(COALESCE(m.make,'')||' '||COALESCE(m.model,'')||' '||COALESCE(m.format,'')||' '||"+timeline+"),lower(?))>0 OR EXISTS (SELECT 1 FROM memberships a JOIN albums b ON b.id=a.album WHERE a.photo=p.id AND instr(lower(b.name),lower(?))>0) OR EXISTS (SELECT 1 FROM faces f JOIN people z ON z.id=f.person WHERE f.photo=p.id AND f.ignored=0 AND instr(lower(z.name),lower(?))>0))");
+      args.addAll([term,term,term,term,term]);
+    }
+    args.add(limit);
+    return db.rawQuery('SELECT p.*,m.format,m.captured,m.make,m.model,m.width,m.height,m.orientation,m.latitude,m.longitude,m.screenshot FROM photos p LEFT JOIN photo_metadata m ON m.photo=p.id WHERE '+where.join(' AND ')+' ORDER BY '+timeline+' DESC,p.id DESC LIMIT ?',args);
+  }
+  Future<List<String>> members(String id)async=>(await db.query('memberships',where:'photo=?',whereArgs:[id])).map((x)=>x['album'] as String).toList();
+  Future<void> edit(String id,List<String> groups,String? primary,String tags)async{await db.transaction((t)async{await t.delete('memberships',where:'photo=?',whereArgs:[id]);for(final group in groups.toSet()){await t.insert('memberships',{'photo':id,'album':group});}await t.update('photos',{'primary_album':choosePrimary(groups,primary),'tags':tags},where:'id=?',whereArgs:[id]);});}
+  Future<void> flag(String id,String field,bool value)async{if(!['favorite','trashed'].contains(field))throw ArgumentError('Invalid field');await db.update('photos',{field:value?1:0},where:'id=?',whereArgs:[id]);}
+  Future<void> setting(String key,String value)async{await db.insert('settings',{'key':key,'value':value},conflictAlgorithm:ConflictAlgorithm.replace);}
+  Future<String?> readSetting(String key)async{final rows=await db.query('settings',where:'key=?',whereArgs:[key]);return rows.isEmpty?null:rows.first['value'] as String;}
+}
+).hasMatch(model))throw ArgumentError('Invalid model fingerprint');
+    final norm=normalizeEmbedding(vector);
+    await db.insert('face_embeddings',{'face':face,'model':model,'vector':jsonEncode(norm)},conflictAlgorithm:ConflictAlgorithm.replace);
+  }
+  Future<void> rejectIdentity(int face,int person) async {
+    await db.insert('identity_rejections',{'face':face,'person':person},conflictAlgorithm:ConflictAlgorithm.ignore);
+  }
+  Future<void> clearEmbeddings() async {
+    await db.transaction((t)async{await t.delete('face_embeddings');await t.delete('identity_rejections');await t.delete('settings',where:'key=?',whereArgs:['identityModel']);});
+  }
+  List<double> _decodeEmbedding(Object? raw)=>normalizeEmbedding((jsonDecode(raw as String) as List).map((v)=>(v as num).toDouble()).toList());
+  Future<List<Map<String,Object?>>> identitySuggestions(String model,{int after=0,int limit=30}) async {
+    // Limit work per call; only explicitly assigned detected faces are references.
+    final targets=await db.rawQuery('SELECT f.id,f.photo,f.x,f.y,f.w,f.h,e.vector FROM faces f JOIN photos p ON p.id=f.photo JOIN face_embeddings e ON e.face=f.id WHERE f.id>? AND f.person IS NULL AND f.ignored=0 AND p.trashed=0 AND e.model=? ORDER BY f.id LIMIT ?',[after,model,limit]);
+    final result=<Map<String,Object?>>[];
+    for(final target in targets){
+      final vector=_decodeEmbedding(target['vector']);
+      final matches=<IdentityCandidate>[];
+      int cursor=0;
+      while(true){
+        final refs=await db.rawQuery('SELECT f.id,f.person,e.vector FROM faces f JOIN photos p ON p.id=f.photo JOIN face_embeddings e ON e.face=f.id WHERE f.id>? AND f.person IS NOT NULL AND f.ignored=0 AND p.trashed=0 AND e.model=? AND f.photo<>? AND NOT EXISTS (SELECT 1 FROM identity_rejections r WHERE r.face=? AND r.person=f.person) ORDER BY f.id LIMIT 200',[cursor,model,target['photo'],target['id']]);
+        if(refs.isEmpty)break;
+        for(final ref in refs){
+          cursor=ref['id'] as int;
+          final v=_decodeEmbedding(ref['vector']);
+          if(v.length==vector.length)matches.add(IdentityCandidate(ref['person'] as int,cursor,cosine(vector,v)));
+        }
+        if(refs.length<200)break;
+      }
+      final best=bestIdentity(matches);
+      final row=<String,Object?>{...target}..remove('vector');
+      if(best!=null){
+        final person=await db.query('people',where:'id=?',whereArgs:[best.person],limit:1);
+        if(person.isNotEmpty)row.addAll({'suggested_person':best.person,'suggested_name':person.single['name'],'score':best.score,'reference_face':best.face});
+      }
+      result.add(row);
+    }
+    return result;
   }
   Future<List<Map<String,Object?>>> people()=>db.rawQuery('SELECT p.id,p.name,COUNT(DISTINCT CASE WHEN a.trashed=0 AND f.ignored=0 THEN f.photo END) AS count FROM people p LEFT JOIN faces f ON f.person=p.id LEFT JOIN photos a ON a.id=f.photo GROUP BY p.id,p.name ORDER BY p.name COLLATE NOCASE');
   String _personName(String name){final n=name.trim();if(n.isEmpty||n.length>120)throw ArgumentError('Name must contain 1–120 characters');return n;}
