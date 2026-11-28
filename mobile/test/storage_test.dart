@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as im;
 import 'package:iris/catalog.dart';
 import 'package:iris/volumes.dart';
+import 'package:iris/photo_metadata.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -123,6 +124,7 @@ void main(){
       await cat.setting('auto','1');
       final root=cat.root;
       // Reconstruct the prior additive schema using the unchanged base tables.
+      await cat.db.execute('DROP TABLE photo_metadata');
       await cat.db.execute('DROP TABLE scan_entries');
       await cat.db.execute('DROP TABLE scan_jobs');
       if(version==1){
@@ -219,16 +221,62 @@ void main(){
     final job=await cat.beginScan(dir.path,'copy');
     await cat.setScanState(job,'paused');
     final root=cat.root;
+    await cat.db.execute('DROP TABLE photo_metadata');
     await cat.db.execute('DROP INDEX scan_jobs_volume');
     await cat.db.execute('ALTER TABLE scan_jobs DROP COLUMN volume_id');
     await cat.db.setVersion(3);
     await cat.db.close();
     cat=Catalog();
     await cat.open(directory:root,factory:databaseFactoryFfi);
-    expect(await cat.db.getVersion(),4);
+    expect(await cat.db.getVersion(),Catalog.schema);
     final row=(await cat.scanHistory()).single;
     expect(row['id'],job);
     expect(row['state'],'paused');
     expect(row['volume_id'],isNull);
+  });
+
+  test('PNG metadata persists and filename screenshot collection is searchable',()async{
+    final png=await File(p.join(dir.path,'Screenshot 2026.png')).writeAsBytes(im.encodePng(im.Image(width:64,height:32)));
+    expect(await copy(png),true);
+    final item=(await cat.photos('screenshots','PNG Screenshot',20)).single;
+    expect(item['width'],64);
+    expect(item['height'],32);
+    expect(item['format'],'PNG');
+    expect(item['screenshot'],1);
+    expect(await cat.photos('located','',20),isEmpty);
+    expect(await cat.pendingMetadata(),isEmpty);
+  });
+  test('schema 4 upgrades and pending metadata can be filled without changing originals',()async{
+    final png=await File(p.join(dir.path,'photo.png')).writeAsBytes(im.encodePng(im.Image(width:48,height:32)));
+    await copy(png);
+    final item=(await all()).single,id=item['id'] as String;
+    await cat.flag(id,'favorite',true);
+    final root=cat.root;
+    await cat.db.execute('DROP TABLE photo_metadata');
+    await cat.db.setVersion(4);
+    await cat.db.close();
+    cat=Catalog();
+    await cat.open(directory:root,factory:databaseFactoryFfi);
+    expect(await cat.db.getVersion(),Catalog.schema);
+    expect((await cat.pendingMetadata()).single['id'],id);
+    final file=await cat.resolveOriginal(item);
+    expect(file,isNotNull);
+    expect(await cat.indexMetadata(file!,id,'photo.png'),true);
+    expect(await cat.pendingMetadata(),isEmpty);
+    expect((await all()).single['favorite'],1);
+    expect((await all()).single['width'],48);
+    expect(await digestFile(file!),id);
+  });
+  test('smart groups filter by captured date, camera and GPS without moving files',()async{
+    await copy(source);
+    final id=(await all()).single['id'];
+    await cat.db.update('photo_metadata',{'captured':'2019-06-01 12:00:00','make':'Canon','model':'EOS R','latitude':1.5,'longitude':-2.0},where:'photo=?',whereArgs:[id]);
+    expect((await cat.smartGroups('year')).single['label'],'2019');
+    expect((await cat.smartGroups('camera')).single['label'],'Canon EOS R');
+    expect(await cat.photos('year:2019','Canon 2019',10),hasLength(1));
+    expect(await cat.photos('camera:Canon EOS R','EOS',10),hasLength(1));
+    expect(await cat.photos('located','',10),hasLength(1));
+    expect(await cat.photos('year:2020','',10),isEmpty);
+    expect(await source.readAsString(),'test-original');
   });
 }
