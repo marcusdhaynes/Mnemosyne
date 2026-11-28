@@ -87,9 +87,9 @@ class Catalog {
     if(!RegExp(r'^[0-9]+$').hasMatch(job)||!RegExp(r'^[0-9a-f]{64}$').hasMatch(id)||!RegExp(r'^(\.[a-z0-9]+)?$').hasMatch(row['extension'] as String))throw StateError('Invalid import journal');
     final stage=_stage(job),dest=_destination(row);
     if(await dest.exists()){
-      if(await digestFile(dest)!=id)throw StateError('Managed original failed verification; retained');
+      if(await dest.length()!=row['bytes']||await digestFile(dest)!=id)throw StateError('Managed original failed verification; retained');
     }else{
-      if(!await stage.exists()||await digestFile(stage)!=id)throw StateError('Incomplete staged original; retained');
+      if(!await stage.exists()||await stage.length()!=row['bytes']||await digestFile(stage)!=id)throw StateError('Incomplete staged original; retained');
       await stage.rename(dest.path);
     }
     await db.transaction((t)async{
@@ -115,15 +115,33 @@ class Catalog {
     if(_ingesting)throw StateError('Importer must be serialized');_ingesting=true;
     File? staged;bool journaled=false;
     try{
-      final job=DateTime.now().microsecondsSinceEpoch.toString();
-      final temp=_stage(job);staged=temp;
       final before=await f.stat();
+      if(before.type!=FileSystemEntityType.file)throw StateError('Source is not a regular file');
+      final id=await digestFile(f),afterHash=await f.stat();
+      bool unchanged(FileStat a,FileStat b)=>a.type==b.type&&a.size==b.size&&a.modified==b.modified&&a.changed==b.changed;
+      if(!unchanged(before,afterHash))throw StateError('Source changed during hashing; retry');
+      final old=await db.query('photos',where:'id=?',whereArgs:[id]);
+      final row=<String,Object?>{'id':id,'name':name,'bytes':before.size,'date':date,'extension':old.isEmpty?_extension(name):old.first['extension'],'source':source,'modified':modified};
+      final dest=_destination(row);
+      // An existing managed original must be verified before reuse. A duplicate
+      // never needs a second full-size temporary copy.
+      if(await dest.exists()){
+        if(await dest.length()!=before.size||await digestFile(dest)!=id)throw StateError('Managed original failed verification; retained');
+        if(!unchanged(before,await f.stat()))throw StateError('Source changed during indexing; retry');
+        await db.transaction((t)=>_attach(t,row));
+        await _cacheThumb(dest,id,before.size);
+        return old.isEmpty;
+      }
+      // Reserve a unique stage without overwriting a previous recovery file.
+      final job=DateTime.now().microsecondsSinceEpoch.toString()+Random.secure().nextInt(1000000000).toString().padLeft(9,'0');
+      final temp=_stage(job);
+      await temp.create(exclusive:true);
+      staged=temp;
       await f.copy(temp.path);
       final handle=await temp.open(mode:FileMode.append);try{await handle.flush();}finally{await handle.close();}
-      final id=await digestFile(temp),bytes=await temp.length(),after=await f.stat();
-      if(before.size!=bytes||before.size!=after.size||before.modified!=after.modified||before.changed!=after.changed||await digestFile(f)!=id)throw StateError('Source changed during import; retry');
-      final old=await db.query('photos',where:'id=?',whereArgs:[id]);
-      final row=<String,Object?>{'job':job,'id':id,'name':name,'bytes':bytes,'date':date,'extension':old.isEmpty?_extension(name):old.first['extension'],'source':source,'modified':modified};
+      final bytes=await temp.length(),after=await f.stat();
+      if(bytes!=before.size||!unchanged(before,after)||await digestFile(temp)!=id)throw StateError('Source changed during import; retry');
+      row['job']=job;
       await db.insert('pending_imports',row);journaled=true;
       await _finishPending(row);
       return old.isEmpty;
