@@ -58,11 +58,10 @@ Future<RulePreview> previewAlbumRule(DatabaseExecutor db,AlbumRule rule)async{
   rule.validate();
   return RulePreview(await db.rawQuery('SELECT p.id,p.name FROM photos p WHERE '+albumRulePredicate+' ORDER BY p.id LIMIT ?',[...rule.args,maxRuleMatches+1]));
 }
-Future<bool> _assign(DatabaseExecutor db,String id,String album)async{
-  final changed=await db.rawInsert('INSERT OR IGNORE INTO memberships(photo,album) VALUES(?,?)',[id,album]);
+Future<void> _assign(DatabaseExecutor db,String id,String album)async{
+  await db.rawInsert('INSERT OR IGNORE INTO memberships(photo,album) VALUES(?,?)',[id,album]);
   // The album is virtual and existing primary choices are never replaced.
   await db.rawUpdate('UPDATE photos SET primary_album=? WHERE id=? AND primary_album IS NULL',[album,id]);
-  return changed!=0;
 }
 Future<int> applyAlbumRule(Database db,AlbumRule rule,RulePreview preview)async{
   rule.validate();
