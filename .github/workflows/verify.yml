@@ -183,6 +183,31 @@ jobs:
           path: mobile/android-smoke-results/
           if-no-files-found: ignore
           overwrite: true
+      - name: Preserve compiled Windows candidate for troubleshooting
+        if: matrix.target == 'windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: unqualified-windows-candidate-${{ github.sha }}
+          path: mobile/qualified/
+          if-no-files-found: error
+          overwrite: true
+      - name: Install Windows UI automation dependencies
+        if: matrix.target == 'windows'
+        run: python -m pip install pywinauto==0.6.9 pywin32==310 Pillow==11.3.0
+      - name: Exercise the exact same-revision Windows release archive
+        if: matrix.target == 'windows'
+        run: |
+          set -euo pipefail
+          VERSION="$(sed -n 's/^version: *//p' pubspec.yaml)"
+          python tool/windows_package_smoke.py --qualified qualified --output windows-smoke-results --commit "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" --version "$VERSION"
+      - name: Preserve Windows interaction and shutdown evidence
+        if: always() && matrix.target == 'windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-ui-smoke-${{ github.sha }}
+          path: mobile/windows-smoke-results/
+          if-no-files-found: ignore
+          overwrite: true
       - name: Install Linux UI smoke test dependencies
         if: matrix.target == 'linux'
         run: sudo apt-get update && sudo apt-get install -y xvfb xauth openbox xdotool scrot gdb gsettings-desktop-schemas
