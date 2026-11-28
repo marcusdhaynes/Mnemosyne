@@ -3,6 +3,7 @@ import 'dart:math';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:crypto/crypto.dart';
+import 'photo_metadata.dart';
 import 'package:flutter/foundation.dart';
 import 'package:image/image.dart' as im;
 import 'package:path/path.dart' as p;
@@ -47,7 +48,7 @@ Future<Uint8List?> makeThumb(String path,String expectedDigest) async {
 }
 class Catalog {
   late final Database db; late final Directory root; bool _ingesting=false;
-  static const schema=4;
+  static const schema=5;
   int recoveryWarnings=0;
   Future<void> open({Directory? directory,DatabaseFactory? factory}) async {
     root=directory??Directory(p.join((await getApplicationSupportDirectory()).path,'Iris'));
@@ -59,7 +60,7 @@ class Catalog {
     await recoverPending();
     await db.update('scan_jobs',{'state':'interrupted'},where:'state=?',whereArgs:['running']);
   }
-  Future<void> _upgrade(Database d,int old,int next) async {if(old<2)await _storageSchema(d);if(old<3)await _scanSchema(d);if(old<4)await _volumeSchema(d);}
+  Future<void> _upgrade(Database d,int old,int next) async {if(old<2)await _storageSchema(d);if(old<3)await _scanSchema(d);if(old<4)await _volumeSchema(d);if(old<5)await _metadataSchema(d);}
   Future<void> _storageSchema(DatabaseExecutor d) async {
     await d.execute('CREATE TABLE IF NOT EXISTS external_refs(path TEXT PRIMARY KEY,photo TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE)');
     await d.execute('CREATE INDEX IF NOT EXISTS external_refs_photo ON external_refs(photo)');
@@ -74,8 +75,13 @@ class Catalog {
     await d.execute('ALTER TABLE scan_jobs ADD COLUMN volume_id TEXT');
     await d.execute('CREATE INDEX IF NOT EXISTS scan_jobs_volume ON scan_jobs(volume_id,state)');
   }
+  Future<void> _metadataSchema(DatabaseExecutor d) async {
+    await d.execute('CREATE TABLE IF NOT EXISTS photo_metadata(photo TEXT PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,format TEXT,captured TEXT,make TEXT,model TEXT,width INTEGER,height INTEGER,orientation INTEGER,latitude REAL,longitude REAL,screenshot INTEGER NOT NULL DEFAULT 0)');
+    await d.execute('CREATE INDEX IF NOT EXISTS meta_capture ON photo_metadata(captured)');
+    await d.execute('CREATE INDEX IF NOT EXISTS meta_camera ON photo_metadata(make,model)');
+  }
   Future<void> _configure(Database d) async {await d.execute('PRAGMA foreign_keys=ON');}
-  Future<void> _create(Database d,int v) async {await d.execute('CREATE TABLE photos(id TEXT PRIMARY KEY,name TEXT NOT NULL,bytes INTEGER NOT NULL,date INTEGER NOT NULL,extension TEXT NOT NULL,favorite INTEGER DEFAULT 0,trashed INTEGER DEFAULT 0,tags TEXT DEFAULT \'\',primary_album TEXT)');await d.execute('CREATE TABLE albums(id TEXT PRIMARY KEY,name TEXT UNIQUE COLLATE NOCASE NOT NULL)');await d.execute('CREATE TABLE memberships(photo TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,album TEXT NOT NULL REFERENCES albums(id) ON DELETE CASCADE,PRIMARY KEY(photo,album))');await d.execute('CREATE INDEX membership_album ON memberships(album,photo)');await d.execute('CREATE TABLE sources(source TEXT PRIMARY KEY,photo TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,modified INTEGER NOT NULL)');await d.execute('CREATE INDEX photo_date ON photos(date DESC)');await d.execute('CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)');await _storageSchema(d);await _scanSchema(d);await _volumeSchema(d);}
+  Future<void> _create(Database d,int v) async {await d.execute('CREATE TABLE photos(id TEXT PRIMARY KEY,name TEXT NOT NULL,bytes INTEGER NOT NULL,date INTEGER NOT NULL,extension TEXT NOT NULL,favorite INTEGER DEFAULT 0,trashed INTEGER DEFAULT 0,tags TEXT DEFAULT \'\',primary_album TEXT)');await d.execute('CREATE TABLE albums(id TEXT PRIMARY KEY,name TEXT UNIQUE COLLATE NOCASE NOT NULL)');await d.execute('CREATE TABLE memberships(photo TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,album TEXT NOT NULL REFERENCES albums(id) ON DELETE CASCADE,PRIMARY KEY(photo,album))');await d.execute('CREATE INDEX membership_album ON memberships(album,photo)');await d.execute('CREATE TABLE sources(source TEXT PRIMARY KEY,photo TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,modified INTEGER NOT NULL)');await d.execute('CREATE INDEX photo_date ON photos(date DESC)');await d.execute('CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)');await _storageSchema(d);await _scanSchema(d);await _volumeSchema(d);await _metadataSchema(d);}
   String original(Map<String,Object?> photo)=>p.join(root.path,'originals',photo['id'].toString()+photo['extension'].toString());
   String thumb(String id)=>p.join(root.path,'thumbs',id+'.jpg');
   Future<bool> known(String source,int modified) async {final r=await db.rawQuery('SELECT photos.id,photos.extension FROM sources JOIN photos ON photos.id=sources.photo WHERE source=? AND modified=?',[source,modified]);return r.isNotEmpty&&await File(original(r.first)).exists();}
@@ -94,6 +100,23 @@ class Catalog {
     await t.insert('photos',{'id':id,'name':row['name'],'bytes':row['bytes'],'date':row['date'],'extension':row['extension']},conflictAlgorithm:ConflictAlgorithm.ignore);
     await t.insert('sources',{'source':row['source'],'photo':id,'modified':row['modified']},conflictAlgorithm:ConflictAlgorithm.replace);
     if(reference!=null){await t.insert('external_refs',{'path':reference,'photo':id},conflictAlgorithm:ConflictAlgorithm.replace);}
+  }
+  Future<bool> indexMetadata(File file,String id,String name) async {
+    try{
+      if((await db.query('photo_metadata',where:'photo=?',whereArgs:[id],limit:1)).isNotEmpty)return true;
+      final before=await file.stat();
+      final metadata=await readPhotoMetadata(file);
+      final actual=await digestFile(file),after=await file.stat();
+      if(actual!=id||before.size!=after.size||before.modified!=after.modified||before.changed!=after.changed)return false;
+      await db.insert('photo_metadata',{'photo':id,...metadata,'screenshot':screenshotName(name)?1:0},conflictAlgorithm:ConflictAlgorithm.ignore);
+      return true;
+    }catch(e){debugPrint('Metadata indexing deferred: $e');return false;}
+  }
+  Future<List<Map<String,Object?>>> pendingMetadata({String after='',int limit=100})=>db.rawQuery('SELECT p.* FROM photos p WHERE p.id>? AND NOT EXISTS (SELECT 1 FROM photo_metadata m WHERE m.photo=p.id) ORDER BY p.id LIMIT ?',[after,limit]);
+  Future<List<Map<String,Object?>>> smartGroups(String kind) async {
+    final expression=kind=='year'?"substr(COALESCE(m.captured,strftime('%Y-%m-%d',p.date/1000,'unixepoch')),1,4)":kind=='camera'?"trim(COALESCE(m.make,'')||' '||COALESCE(m.model,''))":null;
+    if(expression==null)throw ArgumentError('Invalid smart group');
+    return db.rawQuery("SELECT "+expression+" AS label,COUNT(*) AS count FROM photos p LEFT JOIN photo_metadata m ON m.photo=p.id WHERE p.trashed=0 GROUP BY label HAVING label IS NOT NULL AND label!='' ORDER BY label DESC");
   }
   Future<void> _cacheThumb(File file,String id,int bytes) async {
     final destination=File(thumb(id)),temporary=File(thumb(id)+'.tmp');
@@ -118,6 +141,7 @@ class Catalog {
       if(before.size!=after.size||before.modified!=after.modified||before.changed!=after.changed)throw StateError('Source changed during indexing; retry');
       final old=await db.query('photos',where:'id=?',whereArgs:[id]);
       await db.transaction((t)=>_attach(t,{'id':id,'name':name,'bytes':after.size,'date':date,'extension':old.isEmpty?_extension(name):old.first['extension'],'source':source,'modified':modified},reference:path));
+      await indexMetadata(originalFile,id,name);
       await _cacheThumb(originalFile,id,after.size);
       return old.isEmpty;
     }finally{_ingesting=false;}
@@ -139,6 +163,7 @@ class Catalog {
       await t.delete('pending_imports',where:'job=?',whereArgs:[job]);
     });
     if(await stage.exists()&&await digestFile(stage)==id){try{await stage.delete();}catch(_){recoveryWarnings++;}}
+    await indexMetadata(dest,id,row['name'] as String);
     await _cacheThumb(dest,id,row['bytes'] as int);
   }
   Future<void> recoverPending() async {
@@ -171,6 +196,7 @@ class Catalog {
         if(await dest.length()!=before.size||await digestFile(dest)!=id)throw StateError('Managed original failed verification; retained');
         if(!unchanged(before,await f.stat()))throw StateError('Source changed during indexing; retry');
         await db.transaction((t)=>_attach(t,row));
+        await indexMetadata(dest,id,name);
         await _cacheThumb(dest,id,before.size);
         return old.isEmpty;
       }
@@ -249,7 +275,23 @@ class Catalog {
   }
   Future<List<Map<String,Object?>>> albums()=>db.query('albums',orderBy:'name COLLATE NOCASE');
   Future<void> addAlbum(String name) async {name=name.trim();if(name.isEmpty)throw ArgumentError('Empty name');await db.insert('albums',{'id':DateTime.now().microsecondsSinceEpoch.toString(),'name':name});}
-  Future<List<Map<String,Object?>>> photos(String view,String q,int limit) async {final args=<Object?>[];final where=<String>[view=='trash'?'p.trashed=1':'p.trashed=0'];if(view=='favorites')where.add('p.favorite=1');if(view=='unfiled')where.add('NOT EXISTS (SELECT 1 FROM memberships m WHERE m.photo=p.id)');if(view.startsWith('album:')){where.add('EXISTS (SELECT 1 FROM memberships m WHERE m.photo=p.id AND m.album=?)');args.add(view.substring(6));}if(q.isNotEmpty){where.add('(instr(lower(p.name),lower(?))>0 OR instr(lower(p.tags),lower(?))>0 OR EXISTS (SELECT 1 FROM memberships m JOIN albums a ON a.id=m.album WHERE m.photo=p.id AND instr(lower(a.name),lower(?))>0))');args.addAll([q,q,q]);}args.add(limit);return db.rawQuery('SELECT p.* FROM photos p WHERE '+where.join(' AND ')+' ORDER BY p.date DESC LIMIT ?',args);}
+  Future<List<Map<String,Object?>>> photos(String view,String q,int limit) async {
+    final args=<Object?>[],where=<String>[view=='trash'?'p.trashed=1':'p.trashed=0'];
+    const timeline="COALESCE(m.captured,strftime('%Y-%m-%d %H:%M:%S',p.date/1000,'unixepoch'))";
+    if(view=='favorites')where.add('p.favorite=1');
+    if(view=='unfiled')where.add('NOT EXISTS (SELECT 1 FROM memberships a WHERE a.photo=p.id)');
+    if(view=='screenshots')where.add('m.screenshot=1');
+    if(view=='located')where.add('m.latitude IS NOT NULL AND m.longitude IS NOT NULL');
+    if(view.startsWith('year:')){where.add('substr('+timeline+',1,4)=?');args.add(view.substring(5));}
+    if(view.startsWith('camera:')){where.add("trim(COALESCE(m.make,'')||' '||COALESCE(m.model,''))=?");args.add(view.substring(7));}
+    if(view.startsWith('album:')){where.add('EXISTS (SELECT 1 FROM memberships a WHERE a.photo=p.id AND a.album=?)');args.add(view.substring(6));}
+    for(final term in q.trim().split(RegExp(r'\s+')).where((s)=>s.isNotEmpty).take(12)){
+      where.add("(instr(lower(p.name),lower(?))>0 OR instr(lower(p.tags),lower(?))>0 OR instr(lower(COALESCE(m.make,'')||' '||COALESCE(m.model,'')||' '||COALESCE(m.format,'')||' '||"+timeline+"),lower(?))>0 OR EXISTS (SELECT 1 FROM memberships a JOIN albums b ON b.id=a.album WHERE a.photo=p.id AND instr(lower(b.name),lower(?))>0))");
+      args.addAll([term,term,term,term]);
+    }
+    args.add(limit);
+    return db.rawQuery('SELECT p.*,m.format,m.captured,m.make,m.model,m.width,m.height,m.orientation,m.latitude,m.longitude,m.screenshot FROM photos p LEFT JOIN photo_metadata m ON m.photo=p.id WHERE '+where.join(' AND ')+' ORDER BY '+timeline+' DESC,p.id DESC LIMIT ?',args);
+  }
   Future<List<String>> members(String id)async=>(await db.query('memberships',where:'photo=?',whereArgs:[id])).map((x)=>x['album'] as String).toList();
   Future<void> edit(String id,List<String> groups,String? primary,String tags)async{await db.transaction((t)async{await t.delete('memberships',where:'photo=?',whereArgs:[id]);for(final group in groups.toSet()){await t.insert('memberships',{'photo':id,'album':group});}await t.update('photos',{'primary_album':choosePrimary(groups,primary),'tags':tags},where:'id=?',whereArgs:[id]);});}
   Future<void> flag(String id,String field,bool value)async{if(!['favorite','trashed'].contains(field))throw ArgumentError('Invalid field');await db.update('photos',{field:value?1:0},where:'id=?',whereArgs:[id]);}
