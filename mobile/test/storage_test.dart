@@ -124,7 +124,9 @@ void main(){
       await cat.setting('auto','1');
       final root=cat.root;
       // Reconstruct the prior additive schema using the unchanged base tables.
-      await cat.db.execute('DROP TABLE face_scans');
+      await cat.db.execute('DROP TABLE identity_rejections');
+    await cat.db.execute('DROP TABLE face_embeddings');
+    await cat.db.execute('DROP TABLE face_scans');
     await cat.db.execute('DROP TABLE faces');
     await cat.db.execute('DROP TABLE people');
     await cat.db.execute('DROP TABLE visual_pairs');
@@ -227,6 +229,8 @@ void main(){
     final job=await cat.beginScan(dir.path,'copy');
     await cat.setScanState(job,'paused');
     final root=cat.root;
+    await cat.db.execute('DROP TABLE identity_rejections');
+    await cat.db.execute('DROP TABLE face_embeddings');
     await cat.db.execute('DROP TABLE face_scans');
     await cat.db.execute('DROP TABLE faces');
     await cat.db.execute('DROP TABLE people');
@@ -264,6 +268,8 @@ void main(){
     final item=(await all()).single,id=item['id'] as String;
     await cat.flag(id,'favorite',true);
     final root=cat.root;
+    await cat.db.execute('DROP TABLE identity_rejections');
+    await cat.db.execute('DROP TABLE face_embeddings');
     await cat.db.execute('DROP TABLE face_scans');
     await cat.db.execute('DROP TABLE faces');
     await cat.db.execute('DROP TABLE people');
@@ -327,6 +333,8 @@ void main(){
   test('schema 5 upgrades and visual index can be populated on existing photos',()async{
     await copy(source);
     final id=await digestFile(source),root=cat.root;
+    await cat.db.execute('DROP TABLE identity_rejections');
+    await cat.db.execute('DROP TABLE face_embeddings');
     await cat.db.execute('DROP TABLE face_scans');
     await cat.db.execute('DROP TABLE faces');
     await cat.db.execute('DROP TABLE people');
@@ -398,6 +406,8 @@ void main(){
   test('schema 6 upgrade retains photo data and creates people collections',()async{
     await copy(source);
     final photo=await digestFile(source),root=cat.root;
+    await cat.db.execute('DROP TABLE identity_rejections');
+    await cat.db.execute('DROP TABLE face_embeddings');
     await cat.db.execute('DROP TABLE face_scans');
     await cat.db.execute('DROP TABLE faces');
     await cat.db.execute('DROP TABLE people');
@@ -409,5 +419,53 @@ void main(){
     expect((await all()).single['id'],photo);
     expect(await cat.people(),isEmpty);
     expect(await cat.pendingFaces(),hasLength(1));
+  });
+
+  test('identity suggestions use confirmed reference faces and remember rejections',()async{
+    await copy(source);
+    final other=await File(p.join(dir.path,'identity.jpg')).writeAsString('second photo');
+    await copy(other);
+    final a=await digestFile(source),b=await digestFile(other);
+    final box=[{'x':0.1,'y':0.2,'w':0.3,'h':0.4}];
+    await cat.storeDetectedFaces(a,box,'test');
+    await cat.storeDetectedFaces(b,box,'test');
+    final first=(await cat.facesFor(a)).single['id'] as int,second=(await cat.facesFor(b)).single['id'] as int;
+    final person=await cat.addPerson('Example');
+    final model=List.filled(64,'a').join(),otherModel=List.filled(64,'b').join();
+    final vector=List<double>.filled(128,0)..[0]=1;
+    await cat.assignFace(first,person);
+    await cat.storeEmbedding(first,model,vector);
+    await cat.storeEmbedding(second,otherModel,vector);
+    expect(await cat.identitySuggestions(model),isEmpty);
+    await cat.storeEmbedding(second,model,vector);
+    expect((await cat.identitySuggestions(model)).single['suggested_person'],person);
+    expect((await cat.facesFor(b)).single['person'],isNull);
+    await cat.rejectIdentity(second,person);
+    final root=cat.root;
+    await cat.db.close();
+    cat=Catalog();
+    await cat.open(directory:root,factory:databaseFactoryFfi);
+    expect((await cat.identitySuggestions(model)).single['suggested_person'],isNull);
+    await cat.assignFace(second,person);
+    expect(await cat.identitySuggestions(model),isEmpty);
+    await cat.assignFace(second,null);
+    expect((await cat.identitySuggestions(model)).single['suggested_person'],isNull);
+    await cat.clearEmbeddings();
+    expect(await cat.pendingEmbeddings(model),hasLength(2));
+    expect((await cat.facesFor(a)).single['person'],person);
+  });
+  test('schema 7 upgrade retains confirmed face assignments',()async{
+    await copy(source);
+    final photo=await digestFile(source),root=cat.root;
+    final person=await cat.addPerson('Example');
+    await cat.addManualFace(photo,person);
+    await cat.db.execute('DROP TABLE identity_rejections');
+    await cat.db.execute('DROP TABLE face_embeddings');
+    await cat.db.setVersion(7);
+    await cat.db.close();
+    cat=Catalog();
+    await cat.open(directory:root,factory:databaseFactoryFfi);
+    expect(await cat.db.getVersion(),Catalog.schema);
+    expect((await cat.facesFor(photo)).single['person'],person);
   });
 }
