@@ -4,10 +4,10 @@ import re
 import sqlite3
 
 source = (Path(__file__).resolve().parents[1] / 'mobile/lib/catalog.dart').read_text()
-schema = source.split('Future<void> _clusterSchema(DatabaseExecutor d) async {', 1)[1].split('  Future<void> _configure', 1)[0]
+schema = source.split('Future<void> _clusterSchema(DatabaseExecutor d) async {', 1)[1].split('Future<void> _contentSchema', 1)[0]
 ddl = re.findall(r"await d\.execute\('([^'\n]+)'\);", schema)
 assert len(ddl) == 4, ddl
-assert 'await _clusterSchema(d);}' in source.split('Future<void> _create(', 1)[1].split('String original(', 1)[0]
+assert 'await _clusterSchema(d);' in source.split('Future<void> _create(', 1)[1].split('String original(', 1)[0]
 for name in ('people', 'albums', 'storeEmbedding', 'identitySuggestions', 'groupClusterWindow'):
     assert len(re.findall(r'^\s+Future<[^;\n]+>\s+' + name + r'\(', source, re.M)) == 1, name
 
