@@ -124,7 +124,8 @@ void main(){
       await cat.setting('auto','1');
       final root=cat.root;
       // Reconstruct the prior additive schema using the unchanged base tables.
-      await cat.db.execute('DROP TABLE content_scans');
+      await cat.db.execute('DROP TABLE video_info');
+    await cat.db.execute('DROP TABLE content_scans');
     await cat.db.execute('DROP TABLE content_suppressed');
     await cat.db.execute('DROP TABLE content_labels');
     await cat.db.execute('DROP TABLE face_cluster_members');
@@ -235,6 +236,7 @@ void main(){
     final job=await cat.beginScan(dir.path,'copy');
     await cat.setScanState(job,'paused');
     final root=cat.root;
+    await cat.db.execute('DROP TABLE video_info');
     await cat.db.execute('DROP TABLE content_scans');
     await cat.db.execute('DROP TABLE content_suppressed');
     await cat.db.execute('DROP TABLE content_labels');
@@ -280,6 +282,7 @@ void main(){
     final item=(await all()).single,id=item['id'] as String;
     await cat.flag(id,'favorite',true);
     final root=cat.root;
+    await cat.db.execute('DROP TABLE video_info');
     await cat.db.execute('DROP TABLE content_scans');
     await cat.db.execute('DROP TABLE content_suppressed');
     await cat.db.execute('DROP TABLE content_labels');
@@ -351,6 +354,7 @@ void main(){
   test('schema 5 upgrades and visual index can be populated on existing photos',()async{
     await copy(source);
     final id=await digestFile(source),root=cat.root;
+    await cat.db.execute('DROP TABLE video_info');
     await cat.db.execute('DROP TABLE content_scans');
     await cat.db.execute('DROP TABLE content_suppressed');
     await cat.db.execute('DROP TABLE content_labels');
@@ -430,6 +434,7 @@ void main(){
   test('schema 6 upgrade retains photo data and creates people collections',()async{
     await copy(source);
     final photo=await digestFile(source),root=cat.root;
+    await cat.db.execute('DROP TABLE video_info');
     await cat.db.execute('DROP TABLE content_scans');
     await cat.db.execute('DROP TABLE content_suppressed');
     await cat.db.execute('DROP TABLE content_labels');
@@ -489,6 +494,7 @@ void main(){
     final photo=await digestFile(source),root=cat.root;
     final person=await cat.addPerson('Example');
     await cat.addManualFace(photo,person);
+    await cat.db.execute('DROP TABLE video_info');
     await cat.db.execute('DROP TABLE content_scans');
     await cat.db.execute('DROP TABLE content_suppressed');
     await cat.db.execute('DROP TABLE content_labels');
@@ -557,6 +563,7 @@ void main(){
     final face=(await cat.facesFor(photo)).single['id'] as int;
     final model=List.filled(64,'c').join();
     await cat.storeEmbedding(face,model,List<double>.filled(128,0)..[0]=1);
+    await cat.db.execute('DROP TABLE video_info');
     await cat.db.execute('DROP TABLE content_scans');
     await cat.db.execute('DROP TABLE content_suppressed');
     await cat.db.execute('DROP TABLE content_labels');
@@ -597,6 +604,7 @@ void main(){
   test('schema 9 upgrade preserves photos and exposes classification backfill',()async{
     await copy(source);
     final id=await digestFile(source),root=cat.root;
+    await cat.db.execute('DROP TABLE video_info');
     await cat.db.execute('DROP TABLE content_scans');
     await cat.db.execute('DROP TABLE content_suppressed');
     await cat.db.execute('DROP TABLE content_labels');
@@ -608,5 +616,36 @@ void main(){
     expect(await cat.indexRuleLabels(id,'receipt.jpg'),true);
     expect(await cat.photos('content:possible document','',10),hasLength(1));
     expect(await cat.pendingContent('rules-v1'),isEmpty);
+  });
+
+  test('videos share deduplication but do not enter photo-only indexing queues',()async{
+    final f=await File(p.join(dir.path,'clip.mp4')).writeAsString('video fixture');
+    expect(await copy(f),true);
+    expect(await copy(f),false);
+    final id=await digestFile(f);
+    expect(await cat.photos('videos','video',10),hasLength(1));
+    expect(await cat.photos('images','',10),isEmpty);
+    expect(await cat.photos('unknown-duration','',10),hasLength(1));
+    expect(await cat.pendingMetadata(),isEmpty);
+    expect(await cat.pendingFaces(),isEmpty);
+    expect(await cat.pendingVisual(),isEmpty);
+    expect(await cat.pendingContent('rules-v1'),isEmpty);
+    await cat.db.update('video_info',{'duration_ms':180000},where:'photo=?',whereArgs:[id]);
+    expect(await cat.photos('shorts','',10),hasLength(1));
+    expect(await cat.photos('long-videos','',10),isEmpty);
+    await cat.db.update('video_info',{'duration_ms':180001},where:'photo=?',whereArgs:[id]);
+    expect(await cat.photos('shorts','',10),isEmpty);
+    expect(await cat.photos('long-videos','',10),hasLength(1));
+    expect(await f.readAsString(),'video fixture');
+  });
+  test('schema 10 migration retains photo library and creates video catalog',()async{
+    await copy(source);
+    final id=await digestFile(source),root=cat.root;
+    await cat.db.execute('DROP TABLE video_info');
+    await cat.db.setVersion(10);
+    await cat.db.close();cat=Catalog();await cat.open(directory:root,factory:databaseFactoryFfi);
+    expect(await cat.db.getVersion(),Catalog.schema);
+    expect((await cat.photos('images','',10)).single['id'],id);
+    expect(await cat.photos('videos','',10),isEmpty);
   });
 }
