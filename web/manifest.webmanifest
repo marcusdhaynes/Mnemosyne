@@ -1,1 +1,1 @@
-{"name":"Mnemosyne Photo Manager","short_name":"Mnemosyne","start_url":"./","scope":"./","display":"standalone","background_color":"#101119","theme_color":"#101119","icons":[{"src":"icon.svg","sizes":"any","type":"image/svg+xml","purpose":"any"}]}
+{"name":"Mnemosyne Media Manager","short_name":"Mnemosyne","start_url":"./","scope":"./","display":"standalone","background_color":"#101119","theme_color":"#101119","icons":[{"src":"icon.svg","sizes":"any","type":"image/svg+xml","purpose":"any"}]}

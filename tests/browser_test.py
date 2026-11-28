@@ -1,5 +1,5 @@
 from playwright.sync_api import sync_playwright
-import base64, os
+import base64, os, subprocess, tempfile
 PNG=base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII=')
 with sync_playwright() as p:
  b=p.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH'),args=['--no-sandbox']); page=b.new_page(viewport={'width':390,'height':844}); errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
@@ -13,4 +13,26 @@ with sync_playwright() as p:
  page.reload();page.get_by_text('Local library ready.').wait_for();assert page.locator('#grid article').count()==1
  page.get_by_role('button',name='Open first.png').click();page.locator('#trashPhoto').click();page.get_by_text('Nothing here yet.').wait_for();page.locator('[data-view=trash]').click();page.get_by_role('button',name='Open first.png').click();page.locator('#trashPhoto').click();page.locator('[data-view=all]').click();page.get_by_role('button',name='Open first.png').wait_for()
  page.get_by_role('button',name='Open first.png').click();page.locator('#trashPhoto').click();page.locator('[data-view=trash]').click();page.get_by_role('button',name='Open first.png').click();page.on('dialog',lambda d:d.accept());page.locator('#purgePhoto').click();page.get_by_text('0 unique originals',exact=False).wait_for();assert not errors,errors
- print('PASS: duplicate import, multi-album references, one original, persistence, trash, restore, deletion');b.close()
+ with tempfile.TemporaryDirectory() as directory:
+  fixture=os.path.join(directory,'clip.webm')
+  subprocess.run(['ffmpeg','-hide_banner','-loglevel','error','-f','lavfi','-i','color=c=blue:s=640x360:r=10:d=2','-c:v','libvpx-vp9','-pix_fmt','yuv420p','-an','-y',fixture],check=True)
+  payload=open(fixture,'rb').read()
+  page.locator('#import').click()
+  page.locator('#files').set_input_files([{'name':'clip.webm','mimeType':'video/webm','buffer':payload},{'name':'copy.webm','mimeType':'video/webm','buffer':payload}])
+  page.get_by_text('Finished: 1 new, 1 duplicates, 0 failed.',exact=False).wait_for()
+  page.locator('[data-view=shorts]').click();page.get_by_role('button',name='Open clip.webm').wait_for()
+  assert page.locator('#grid article').count()==1
+  page.get_by_role('button',name='Open clip.webm').click()
+  page.locator('#videoPreview').wait_for(state='visible')
+  page.wait_for_function("document.getElementById('videoPreview').readyState>=1")
+  assert page.locator('#videoPreview').evaluate('(v)=>v.videoWidth')==640
+  assert page.locator('#photoInfo').inner_text().find('00:02')>=0
+  page.locator('#detail [data-close]').click()
+  assert page.locator('#videoPreview').evaluate("(v)=>v.paused&&!v.hasAttribute('src')")
+  page.locator('[data-view=images]').click()
+  assert page.locator('#grid article').count()==0
+  page.reload();page.get_by_text('Local library ready.').wait_for()
+  page.locator('[data-view=videos]').click();page.get_by_role('button',name='Open clip.webm').wait_for()
+  assert page.locator('#grid article').count()==1
+  assert not errors,errors
+ print('PASS: photo and video duplicate import, albums, persistence, trash, restore, deletion, Shorts, metadata and preview');b.close()

@@ -54,6 +54,7 @@ jobs:
       - run: python tests/check_search_schema.py
       - run: python tests/check_release_package.py
       - run: pip install playwright && python -m playwright install --with-deps chromium
+      - run: command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
       - run: |
           python -m http.server 8765 --directory web &
           sleep 2
