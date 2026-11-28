@@ -151,6 +151,14 @@ jobs:
           fi
       - name: Package native build and SHA-256 manifest
         run: python tool/qualify.py --target ${{ matrix.target }} --output qualified
+      - name: Preserve compiled Android candidate for troubleshooting
+        if: matrix.target == 'apk'
+        uses: actions/upload-artifact@v4
+        with:
+          name: unqualified-android-candidate-${{ github.sha }}
+          path: mobile/qualified/
+          if-no-files-found: error
+          overwrite: true
       - name: Enable KVM for dedicated Android emulator
         if: matrix.target == 'apk'
         run: |

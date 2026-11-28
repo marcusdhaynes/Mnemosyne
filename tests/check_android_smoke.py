@@ -29,3 +29,12 @@ with tempfile.TemporaryDirectory() as tmp:
     reject('missing ABI',lambda:inspect_zip(apk,'arm64-v8a'))
     with zipfile.ZipFile(apk,'a') as z:z.writestr('classes.dex',b'duplicate')
     reject('duplicate entries',lambda:inspect_zip(apk,'x86_64'))
+
+# AAPT2 renamed sdkVersion to minSdkVersion; accept both, reject ambiguity.
+from android_smoke import minimum_sdk
+for s in ["sdkVersion:'23'", "minSdkVersion:'23'", "sdkVersion:'23'\nminSdkVersion:'23'", "minSdkVersion: '23'\r\n"]:
+    assert minimum_sdk(s)==23
+    print('PASS supported SDK field',repr(s))
+for s in ['', "sdkVersion:'23'\nminSdkVersion:'24'", "minSdkVersion:'Q'", "targetSdkVersion:'36'"]:
+    reject('missing or conflicting SDK field '+repr(s),lambda:minimum_sdk(s))
+assert inspect_badging(badging.replace('sdkVersion:', 'minSdkVersion:'),'0.4.8+30')['min_sdk']==23

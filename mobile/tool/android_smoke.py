@@ -12,6 +12,13 @@ import zipfile
 PACKAGE = 'app.iris.iris'
 
 
+def minimum_sdk(text):
+    values=re.findall(r"^(?:sdkVersion|minSdkVersion):\s*'(\d+)'\s*$",text,re.M)
+    if not values or len(set(values))!=1:
+        raise ValueError('Missing or conflicting minimum SDK fields')
+    return int(values[0])
+
+
 def inspect_badging(text, version):
     def field(pattern):
         result = re.search(pattern, text, re.M)
@@ -25,7 +32,7 @@ def inspect_badging(text, version):
     activity = field(r"^launchable-activity: name='([^']+)'")
     if not activity.startswith(package + '.') or not re.fullmatch(r'[A-Za-z0-9_.$]+', activity):
         raise ValueError('Unexpected launcher activity')
-    minimum = int(field(r"^sdkVersion:'(\d+)"))
+    minimum = minimum_sdk(text)
     target = int(field(r"^targetSdkVersion:'(\d+)"))
     if minimum < 23 or target < minimum:
         raise ValueError('Unexpected SDK configuration')
@@ -67,7 +74,9 @@ def run(qualified, output):
     report = {'commit': m['commit'], 'version': m['version'], 'sha256': m['sha256'], 'abi': abi, 'checks': []}
     try:
         inspect_zip(apk, abi)
-        info = inspect_badging(command(tools[-1] / 'aapt2', 'dump', 'badging', apk), m['version'])
+        badging = command(tools[-1] / 'aapt2', 'dump', 'badging', apk)
+        (output / 'apk-badging.txt').write_text(badging + '\n', encoding='utf-8')
+        info = inspect_badging(badging, m['version'])
         report.update(info)
         cert = command(tools[-1] / 'apksigner', 'verify', '--verbose', '--print-certs', apk)
         (output / 'signature.txt').write_text(cert + '\n')
@@ -98,6 +107,9 @@ def run(qualified, output):
             report['checks'].append({'launch': n, 'am_start_ms': elapsed, 'pid': pid})
             command(*adb, 'shell', 'am', 'force-stop', PACKAGE)
         report['checks'].append('relaunch_passed')
+    except Exception as error:
+        report['error'] = str(error)
+        raise
     finally:
         (output / 'android-smoke.json').write_text(json.dumps(report, indent=2) + '\n')
     print(json.dumps(report, indent=2))
