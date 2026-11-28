@@ -338,7 +338,7 @@ class Catalog {
     }catch(e){debugPrint('Visual index deferred: $e');return false;}
   }
   Future<List<Map<String,Object?>>> pendingVisual({String after='',int limit=100})=>db.rawQuery('SELECT p.* FROM photos p WHERE p.id>? AND p.trashed=0 AND NOT EXISTS (SELECT 1 FROM video_info v WHERE v.photo=p.id) AND NOT EXISTS (SELECT 1 FROM visual_hashes h WHERE h.photo=p.id) ORDER BY p.id LIMIT ?',[after,limit]);
-  Future<List<Map<String,Object?>>> visualReview({String decision='pending',int limit=100})=>db.rawQuery('SELECT v.*,a.name AS name_a,b.name AS name_b,a.bytes AS bytes_a,b.bytes AS bytes_b FROM visual_pairs v JOIN photos a ON a.id=v.a JOIN photos b ON b.id=v.b WHERE v.decision=? AND a.trashed=0 AND b.trashed=0 ORDER BY v.distance,v.a,v.b LIMIT ?',[decision,limit]);
+  Future<List<Map<String,Object?>>> visualReview({String decision='pending',int limit=100,int offset=0})=>db.rawQuery('SELECT v.*,a.name AS name_a,b.name AS name_b,a.bytes AS bytes_a,b.bytes AS bytes_b,a.favorite AS favorite_a,b.favorite AS favorite_b,ma.width AS width_a,ma.height AS height_a,mb.width AS width_b,mb.height AS height_b FROM visual_pairs v JOIN photos a ON a.id=v.a JOIN photos b ON b.id=v.b LEFT JOIN photo_metadata ma ON ma.photo=a.id LEFT JOIN photo_metadata mb ON mb.photo=b.id WHERE v.decision=? AND a.trashed=0 AND b.trashed=0 ORDER BY v.distance,v.a,v.b LIMIT ? OFFSET ?',[decision,limit.clamp(1,101).toInt(),offset<0?0:offset]);
   Future<void> reviewVisual(String a,String b,String decision) async {
     if(!['pending','distinct','similar'].contains(decision))throw ArgumentError('Invalid decision');
     final changed=await db.update('visual_pairs',{'decision':decision},where:'a=? AND b=?',whereArgs:[a,b]);

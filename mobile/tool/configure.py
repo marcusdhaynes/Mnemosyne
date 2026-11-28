@@ -90,4 +90,17 @@ if config.exists():
   if gradle.exists():
    s=gradle.read_text()
    updated=re.sub(r'\bjcenter\s*\(\s*\)', 'mavenCentral()', s)
+   # AGP 8+ requires namespace in build.gradle, not the manifest.
+   manifest=root/'android/src/main/AndroidManifest.xml'
+   if not re.search(r'(?m)^\s*namespace\s*[= ]',updated):
+    if not manifest.exists(): raise RuntimeError('video_thumbnail manifest missing')
+    ms=manifest.read_text()
+    package=re.search(r'\bpackage\s*=\s*["\x27]([A-Za-z_][A-Za-z0-9_.]*)["\x27]',ms)
+    if not package: raise RuntimeError('video_thumbnail package missing')
+    updated,n=re.subn(r'\bandroid\s*\{',lambda m:m[0]+"\n    namespace '"+package[1]+"'",updated,count=1)
+    if n!=1: raise RuntimeError('video_thumbnail android block missing')
+   if manifest.exists():
+    ms=manifest.read_text()
+    cleaned=re.sub(r'(<manifest\b[^>]*?)\s+package\s*=\s*["\x27][A-Za-z_][A-Za-z0-9_.]*["\x27]',r'\1',ms,count=1)
+    if cleaned!=ms: manifest.write_text(cleaned)
    if updated!=s: gradle.write_text(updated)
