@@ -57,7 +57,7 @@ Future<Uint8List?> makeThumb(String path,String expectedDigest,{int maxEdge=320}
 }
 class Catalog {
   late final Database db; late final Directory root; bool _ingesting=false;
-  static const schema=14;
+  static const schema=15;
   bool searchAccelerated=false;
   int recoveryWarnings=0;
   Future<void> open({Directory? directory,DatabaseFactory? factory}) async {
@@ -69,9 +69,10 @@ class Catalog {
     db=factory!=null?await factory.openDatabase(path,options:OpenDatabaseOptions(version:schema,onConfigure:_configure,onCreate:_create,onUpgrade:_upgrade)):await openDatabase(path,version:schema,onConfigure:_configure,onCreate:_create,onUpgrade:_upgrade);
     searchAccelerated=(await db.rawQuery("SELECT name FROM sqlite_master WHERE name='search_fts' AND type='table'")).isNotEmpty;
     await recoverPending();
+    await db.update('tracked_sources',{'state':'partial'},where:"state='running'");
     await db.update('scan_jobs',{'state':'interrupted'},where:'state=?',whereArgs:['running']);
   }
-  Future<void> _upgrade(Database d,int old,int next) async {if(old<2)await _storageSchema(d);if(old<3)await _scanSchema(d);if(old<4)await _volumeSchema(d);if(old<5)await _metadataSchema(d);if(old<6)await _visualSchema(d);if(old<7)await _peopleSchema(d);if(old<8)await _identitySchema(d);if(old<9)await _clusterSchema(d);if(old<10)await _contentSchema(d);if(old<11)await _videoSchema(d);if(old<12)await _ocrSchema(d);if(old<13)await _searchSchema(d);if(old<14)await _searchQueueSchema(d);}
+  Future<void> _upgrade(Database d,int old,int next) async {if(old<2)await _storageSchema(d);if(old<3)await _scanSchema(d);if(old<4)await _volumeSchema(d);if(old<5)await _metadataSchema(d);if(old<6)await _visualSchema(d);if(old<7)await _peopleSchema(d);if(old<8)await _identitySchema(d);if(old<9)await _clusterSchema(d);if(old<10)await _contentSchema(d);if(old<11)await _videoSchema(d);if(old<12)await _ocrSchema(d);if(old<13)await _searchSchema(d);if(old<14)await _searchQueueSchema(d);if(old<15)await _trackedSourceSchema(d);}
   Future<void> _storageSchema(DatabaseExecutor d) async {
     await d.execute('CREATE TABLE IF NOT EXISTS external_refs(path TEXT PRIMARY KEY,photo TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE)');
     await d.execute('CREATE INDEX IF NOT EXISTS external_refs_photo ON external_refs(photo)');
@@ -162,8 +163,14 @@ class Catalog {
     await d.execute("CREATE TRIGGER search_doc_delete AFTER DELETE ON search_docs BEGIN INSERT INTO search_fts(search_fts,rowid,body) VALUES('delete',old.id,old.body); INSERT OR IGNORE INTO search_dirty(photo) SELECT id FROM photos WHERE id=old.photo; END");
     await d.execute('CREATE TRIGGER IF NOT EXISTS search_dirty_insert AFTER INSERT ON photos BEGIN INSERT OR IGNORE INTO search_dirty(photo) VALUES(new.id); END');
   }
+  Future<void> _trackedSourceSchema(DatabaseExecutor d) async {
+    await d.execute("CREATE TABLE IF NOT EXISTS tracked_sources(id INTEGER PRIMARY KEY AUTOINCREMENT,label TEXT NOT NULL,root TEXT NOT NULL UNIQUE,provider TEXT NOT NULL,mode TEXT NOT NULL CHECK(mode IN ('reference','copy')),state TEXT NOT NULL DEFAULT 'idle' CHECK(state IN ('idle','running','complete','partial','offline','paused','disabled')),generation INTEGER NOT NULL DEFAULT 0,updated INTEGER NOT NULL)");
+    await d.execute("CREATE TABLE IF NOT EXISTS tracked_entries(source INTEGER NOT NULL REFERENCES tracked_sources(id) ON DELETE CASCADE,path TEXT NOT NULL,photo TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,generation INTEGER NOT NULL,availability TEXT NOT NULL CHECK(availability IN ('seen','not_seen')),PRIMARY KEY(source,path))");
+    await d.execute('CREATE INDEX IF NOT EXISTS tracked_entry_photo ON tracked_entries(photo,source)');
+    await d.execute('CREATE INDEX IF NOT EXISTS tracked_entry_generation ON tracked_entries(source,generation)');
+  }
   Future<void> _configure(Database d) async {await d.execute('PRAGMA foreign_keys=ON');}
-  Future<void> _create(Database d,int v) async {await d.execute('CREATE TABLE photos(id TEXT PRIMARY KEY,name TEXT NOT NULL,bytes INTEGER NOT NULL,date INTEGER NOT NULL,extension TEXT NOT NULL,favorite INTEGER DEFAULT 0,trashed INTEGER DEFAULT 0,tags TEXT DEFAULT \'\',primary_album TEXT)');await d.execute('CREATE TABLE albums(id TEXT PRIMARY KEY,name TEXT UNIQUE COLLATE NOCASE NOT NULL)');await d.execute('CREATE TABLE memberships(photo TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,album TEXT NOT NULL REFERENCES albums(id) ON DELETE CASCADE,PRIMARY KEY(photo,album))');await d.execute('CREATE INDEX membership_album ON memberships(album,photo)');await d.execute('CREATE TABLE sources(source TEXT PRIMARY KEY,photo TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,modified INTEGER NOT NULL)');await d.execute('CREATE INDEX photo_date ON photos(date DESC)');await d.execute('CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)');await _storageSchema(d);await _scanSchema(d);await _volumeSchema(d);await _metadataSchema(d);await _visualSchema(d);await _peopleSchema(d);await _identitySchema(d);await _clusterSchema(d);await _contentSchema(d);await _videoSchema(d);await _ocrSchema(d);await _searchSchema(d);await _searchQueueSchema(d);}
+  Future<void> _create(Database d,int v) async {await d.execute('CREATE TABLE photos(id TEXT PRIMARY KEY,name TEXT NOT NULL,bytes INTEGER NOT NULL,date INTEGER NOT NULL,extension TEXT NOT NULL,favorite INTEGER DEFAULT 0,trashed INTEGER DEFAULT 0,tags TEXT DEFAULT \'\',primary_album TEXT)');await d.execute('CREATE TABLE albums(id TEXT PRIMARY KEY,name TEXT UNIQUE COLLATE NOCASE NOT NULL)');await d.execute('CREATE TABLE memberships(photo TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,album TEXT NOT NULL REFERENCES albums(id) ON DELETE CASCADE,PRIMARY KEY(photo,album))');await d.execute('CREATE INDEX membership_album ON memberships(album,photo)');await d.execute('CREATE TABLE sources(source TEXT PRIMARY KEY,photo TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,modified INTEGER NOT NULL)');await d.execute('CREATE INDEX photo_date ON photos(date DESC)');await d.execute('CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)');await _storageSchema(d);await _scanSchema(d);await _volumeSchema(d);await _metadataSchema(d);await _visualSchema(d);await _peopleSchema(d);await _identitySchema(d);await _clusterSchema(d);await _contentSchema(d);await _videoSchema(d);await _ocrSchema(d);await _searchSchema(d);await _searchQueueSchema(d);await _trackedSourceSchema(d);}
   String original(Map<String,Object?> photo)=>p.join(root.path,'originals',photo['id'].toString()+photo['extension'].toString());
   String thumb(String id)=>p.join(root.path,'thumbs',id+'.jpg');
   Future<bool> known(String source,int modified) async {final r=await db.rawQuery('SELECT photos.id,photos.extension FROM sources JOIN photos ON photos.id=sources.photo WHERE source=? AND modified=?',[source,modified]);return r.isNotEmpty&&await File(original(r.first)).exists();}

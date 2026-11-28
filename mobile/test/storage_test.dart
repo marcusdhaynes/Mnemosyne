@@ -25,6 +25,8 @@ void main(){
   Future<bool> copy(File f)=>cat.ingest(f,name:p.basename(f.path),source:'file:'+f.path,modified:1,date:1);
   Future<List<Map<String,Object?>>> all()=>cat.photos('all','',100);
   Future<void> dropSearchSchema()async{
+    await cat.db.execute('DROP TABLE IF EXISTS tracked_entries');
+    await cat.db.execute('DROP TABLE IF EXISTS tracked_sources');
     final triggers=await cat.db.rawQuery("SELECT name FROM sqlite_master WHERE type='trigger' AND name GLOB 'search_*'");
     for(final trigger in triggers){await cat.db.execute('DROP TRIGGER IF EXISTS '+(trigger['name'] as String));}
     await cat.db.execute('DROP TABLE IF EXISTS search_fts');
