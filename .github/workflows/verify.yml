@@ -2,10 +2,10 @@ name: Mnemosyne verification and gated deployment
 on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
-# Cancel superseded runs in this workflow/branch without interfering with other apps.
+# Keep active verification running; GitHub replaces older pending runs in this group.
 concurrency:
   group: mnemosyne-verify-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   retire-stale:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -100,6 +100,8 @@ jobs:
           java-version: '17'
       - if: matrix.target == 'apk'
         uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
       - if: matrix.target == 'apk'
         name: Install Android API 36
         run: |
