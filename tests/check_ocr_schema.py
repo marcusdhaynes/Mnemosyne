@@ -3,10 +3,10 @@ import re
 import sqlite3
 
 source=(Path(__file__).resolve().parents[1]/'mobile/lib/catalog.dart').read_text()
-schema=source.split('Future<void> _ocrSchema(DatabaseExecutor d) async {',1)[1].split('Future<void> _configure',1)[0]
+schema=source.split('Future<void> _ocrSchema(DatabaseExecutor d) async {',1)[1].split('Future<void> _searchSchema',1)[0]
 ddl=[m[2] for m in re.finditer(r"""await d\.execute\((['"])(.*?)\1\);""",schema)]
 assert len(ddl)==2,ddl
-assert 'await _ocrSchema(d);}' in source.split('Future<void> _create(',1)[1].split('String original(',1)[0]
+assert 'await _ocrSchema(d);' in source.split('Future<void> _create(',1)[1].split('String original(',1)[0]
 db=sqlite3.connect(':memory:')
 db.execute('PRAGMA foreign_keys=ON')
 db.executescript('CREATE TABLE photos(id TEXT PRIMARY KEY,trashed INTEGER DEFAULT 0); CREATE TABLE video_info(photo TEXT PRIMARY KEY REFERENCES photos(id));')
