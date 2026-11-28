@@ -34,3 +34,9 @@ Storage paths, SQLite schema and IndexedDB identifiers intentionally stay unchan
 - Scan completion no longer reports an interrupted scan as finished; final refresh remains inside the busy state.
 - Three storage regression cases added (duplicate reuse and metadata preservation, corrupt original preservation, journal byte-count mismatch). Native execution remains unverified.
 - Categories 04, 05, 10 and 13 advanced. Verified complete count unchanged: 0/125. Next: native CI evidence, bounded thumbnail decoding, migrations, and source identity / authorization durability.
+
+## Round 05 — bounded thumbnail pipeline and migration coverage
+- Native thumbnails use Flutter image descriptors to inspect dimensions before frame decoding and request a maximum 320-pixel edge. Conservative limits: 40 MiB encoded input, 32 million source pixels, 16,384 pixels per source edge. Read allocation is tied to measured file length. Unsupported/oversized inputs retain catalog entries and originals without a thumbnail; full-resolution rendering and broader RAW/HEIC support are not covered.
+- Source bytes are checked against the catalog SHA-256 before thumbnail generation. Cache writes use a flushed temporary file and rename; image/codec/descriptor/buffer resources are disposed in all paths. Decoder internals can still allocate source-sized buffers; device memory benchmarks remain necessary.
+- Five additional regression cases: dimension guard, real image output/digest and cache, schema 1 and 2 upgrade fixtures, interrupted scan persistence. Fixtures reconstruct historical additive table layouts; real installed upgrade tests and native execution remain pending.
+- Categories 04, 05, 10 and 13 advanced. No measured performance or new verified completion claimed; verified complete remains 0/125. Next: source authorization/identity and persistent automatic scan queue, and native CI results.
