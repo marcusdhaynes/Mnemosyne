@@ -1,0 +1,30 @@
+name: Windows existing package interaction qualification
+on:
+  push:
+    branches: [qualification/windows-smoke-r40]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  smoke-existing-package:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 46130499384
+          name: mnemosyne-beta-windows-73d915c652f734cf3875b025bef84efed003595d
+          path: package
+      - name: Exercise exact previously compiled Windows package
+        run: python mobile/tool/windows_package_smoke.py --qualified package --output windows-smoke --commit 73d915c652f734cf3875b025bef84efed003595d --run-id 46130499384
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-interaction-73d915c652f734cf3875b025bef84efed003595d
+          path: windows-smoke/
+          if-no-files-found: ignore

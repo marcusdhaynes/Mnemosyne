@@ -1,5 +1,9 @@
 name: Mnemosyne verification and gated deployment
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+    branches-ignore: [qualification/windows-smoke-r40]
+  pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 # Keep active verification running; GitHub replaces older pending runs in this group.
