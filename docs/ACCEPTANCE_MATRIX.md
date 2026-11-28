@@ -37,3 +37,9 @@ Revision 10aa06dbe6453a9ecc6bd46f03ccb099a970ff1b, workflow 46129550867, Linux j
 ## Round 36 package interaction gate
 
 Linux CI now extracts the exact hashed release package into an isolated directory, launches its executable under Xvfb/Openbox, waits for a visible window and initialized catalog, creates an album using real keyboard events, closes, relaunches, verifies persisted album state, repeats in a 600px wide window, and checks catalog integrity. Captures screenshots, logs and a JSON report separately from the qualified package. This test is authored, not yet run; no installed-device evidence on other targets. The app uses a compact tools menu under 1000 logical pixels and desktop Ctrl/Cmd+N for new albums. No new database schema.
+
+## Round 37 beta distribution gate
+
+Round 35 Android host acceptance succeeded (10,000 rows, 84 pages, 1,766 ms, FTS enabled), and the namespace conflict no longer blocked manifest merge. APK release then failed AAR validation (TensorFlow Lite compileSdk 31) and R8 missing classes. Targeted dependency corrections are committed, not yet build verified.
+
+Distribution is a separate main-branch job requiring the full qualification gate (including the Linux UI smoke test). It revalidates all five downloaded packages against the same workflow report, stages checksums, creates a draft prerelease, checks the server asset identities, sizes and SHA-256 digests, then publishes as a non-latest beta. Existing releases/tags are never replaced. Upload failures leave a draft requiring review; lack of a server digest blocks publication. iOS remains unsigned; device acceptance and stable signing are not established.

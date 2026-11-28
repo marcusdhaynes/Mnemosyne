@@ -67,6 +67,7 @@ jobs:
       - run: python tests/check_search_schema.py
       - run: python tests/check_release_package.py
       - run: python tests/check_release_set.py
+      - run: python tests/check_distribution.py
       - run: pip install playwright && python -m playwright install --with-deps chromium
       - run: command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
       - run: |
@@ -221,3 +222,48 @@ jobs:
           path: web
       - id: deployment
         uses: actions/deploy-pages@v4
+
+  publish-beta:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: [qualify-release]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    concurrency:
+      group: mnemosyne-beta-publication
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: mnemosyne-beta-*-${{ github.sha }}
+          path: native-artifacts
+          merge-multiple: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-qualification-${{ github.sha }}
+          path: qualification
+      - name: Prepare verified release assets
+        run: |
+          VERSION="$(sed -n 's/^version: *//p' mobile/pubspec.yaml)"
+          python mobile/tool/distribution.py stage --root native-artifacts --report qualification/release-qualification.json --output distribution --commit "$GITHUB_SHA" --version "$VERSION" --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT"
+      - name: Upload draft, verify server digests, publish beta
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          VERSION="$(sed -n 's/^version: *//p' mobile/pubspec.yaml)"
+          TAG="beta-${VERSION//+/-}-${GITHUB_SHA:0:12}"
+          # Never replace or modify an existing release or tag.
+          if gh release view "$TAG" >/dev/null 2>&1; then echo "Release already exists; review manually"; exit 1; fi
+          if git ls-remote --exit-code origin "refs/tags/$TAG" >/dev/null; then echo "Tag already exists"; exit 1; else rc=$?; test "$rc" -eq 2; fi
+          gh release create "$TAG" distribution/* --target "$GITHUB_SHA" --draft --prerelease --title "Mnemosyne $VERSION beta" --notes "Automated beta from commit $GITHUB_SHA. Includes five native packages, qualification report and SHA-256 checksums. iOS is unsigned; other signing and physical device acceptance are not established. Not a stable release."
+          ID="$(gh release view "$TAG" --json databaseId --jq .databaseId)"
+          gh api "repos/$GITHUB_REPOSITORY/releases/$ID" > remote-release.json
+          python mobile/tool/distribution.py verify-remote --output distribution --remote remote-release.json --commit "$GITHUB_SHA" --tag "$TAG"
+          gh release edit "$TAG" --draft=false --prerelease --latest=false
+          gh release view "$TAG" --json url,isDraft,isPrerelease

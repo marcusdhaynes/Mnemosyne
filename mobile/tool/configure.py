@@ -138,3 +138,22 @@ if config.exists() and any(x['name']=='tflite_flutter' for x in packages):
   s=props.read_text()
   s=re.sub(r'(?m)^\s*android\.uniquePackageNames\s*=.*(?:\n|$)','',s)
   props.write_text(s.rstrip()+'\n# Temporary TFLite namespace compatibility\nandroid.uniquePackageNames=false\n' if '# Temporary TFLite namespace compatibility' not in s else s.rstrip()+'\nandroid.uniquePackageNames=false\n')
+
+# Release AAR/R8 failures from pinned tflite_flutter 0.11.0 and ML Kit.
+# Keep R8 validation enabled; supply the actual missing API classes.
+if config.exists():
+ for plugin_name in ('tflite_flutter','google_mlkit_text_recognition'):
+  plugin=next((x for x in packages if x['name']==plugin_name),None)
+  if plugin is None: continue
+  uri=urlparse(plugin['rootUri'])
+  root=Path(url2pathname(uri.path)) if uri.scheme=='file' else (config.parent/unquote(plugin['rootUri'])).resolve()
+  gradle=root/'android/build.gradle'
+  if not gradle.exists(): continue
+  s=gradle.read_text()
+  if plugin_name=='tflite_flutter':
+   s=re.sub(r'\b(compileSdk(?:Version)?\s*(?:=\s*)?)31\b',r'\g<1>36',s)
+   if 'mnemosyne_gpu_api' not in s:
+    s+="\n// mnemosyne_gpu_api\nandroid { compileSdkVersion 36 }\ndependencies { implementation 'org.tensorflow:tensorflow-lite-gpu-api:2.11.0' }\n"
+  elif 'mnemosyne_ocr_classes' not in s:
+   s+="\n// mnemosyne_ocr_classes\ndependencies {\n"+''.join("    implementation 'com.google.mlkit:text-recognition-"+script+":16.0.1'\n" for script in ('chinese','devanagari','japanese','korean'))+"}\n"
+  gradle.write_text(s)
