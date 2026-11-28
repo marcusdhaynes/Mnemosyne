@@ -5,7 +5,7 @@ import re
 import tempfile
 
 source=(Path(__file__).resolve().parents[1]/'mobile/lib/catalog.dart').read_text()
-schema=source.split('Future<void> _trackedSourceSchema(DatabaseExecutor d) async {',1)[1].split('Future<void> _configure',1)[0]
+schema=source.split('Future<void> _trackedSourceSchema(DatabaseExecutor d) async {',1)[1].split('Future<void> _overrideSchema',1)[0]
 DDL=[m[2] for m in re.finditer(r"""await d\.execute\((['"])(.*?)\1\);""",schema)]
 assert len(DDL)==4
 assert 'if(old<15)await _trackedSourceSchema(d);' in source
