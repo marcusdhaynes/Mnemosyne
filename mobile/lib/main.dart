@@ -582,7 +582,7 @@ class _LibraryState extends State<Library> with WidgetsBindingObserver{
            final text=await engine.recognize(input);
            await cat.storeOcr(cursor,engine.source,text);
            done++;
-         }catch(e){skipped++;debugPrint('OCR deferred: '+e.runtimeType.toString());}
+         }on ProcessException{rethrow;}catch(e){skipped++;debugPrint('OCR deferred: '+e.runtimeType.toString());}
          finally{try{if(await input.exists())await input.delete();}catch(_){}}
          if((done+skipped)%5==0)message('OCR: $done processed · $skipped deferred');
          await Future<void>.delayed(Duration.zero);
