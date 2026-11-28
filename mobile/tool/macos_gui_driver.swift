@@ -19,12 +19,13 @@ guard args.count >= 3, let pid = Int32(args[2]),
       let app = NSRunningApplication(processIdentifier: pid),
       !app.isTerminated else { fail("Application unavailable") }
 func activate() {
-    _ = app.activate(options: [.activateIgnoringOtherApps])
-    for _ in 0..<50 {
+    for index in 0..<200 {
         if NSWorkspace.shared.frontmostApplication?.processIdentifier == pid { return }
-        Thread.sleep(forTimeInterval: 0.1)
+        if index % 10 == 0 { _ = app.activate(options: [.activateIgnoringOtherApps]) }
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
     }
-    fail("Application did not become foreground")
+    let front = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? -1
+    fail("Application did not become foreground; target=\(pid), actual=\(front), policy=\(app.activationPolicy.rawValue)")
 }
 func requireForeground() {
     guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {

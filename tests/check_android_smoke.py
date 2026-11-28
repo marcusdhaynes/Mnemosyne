@@ -62,3 +62,14 @@ with tempfile.TemporaryDirectory() as tmp:
         c.execute('INSERT INTO child VALUES (123)')
     reject('invalid foreign key', lambda: check_catalog(db, ['android first album']))
 print('PASS 9 additional accessibility and catalog fixtures')
+
+
+from android_smoke import album_edit_bounds
+dialog='<hierarchy><node package="app.iris.iris" enabled="true" text="Create" bounds="[10,10][30,30]"/><node package="app.iris.iris" enabled="true" text="Cancel" bounds="[30,10][50,30]"/><node package="app.iris.iris" enabled="true" class="android.widget.EditText" text="" bounds="[10,40][100,80]"/></hierarchy>'
+assert album_edit_bounds(dialog)==(10,40,100,80)
+assert album_edit_bounds(dialog,'android first album') is None
+assert album_edit_bounds(dialog.replace('text=""','text="android first album"'),'android first album')==(10,40,100,80)
+assert album_edit_bounds(dialog.replace('text="Create"','text="Other"')) is None
+assert album_edit_bounds(dialog.replace('android.widget.EditText','android.widget.TextView')) is None
+reject('ambiguous album editors',lambda:album_edit_bounds(dialog.replace('</hierarchy>','<node package="app.iris.iris" enabled="true" class="android.widget.EditText" bounds="[10,90][100,110]"/></hierarchy>')))
+print('PASS 6 album editor fixtures')

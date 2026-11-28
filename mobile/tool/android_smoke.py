@@ -103,13 +103,46 @@ def tap_label(adb, output, label, stage):
     command(*adb, 'shell', 'input', 'tap', (x1+x2)//2, (y1+y2)//2)
 
 
+def album_edit_bounds(xml, expected=None):
+    """Flutter can expose the hint on a different node; match the focused edit."""
+    if visible_bounds(xml, 'Create') is None or visible_bounds(xml, 'Cancel') is None:
+        return None
+    matches = set()
+    for node in ET.fromstring(xml).iter('node'):
+        if node.get('package') != PACKAGE or node.get('enabled') != 'true':
+            continue
+        if node.get('class') != 'android.widget.EditText':
+            continue
+        if expected is not None and node.get('text') != expected:
+            continue
+        bounds = re.fullmatch(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]', node.get('bounds', ''))
+        if bounds:
+            x1,y1,x2,y2=map(int,bounds.groups())
+            if x2>x1 and y2>y1:
+                matches.add((x1,y1,x2,y2))
+    if len(matches)>1:
+        raise ValueError('Ambiguous album editor')
+    return next(iter(matches),None)
+
+
+def wait_edit(adb, output, stage, expected=None, seconds=45):
+    deadline=time.monotonic()+seconds
+    while time.monotonic()<deadline:
+        bounds=album_edit_bounds(capture_tree(adb,output,stage),expected)
+        if bounds:
+            return bounds
+        time.sleep(.4)
+    raise RuntimeError('Album editor or exact typed text unavailable')
+
+
 def create_album(adb, output, name, phase):
     wait_label(adb, output, 'Library tools', f'{phase}-ready')
     tap_label(adb, output, 'Library tools', f'{phase}-toolbar')
     tap_label(adb, output, 'New album', f'{phase}-menu')
-    wait_label(adb, output, 'Album name', f'{phase}-dialog')
+    x1,y1,x2,y2=wait_edit(adb,output,f'{phase}-dialog')
+    command(*adb,'shell','input','tap',(x1+x2)//2,(y1+y2)//2)
     command(*adb, 'shell', 'input', 'text', name.replace(' ', '%s'))
-    wait_label(adb, output, name, f'{phase}-typed')
+    wait_edit(adb,output,f'{phase}-typed',expected=name)
     screenshot(adb, output, f'{phase}-typed')
     tap_label(adb, output, 'Create', f'{phase}-submit')
     wait_label(adb, output, 'Library tools', f'{phase}-returned')

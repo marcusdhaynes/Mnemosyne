@@ -84,7 +84,10 @@ def wait_for(fn, label, process, seconds=45):
 
 
 def command(*args, timeout=30):
-    return subprocess.run([str(a) for a in args], check=True, capture_output=True, text=True, timeout=timeout).stdout.strip()
+    result=subprocess.run([str(a) for a in args], capture_output=True, text=True, timeout=timeout)
+    if result.returncode:
+        raise RuntimeError(f'{Path(str(args[0])).name} failed ({result.returncode}): {result.stderr.strip()} {result.stdout.strip()}')
+    return result.stdout.strip()
 
 
 def screen(output, name):
@@ -133,7 +136,8 @@ def run(qualified, output, helper, commit, run_id, attempt, version):
                         started=time.monotonic()
                         process=subprocess.Popen([str(exe)],cwd=exe.parent,stdout=log,stderr=subprocess.STDOUT)
                         db=wait_for(catalog,'catalog initialization',process)
-                        command(driver,'activate',process.pid)
+                        command('/usr/bin/open','-a',app)
+                        command(driver,'activate',process.pid,timeout=45)
                         if phase==2:
                             inventory(db,expected,integrity=True)
                             report['checks'].append('first_album_persisted_after_restart')
