@@ -1,3 +1,4 @@
+import 'timeline.dart';
 /// Search grammar: unqualified words/quoted phrases use the normal catalog
 /// fields. Recognized structured filters are ANDed with the current view.
 class SearchSpec {
@@ -14,6 +15,9 @@ class SearchSpec {
         final key=token.substring(0,colon).toLowerCase(),value=token.substring(colon+1).toLowerCase();
         final valid=key=='type'&&['photo','video'].contains(value)
           ||key=='year'&&RegExp(r'^\d{4}$').hasMatch(value)
+          ||key=='month'&&validTimelineMonth(value)
+          ||['date','after','before'].contains(key)&&validTimelineDate(value)
+          ||key=='gps'&&['true','false'].contains(value)
           ||key=='favorite'&&['true','false'].contains(value)
           ||key=='ocr'&&['text','document','invoice','receipt'].contains(value)
           ||key=='duration'&&['short','long','unknown'].contains(value);

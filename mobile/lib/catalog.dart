@@ -14,6 +14,7 @@ import 'video_preview.dart';
 import 'ocr_text.dart';
 import 'search_spec.dart';
 import 'library_location.dart';
+import 'timeline.dart';
 import 'package:flutter/foundation.dart';
 import 'package:image/image.dart' as im;
 import 'package:path/path.dart' as p;
@@ -294,6 +295,11 @@ class Catalog {
     }catch(e){debugPrint('Metadata indexing deferred: $e');return false;}
   }
   Future<List<Map<String,Object?>>> pendingMetadata({String after='',int limit=100})=>db.rawQuery('SELECT p.* FROM photos p WHERE p.id>? AND NOT EXISTS (SELECT 1 FROM video_info v WHERE v.photo=p.id) AND NOT EXISTS (SELECT 1 FROM photo_metadata m WHERE m.photo=p.id) ORDER BY p.id LIMIT ?',[after,limit]);
+  Future<List<Map<String,Object?>>> timelineGroups(String kind,{int offset=0,int limit=60})async{
+    final expression=switch(kind){'month'=>timelineMonthSql,'day'=>timelineDaySql,'place'=>locationCellSql,'event'=>timelineEventSql,_=>throw ArgumentError('Invalid timeline group')};
+    final dateRequired=kind=='place'?'1':"("+timelineDaySql+"<>'0000-01-01')";
+    return db.rawQuery("SELECT "+expression+" AS label,COUNT(*) AS count,SUM(CASE WHEN m.captured IS NULL THEN 1 ELSE 0 END) AS fallback_count FROM photos p LEFT JOIN photo_metadata m ON m.photo=p.id WHERE p.trashed=0 AND "+dateRequired+" GROUP BY label HAVING label IS NOT NULL AND label<>'' ORDER BY "+(kind=='place'?'count DESC,label ASC':'label DESC')+" LIMIT ? OFFSET ?",[limit.clamp(1,121).toInt(),offset<0?0:offset]);
+  }
   Future<List<Map<String,Object?>>> smartGroups(String kind) async {
     final expression=kind=='year'?"substr(COALESCE(m.captured,strftime('%Y-%m-%d',p.date/1000,'unixepoch')),1,4)":kind=='camera'?"trim(COALESCE(m.make,'')||' '||COALESCE(m.model,''))":null;
     if(expression==null)throw ArgumentError('Invalid smart group');
@@ -693,12 +699,22 @@ class Catalog {
     if(view=='unassigned-faces')where.add('EXISTS (SELECT 1 FROM faces f WHERE f.photo=p.id AND f.person IS NULL AND f.ignored=0)');
     if(view.startsWith('person:')){where.add('EXISTS (SELECT 1 FROM faces f WHERE f.photo=p.id AND f.person=? AND f.ignored=0)');args.add(int.tryParse(view.substring(7))??-1);}
     if(view.startsWith('year:')){where.add('substr('+timeline+',1,4)=?');args.add(view.substring(5));}
+    if(view.startsWith('month:')){final value=view.substring(6);if(!validTimelineMonth(value)){where.add('0');}else{where.add(timelineMonthSql+'=?');args.add(value);}}
+    if(view.startsWith('day:')){final value=view.substring(4);if(!validTimelineDate(value)){where.add('0');}else{where.add(timelineDaySql+'=?');args.add(value);}}
+    if(view.startsWith('place:')){final value=view.substring(6);if(!validLocationCell(value)){where.add('0');}else{where.add('('+locationCellSql+')=?');args.add(value);}}
+    if(view.startsWith('event:')){final value=view.substring(6);if(!validTimelineEvent(value)){where.add('0');}else{where.add('('+timelineEventSql+')=?');args.add(value);}}
     if(view.startsWith('camera:')){where.add("trim(COALESCE(m.make,'')||' '||COALESCE(m.model,''))=?");args.add(view.substring(7));}
     if(view.startsWith('album:')){where.add('EXISTS (SELECT 1 FROM memberships a WHERE a.photo=p.id AND a.album=?)');args.add(view.substring(6));}
     final filters=spec.filters;
     if(filters['type']=='photo')where.add('v.photo IS NULL');
     if(filters['type']=='video')where.add('v.photo IS NOT NULL');
     if(filters.containsKey('year')){where.add('substr('+timeline+',1,4)=?');args.add(filters['year']);}
+    if(filters.containsKey('month')){where.add(timelineMonthSql+'=?');args.add(filters['month']);}
+    if(filters.containsKey('date')){where.add(timelineDaySql+'=?');args.add(filters['date']);}
+    if(filters.containsKey('after')){where.add(timelineDaySql+'>=?');args.add(filters['after']);}
+    if(filters.containsKey('before')){where.add(timelineDaySql+'<=?');args.add(filters['before']);}
+    if(filters['gps']=='true')where.add('('+locationCellSql+') IS NOT NULL');
+    if(filters['gps']=='false')where.add('('+locationCellSql+') IS NULL');
     if(filters.containsKey('favorite')){where.add('p.favorite=?');args.add(filters['favorite']=='true'?1:0);}
     if(filters.containsKey('ocr')){where.add('o.hidden=0 AND o.kind=?');args.add(filters['ocr']);}
     if(filters['duration']=='short')where.add('v.duration_ms IS NOT NULL AND v.duration_ms<=180000');
