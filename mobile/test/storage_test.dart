@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as im;
 import 'package:iris/catalog.dart';
+import 'package:iris/volumes.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -160,5 +161,74 @@ void main(){
     expect(row['added'],1);
     expect(row['errors'],1);
     expect(await cat.db.query('scan_entries'),hasLength(1));
+  });
+
+  test('volume IDs normalize and ambiguous clones are not trusted',(){
+    expect(volumeIdentity('windows',' A1B2C3D4 '),'windows:a1b2c3d4');
+    expect(volumeIdentity('windows','00000000'),isNull);
+    expect(volumeIdentity('linux',null),isNull);
+    final volumes=distinctVolumes(const [MountedVolume('/a','linux:abcd'),MountedVolume('/b','linux:abcd'),MountedVolume('/c','linux:efgh')]);
+    expect(volumes['/a']?.identity,isNull);
+    expect(volumes['/b']?.identity,isNull);
+    expect(volumes['/c']?.identity,'linux:efgh');
+  });
+  test('unapproved volume cannot create a persistent automatic job',()async{
+    expect(await cat.queueVolume('linux:abcd','/media/example','reference'),isNull);
+    expect(await cat.queuedVolumes(),isEmpty);
+    await cat.setVolumeTrust('linux:abcd','reference');
+    expect(await cat.queueVolume('linux:abcd','/media/example','copy'),isNull);
+    expect(await cat.queuedVolumes(),isEmpty);
+  });
+  test('approved volume queue persists through restart and follows its mount path',()async{
+    const id='linux:abcd';
+    await cat.setVolumeTrust(id,'reference');
+    final job=await cat.queueVolume(id,'/old','reference');
+    expect(job,isNotNull);
+    final root=cat.root;
+    await cat.db.close();
+    cat=Catalog();
+    await cat.open(directory:root,factory:databaseFactoryFfi);
+    expect(await cat.volumeTrust(id),'reference');
+    expect((await cat.queuedVolumes()).single['id'],job);
+    expect(await cat.queueVolume(id,'/new','reference'),job);
+    expect((await cat.queuedVolumes()).single['root'],'/new');
+    await cat.startScan(job!,'/new');
+    expect(await cat.queuedVolumes(),isEmpty);
+    await cat.db.close();
+    cat=Catalog();
+    await cat.open(directory:root,factory:databaseFactoryFfi);
+    expect((await cat.scanHistory()).single['state'],'interrupted');
+    expect(await cat.queueVolume(id,'/again','reference'),job);
+    expect((await cat.queuedVolumes()).single['root'],'/again');
+  });
+  test('paused volume is not auto-resumed and revocation discards its pending job',()async{
+    const id='linux:abcd';
+    await cat.setVolumeTrust(id,'reference');
+    final job=(await cat.queueVolume(id,'/old','reference'))!;
+    await cat.startScan(job,'/old');
+    await cat.setScanState(job,'paused');
+    expect(await cat.queueVolume(id,'/new','reference'),isNull);
+    await cat.setVolumeTrust(id,null);
+    expect(await cat.volumeTrust(id),isNull);
+    expect(await cat.trustedVolumes(),isEmpty);
+    expect((await cat.scanHistory()).single['state'],'discarded');
+    await expectLater(cat.startScan(job,'/old'),throwsStateError);
+    expect(await cat.queueVolume(id,'/new','reference'),isNull);
+  });
+  test('schema 3 upgrades to 4 without losing existing scan jobs',()async{
+    final job=await cat.beginScan(dir.path,'copy');
+    await cat.setScanState(job,'paused');
+    final root=cat.root;
+    await cat.db.execute('DROP INDEX scan_jobs_volume');
+    await cat.db.execute('ALTER TABLE scan_jobs DROP COLUMN volume_id');
+    await cat.db.setVersion(3);
+    await cat.db.close();
+    cat=Catalog();
+    await cat.open(directory:root,factory:databaseFactoryFfi);
+    expect(await cat.db.getVersion(),4);
+    final row=(await cat.scanHistory()).single;
+    expect(row['id'],job);
+    expect(row['state'],'paused');
+    expect(row['volume_id'],isNull);
   });
 }
