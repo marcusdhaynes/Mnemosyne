@@ -18,3 +18,36 @@ if p.exists():
     <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
     '''+s[idx:]
  p.write_text(s.replace('android:label="iris"','android:label="Mnemosyne"'))
+
+# ML Kit 0.13.1 requires iOS 15.5 and Android compile SDK 35.
+import re
+p=Path('ios/Runner.xcodeproj/project.pbxproj')
+if p.exists():
+ s=p.read_text()
+ s=re.sub(r'IPHONEOS_DEPLOYMENT_TARGET = ([0-9.]+);',lambda m:'IPHONEOS_DEPLOYMENT_TARGET = 15.5;' if tuple(map(int,m[1].split('.')))<(15,5) else m[0],s)
+ p.write_text(s)
+p=Path('ios/Podfile')
+if p.exists():
+ s=p.read_text()
+ s=re.sub(r"(?m)^\s*#?\s*platform :ios, ['\"][0-9.]+['\"]", "platform :ios, '15.5'",s,count=1)
+ if "platform :ios," not in s:s="platform :ios, '15.5'\n"+s
+ if 'mnemosyne_mlkit_target' not in s:
+  s=s.replace('post_install do |installer|','''post_install do |installer|
+  # mnemosyne_mlkit_target
+  installer.pods_project.build_configurations.each do |config|
+    config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '15.5'
+    config.build_settings['EXCLUDED_ARCHS[sdk=*]'] = 'armv7'
+  end''')
+  s=s.replace('flutter_additional_ios_build_settings(target)','''flutter_additional_ios_build_settings(target)
+    target.build_configurations.each do |config|
+      current = config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] || '0'
+      if Gem::Version.new(current) < Gem::Version.new('15.5')
+        config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '15.5'
+      end
+    end''')
+ p.write_text(s)
+for p in [Path('android/app/build.gradle'),Path('android/app/build.gradle.kts')]:
+ if p.exists():
+  s=p.read_text()
+  s=re.sub(r'(minSdk(?:Version)?\s*(?:=\s*)?)flutter.minSdkVersion',r'\g<1>23',s)
+  p.write_text(s)
