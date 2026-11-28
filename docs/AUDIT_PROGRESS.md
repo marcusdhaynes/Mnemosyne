@@ -15,3 +15,9 @@ Verified complete: 0/125 until acceptance evidence on all applicable targets is 
 
 All other audit requirements remain open. No green build, deployment, full native device testing or release completion is claimed.
 Storage paths, SQLite schema and IndexedDB identifiers intentionally stay unchanged to avoid abandoning existing catalogs.
+
+## Round 02 — storage foundation (0.2.1 native)
+- Desktop folder reference mode: persistent source paths, multiple aliases per digest, no managed full-resolution copy by default. Managed import still available; mobile gallery and picker imports still copy. Original lookup verifies digest and fails closed if disconnected or changed.
+- SQLite schema 2 additive migration preserves existing photos, settings and memberships. Journal records staged imports before file promotion, retries on restart, and retains corrupt or untracked stages for recovery. Five storage regression tests authored; execution and migration tests pending.
+- Connected desktop volumes present at watcher startup are queued, not ignored. OS-native hotplug notifications, trust per volume, crash-safe queue and mobile background/USB work remain open.
+- Storage work relates to categories 02, 03, 04, 05, 10, 13. No new item is marked fully verified. No performance claims; hashing all bytes on preview and import adds I/O until optimized safely. Physical primary folder routing still outstanding. Native build remains unverified.

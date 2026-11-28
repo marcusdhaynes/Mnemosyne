@@ -14,3 +14,6 @@ Native: install Flutter stable and platform tools; cd mobile; bash tool/bootstra
 Remaining: reference-in-place, physical primary folder routing, durable import recovery, incremental scan scheduling, Android USB/SAF, iOS external-drive access, performance profiling, metadata, smart albums, sync and optional AI. No native release or device compatibility claim until tested. Browser storage may be evicted; retain backups. Old catalog migration not implemented.
 
 Original application preserved at checkpoint/pre-photo-manager-replacement.
+
+## Native storage update (0.2.1)
+Desktop folder scans now default to reference-in-place, with an option to copy instead. Mobile media-picker/gallery import still copies. External references retain thumbnails if disconnected; full resolution requires verified original bytes. Schema 2 adds a recovery journal and external-reference table without resetting existing storage. No external source is deleted. Native builds and storage tests must pass before release.
