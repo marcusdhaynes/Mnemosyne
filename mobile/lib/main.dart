@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import 'package:photo_manager/photo_manager.dart';
 import 'catalog.dart';
 import 'face_detection.dart';
+import 'face_embedding.dart';
 import 'volumes.dart';
 import 'scan_walk.dart';
 const buildCommit=String.fromEnvironment('BUILD_SHA',defaultValue:'local-development');
@@ -303,15 +304,93 @@ class _LibraryState extends State<Library> with WidgetsBindingObserver{
      Positioned(left:x*64,top:y*64,width:w*64,height:h*64,child:Container(decoration:BoxDecoration(border:Border.all(color:Colors.amber,width:2))))
    ]));
  }
+ Future<void> generateIdentityIndex()async{
+   if(!embeddingSupported||busy||!mounted)return;
+   final approved=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Local identity model'),content:const Text('Select a trusted, licensed face embedding TFLite model: float32 RGB 112×112, normalized to -1…1, with 128, 192 or 512 outputs. The model runs locally. Suggestions require your confirmation; nothing is uploaded.'),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Select model'))]));
+   if(approved!=true||!mounted||busy)return;
+   final picked=await FilePicker.platform.pickFiles(type:FileType.custom,allowedExtensions:['tflite']);
+   final path=picked?.files.single.path;
+   if(path==null||!mounted||busy)return;
+   setState((){busy=true;cancel=false;});
+   LocalEmbeddingModel? engine;
+   int done=0,skipped=0,cursor=0;
+   try{
+     engine=await LocalEmbeddingModel.open(File(path));
+     await cat.setting('identityModel',engine.fingerprint);
+     while(mounted&&!cancel){
+       final rows=await cat.pendingEmbeddings(engine.fingerprint,after:cursor);
+       if(rows.isEmpty)break;
+       for(final face in rows){
+         if(cancel||!mounted)break;
+         cursor=face['id'] as int;
+         try{
+           final vector=await engine.embed(File(cat.thumb(face['photo'] as String)),face);
+           await cat.storeEmbedding(cursor,engine.fingerprint,vector);
+           done++;
+         }catch(e){skipped++;debugPrint('Face embedding deferred: $e');}
+         if((done+skipped)%10==0)message('Identity index: $done embedded · $skipped skipped');
+         await Future<void>.delayed(Duration.zero);
+       }
+     }
+     message((cancel?'Paused':'Identity index finished')+': $done embedded · $skipped skipped');
+   }catch(e){message('Identity model unavailable: $e');}
+   finally{try{engine?.close();}finally{if(mounted){setState(()=>busy=false);await refresh();}}}
+ }
+ Future<void> showIdentitySuggestions()async{
+   if(busy||!mounted)return;
+   final model=await cat.readSetting('identityModel');
+   if(model==null){message('Generate the local identity index first.');return;}
+   int cursor=0;
+   while(mounted&&!busy){
+     final rows=await cat.identitySuggestions(model,after:cursor);
+     if(!mounted)return;
+     final action=await showDialog<String>(context:context,builder:(ctx)=>AlertDialog(
+       title:const Text('Review identity suggestions'),
+       content:SizedBox(width:480,height:420,child:ListView(children:[
+         const Text('Confirm only people you recognize. Similarity is not a probability. Name at least one detected face per person first.'),
+         for(final r in rows)ListTile(
+           leading:_facePreview(r['photo'] as String,r),
+           title:Text(r['suggested_name'] as String? ?? 'No confident match'),
+           subtitle:Text(r['score']==null?'Assign manually': 'Cosine similarity '+(r['score'] as num).toStringAsFixed(3)),
+           onTap:()=>Navigator.pop(ctx,'manual:'+r['id'].toString()),
+           trailing:r['suggested_person']==null?null:Row(mainAxisSize:MainAxisSize.min,children:[
+             IconButton(tooltip:'Confirm',icon:const Icon(Icons.check),onPressed:()=>Navigator.pop(ctx,'accept:'+r['id'].toString())),
+             IconButton(tooltip:'Reject',icon:const Icon(Icons.close),onPressed:()=>Navigator.pop(ctx,'reject:'+r['id'].toString()))
+           ]))
+       ])),
+       actions:[TextButton(onPressed:cursor==0?null:()=>Navigator.pop(ctx,'first'),child:const Text('First page')),TextButton(onPressed:rows.length<30?null:()=>Navigator.pop(ctx,'next'),child:const Text('Next page')),TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Close'))]));
+     if(action==null||!mounted)return;
+     if(action=='first'){cursor=0;continue;}
+     if(action=='next'){cursor=rows.last['id'] as int;continue;}
+     final parts=action.split(':');if(parts.length!=2)continue;
+     final face=int.parse(parts[1]),row=rows.firstWhere((r)=>r['id']==face);
+     if(parts[0]=='accept'){
+       // Recalculate the suggestion before assigning; never accept a stale match.
+       final fresh=await cat.identitySuggestions(model,after:face-1,limit:1);
+       if(fresh.isNotEmpty&&fresh.single['id']==face&&fresh.single['suggested_person']==row['suggested_person'])await cat.assignFace(face,row['suggested_person'] as int);
+     }
+     if(parts[0]=='reject')await cat.rejectIdentity(face,row['suggested_person'] as int);
+     if(parts[0]=='manual'){final person=await choosePerson();if(person!=null)await cat.assignFace(face,person);}
+     await refresh();
+   }
+ }
+ Future<void> eraseIdentityIndex()async{
+   if(busy||!mounted)return;
+   final ok=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Erase biometric embeddings?'),content:const Text('Deletes all stored face vectors and rejected suggestions. Confirmed names, tags and photographs remain.'),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Erase'))]));
+   if(ok==true&&!busy&&mounted){await cat.clearEmbeddings();message('Identity index erased.');}
+ }
  Future<void> showPeople()async{
    while(mounted){
      final people=await cat.people(),unassigned=await cat.unassignedFaces();if(!mounted)return;
      final action=await showDialog<String>(context:context,builder:(ctx)=>AlertDialog(title:const Text('People collections'),content:SizedBox(width:460,height:400,child:ListView(children:[
-       ListTile(leading:const Icon(Icons.face),title:const Text('Unnamed faces'),trailing:Text('$unassigned'),onTap:()=>Navigator.pop(ctx,'unassigned')),
+       if(embeddingSupported)ListTile(leading:const Icon(Icons.memory),title:const Text('Generate identity index'),onTap:busy?null:()=>Navigator.pop(ctx,'embed')),ListTile(leading:const Icon(Icons.fact_check_outlined),title:const Text('Review identity suggestions'),onTap:busy?null:()=>Navigator.pop(ctx,'suggest')),ListTile(leading:const Icon(Icons.delete_outline),title:const Text('Erase biometric embeddings'),onTap:busy?null:()=>Navigator.pop(ctx,'erase')),ListTile(leading:const Icon(Icons.face),title:const Text('Unnamed faces'),trailing:Text('$unassigned'),onTap:()=>Navigator.pop(ctx,'unassigned')),
        for(final p in people)ListTile(title:Text(p['name'] as String),subtitle:Text(p['count'].toString()+' photos'),onTap:()=>Navigator.pop(ctx,'open:'+p['id'].toString()),trailing:PopupMenuButton<String>(onSelected:(v)=>Navigator.pop(ctx,v+':'+p['id'].toString()),itemBuilder:(_)=>const [PopupMenuItem(value:'rename',child:Text('Rename')),PopupMenuItem(value:'merge',child:Text('Merge into another person')),PopupMenuItem(value:'forget',child:Text('Remove person'))]))
      ])),actions:[if(faceDetectionSupported)TextButton(onPressed:busy?null:()=>Navigator.pop(ctx,'detect'),child:const Text('Detect faces')),TextButton(onPressed:()=>Navigator.pop(ctx,'new'),child:const Text('New person')),TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Close'))]));
      if(action==null||!mounted)return;
      if(action=='detect'){await scanFaces();continue;}
+     if(action=='embed'){await generateIdentityIndex();continue;}
+     if(action=='suggest'){await showIdentitySuggestions();continue;}
+     if(action=='erase'){await eraseIdentityIndex();continue;}
      if(action=='new'){final name=await personName('New person');if(name!=null&&name.isNotEmpty){try{await cat.addPerson(name);}catch(e){message('Name already exists or is invalid.');}}continue;}
      if(action=='unassigned'){select('unassigned-faces');return;}
      final parts=action.split(':');if(parts.length!=2)continue;
@@ -342,5 +421,5 @@ class _LibraryState extends State<Library> with WidgetsBindingObserver{
  Future<void> addAlbum()async{final c=TextEditingController();final name=await showDialog<String>(context:context,builder:(ctx)=>AlertDialog(title:const Text('New album'),content:TextField(controller:c,autofocus:true,decoration:const InputDecoration(hintText:'Album name')),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(ctx,c.text),child:const Text('Create'))]));c.dispose();if(name!=null){try{await cat.addAlbum(name);await refresh();}catch(e){message('Album must have a unique, nonempty name.');}}}
  Future<void> openPhoto(Map<String,Object?> item)async{final id=item['id'] as String,groups=await cat.members(id);String? primary=item['primary_album'] as String?;final tags=TextEditingController(text:item['tags'] as String);final originalFile=await cat.resolveOriginal(item);if(!mounted){tags.dispose();return;}await showDialog<void>(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,setLocal)=>AlertDialog(title:Text(item['name'] as String),content:SizedBox(width:500,child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[if(originalFile==null)Column(children:[Image.file(File(cat.thumb(id)),height:180,fit:BoxFit.contain,errorBuilder:(_,__,___)=>const Icon(Icons.image_not_supported_outlined)),const Text('Original unavailable or changed. Reconnect the source or rescan; cached preview may still be available.')])else Image.file(originalFile,height:220,fit:BoxFit.contain,cacheWidth:1000,errorBuilder:(_,__,___)=>const Text('Preview not supported; original is preserved.')),Text(item['bytes'].toString()+' bytes · SHA-256 '+id.substring(0,12)),if(item['captured']!=null)Text('Captured: '+item['captured'].toString()+' (camera local time)'),if(item['make']!=null||item['model']!=null)Text('Camera: '+[item['make'],item['model']].whereType<String>().join(' ')),if(item['width']!=null&&item['height']!=null)Text(item['width'].toString()+' × '+item['height'].toString()+' · '+(item['format']?.toString()??'')),if(item['latitude']!=null&&item['longitude']!=null)Text('GPS: '+item['latitude'].toString()+', '+item['longitude'].toString()),if(item['screenshot']==1)const Text('Possible screenshot (filename match)'),TextField(controller:tags,decoration:const InputDecoration(labelText:'Tags')),const SizedBox(height:12),const Text('Virtual albums'),...albums.map((a){final aid=a['id'] as String;return CheckboxListTile(title:Text(a['name'] as String),value:groups.contains(aid),onChanged:(v)=>setLocal((){if(v==true){groups.add(aid);}else{groups.remove(aid);if(primary==aid)primary=null;}}));}),DropdownButton<String>(isExpanded:true,value:groups.contains(primary)?primary:'',items:[const DropdownMenuItem(value:'',child:Text('Automatic primary album')),...albums.where((a)=>groups.contains(a['id'])).map((a)=>DropdownMenuItem(value:a['id'] as String,child:Text(a['name'] as String)))],onChanged:(v)=>setLocal(()=>primary=v))]))),actions:[TextButton(onPressed:()async{Navigator.pop(ctx);await editPhotoPeople(item);},child:const Text('People')),TextButton(onPressed:()async{await cat.flag(id,'favorite',item['favorite']!=1);if(ctx.mounted)Navigator.pop(ctx);},child:Text(item['favorite']==1?'Unfavorite':'Favorite')),TextButton(onPressed:()async{await cat.flag(id,'trashed',item['trashed']!=1);if(ctx.mounted)Navigator.pop(ctx);},child:Text(item['trashed']==1?'Restore':'Trash')),FilledButton(onPressed:()async{await cat.edit(id,groups,primary,tags.text);if(ctx.mounted)Navigator.pop(ctx);},child:const Text('Save'))])));tags.dispose();await refresh();}
  void select(String v){setState((){view=v;limit=120;});refresh();}
- @override Widget build(BuildContext context){if(!ready)return Scaffold(body:Center(child:Text(status)));return Scaffold(appBar:AppBar(title:const Text('Mnemosyne'),actions:[IconButton(tooltip:'Build information',icon:const Icon(Icons.info_outline),onPressed:()=>showAboutDialog(context:context,applicationName:'Mnemosyne',applicationVersion:'0.2.5 · $buildChannel',children:[Text('Commit: $buildCommit'),Text('Catalog schema: ${Catalog.schema}')])) ,IconButton(tooltip:'Scan history',onPressed:showScanHistory,icon:const Icon(Icons.history)),IconButton(tooltip:'Review visual duplicates',onPressed:showVisualReview,icon:const Icon(Icons.compare_outlined)),IconButton(tooltip:'People collections',onPressed:showPeople,icon:const Icon(Icons.people_outline)),IconButton(tooltip:'Smart collections',onPressed:showSmartCollections,icon:const Icon(Icons.auto_awesome_mosaic_outlined)),IconButton(tooltip:'New album',onPressed:addAlbum,icon:const Icon(Icons.create_new_folder_outlined)),PopupMenuButton<String>(enabled:!busy,onSelected:(v){if(v=='library')scanLibrary(prompt:true);if(v=='files')pickFiles();if(v=='folder')scanFolder();},itemBuilder:(_)=>[if(mobile)const PopupMenuItem(value:'library',child:Text('Scan device photos')),const PopupMenuItem(value:'files',child:Text('Select photos')),const PopupMenuItem(value:'folder',child:Text('Select folder / drive'))],icon:const Icon(Icons.add_photo_alternate_outlined))]),body:SafeArea(child:Column(children:[Padding(padding:const EdgeInsets.symmetric(horizontal:12),child:TextField(controller:search,decoration:const InputDecoration(prefixIcon:Icon(Icons.search),hintText:'Search names, dates, cameras, tags, albums'),onChanged:(_){limit=120;refresh();})),SizedBox(height:50,child:ListView(scrollDirection:Axis.horizontal,padding:const EdgeInsets.symmetric(horizontal:10),children:[for(final entry in {'all':'All photos','favorites':'Favorites','unfiled':'Unfiled','trash':'Trash',if(view.startsWith('person:'))view:'Person collection',if(view=='unassigned-faces')view:'Unnamed faces',if(view.startsWith('year:'))view:view.substring(5),if(view.startsWith('camera:'))view:view.substring(7),'screenshots':'Screenshots','located':'GPS photos',for(final a in albums)'album:'+a['id'].toString():a['name'] as String}.entries)Padding(padding:const EdgeInsets.only(right:6),child:ChoiceChip(label:Text(entry.value),selected:view==entry.key,onSelected:(_)=>select(entry.key)))])),if(desktop)SwitchListTile(dense:true,title:const Text('Automatically scan authorized drives'),subtitle:const Text('Only individually approved, identifiable drives'),value:autoVolumes,onChanged:busy?null:toggleVolumes),if(desktop)ListTile(dense:true,title:const Text('Connected drives'),trailing:const Icon(Icons.usb),onTap:busy?null:showVolumes),if(desktop)SwitchListTile(dense:true,title:const Text('Reference folder photos in place'),subtitle:const Text('No extra original copy. Keep source connected to open full resolution.'),value:referenceFolders,onChanged:busy?null:(v)async{await cat.setting('referenceFolders',v?'1':'0');if(mounted)setState(()=>referenceFolders=v);}),if(mobile)SwitchListTile(dense:true,title:const Text('Automatically index device photos'),subtitle:const Text('While active or when returning to Mnemosyne'),value:auto,onChanged:busy?null:toggleAuto),Padding(padding:const EdgeInsets.symmetric(horizontal:12),child:Row(children:[Expanded(child:Text(status,style:Theme.of(context).textTheme.bodySmall)),if(busy)TextButton(onPressed:()=>cancel=true,child:const Text('Pause'))])),if(busy)const LinearProgressIndicator(),Expanded(child:photos.isEmpty?const Center(child:Text('No photos here. Use + to import.')):GridView.builder(padding:const EdgeInsets.all(10),gridDelegate:const SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent:155,crossAxisSpacing:6,mainAxisSpacing:6),itemCount:photos.length+(photos.length==limit?1:0),itemBuilder:(context,i){if(i==photos.length)return TextButton(onPressed:(){limit+=120;refresh();},child:const Text('More'));final item=photos[i],id=item['id'] as String;return InkWell(onTap:()=>openPhoto(item),child:Card(clipBehavior:Clip.antiAlias,margin:EdgeInsets.zero,child:Stack(fit:StackFit.expand,children:[Image.file(File(cat.thumb(id)),fit:BoxFit.cover,cacheWidth:320,errorBuilder:(_,__,___)=>const Center(child:Icon(Icons.image_outlined))),Align(alignment:Alignment.bottomCenter,child:Container(width:double.infinity,color:Colors.black54,padding:const EdgeInsets.all(5),child:Text(item['name'] as String,maxLines:1,overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:11)))),if(item['favorite']==1)const Positioned(top:5,right:5,child:Icon(Icons.star,color:Colors.amber))])));} ))])));}
+ @override Widget build(BuildContext context){if(!ready)return Scaffold(body:Center(child:Text(status)));return Scaffold(appBar:AppBar(title:const Text('Mnemosyne'),actions:[IconButton(tooltip:'Build information',icon:const Icon(Icons.info_outline),onPressed:()=>showAboutDialog(context:context,applicationName:'Mnemosyne',applicationVersion:'0.2.6 · $buildChannel',children:[Text('Commit: $buildCommit'),Text('Catalog schema: ${Catalog.schema}')])) ,IconButton(tooltip:'Scan history',onPressed:showScanHistory,icon:const Icon(Icons.history)),IconButton(tooltip:'Review visual duplicates',onPressed:showVisualReview,icon:const Icon(Icons.compare_outlined)),IconButton(tooltip:'People collections',onPressed:showPeople,icon:const Icon(Icons.people_outline)),IconButton(tooltip:'Smart collections',onPressed:showSmartCollections,icon:const Icon(Icons.auto_awesome_mosaic_outlined)),IconButton(tooltip:'New album',onPressed:addAlbum,icon:const Icon(Icons.create_new_folder_outlined)),PopupMenuButton<String>(enabled:!busy,onSelected:(v){if(v=='library')scanLibrary(prompt:true);if(v=='files')pickFiles();if(v=='folder')scanFolder();},itemBuilder:(_)=>[if(mobile)const PopupMenuItem(value:'library',child:Text('Scan device photos')),const PopupMenuItem(value:'files',child:Text('Select photos')),const PopupMenuItem(value:'folder',child:Text('Select folder / drive'))],icon:const Icon(Icons.add_photo_alternate_outlined))]),body:SafeArea(child:Column(children:[Padding(padding:const EdgeInsets.symmetric(horizontal:12),child:TextField(controller:search,decoration:const InputDecoration(prefixIcon:Icon(Icons.search),hintText:'Search names, dates, cameras, tags, albums'),onChanged:(_){limit=120;refresh();})),SizedBox(height:50,child:ListView(scrollDirection:Axis.horizontal,padding:const EdgeInsets.symmetric(horizontal:10),children:[for(final entry in {'all':'All photos','favorites':'Favorites','unfiled':'Unfiled','trash':'Trash',if(view.startsWith('person:'))view:'Person collection',if(view=='unassigned-faces')view:'Unnamed faces',if(view.startsWith('year:'))view:view.substring(5),if(view.startsWith('camera:'))view:view.substring(7),'screenshots':'Screenshots','located':'GPS photos',for(final a in albums)'album:'+a['id'].toString():a['name'] as String}.entries)Padding(padding:const EdgeInsets.only(right:6),child:ChoiceChip(label:Text(entry.value),selected:view==entry.key,onSelected:(_)=>select(entry.key)))])),if(desktop)SwitchListTile(dense:true,title:const Text('Automatically scan authorized drives'),subtitle:const Text('Only individually approved, identifiable drives'),value:autoVolumes,onChanged:busy?null:toggleVolumes),if(desktop)ListTile(dense:true,title:const Text('Connected drives'),trailing:const Icon(Icons.usb),onTap:busy?null:showVolumes),if(desktop)SwitchListTile(dense:true,title:const Text('Reference folder photos in place'),subtitle:const Text('No extra original copy. Keep source connected to open full resolution.'),value:referenceFolders,onChanged:busy?null:(v)async{await cat.setting('referenceFolders',v?'1':'0');if(mounted)setState(()=>referenceFolders=v);}),if(mobile)SwitchListTile(dense:true,title:const Text('Automatically index device photos'),subtitle:const Text('While active or when returning to Mnemosyne'),value:auto,onChanged:busy?null:toggleAuto),Padding(padding:const EdgeInsets.symmetric(horizontal:12),child:Row(children:[Expanded(child:Text(status,style:Theme.of(context).textTheme.bodySmall)),if(busy)TextButton(onPressed:()=>cancel=true,child:const Text('Pause'))])),if(busy)const LinearProgressIndicator(),Expanded(child:photos.isEmpty?const Center(child:Text('No photos here. Use + to import.')):GridView.builder(padding:const EdgeInsets.all(10),gridDelegate:const SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent:155,crossAxisSpacing:6,mainAxisSpacing:6),itemCount:photos.length+(photos.length==limit?1:0),itemBuilder:(context,i){if(i==photos.length)return TextButton(onPressed:(){limit+=120;refresh();},child:const Text('More'));final item=photos[i],id=item['id'] as String;return InkWell(onTap:()=>openPhoto(item),child:Card(clipBehavior:Clip.antiAlias,margin:EdgeInsets.zero,child:Stack(fit:StackFit.expand,children:[Image.file(File(cat.thumb(id)),fit:BoxFit.cover,cacheWidth:320,errorBuilder:(_,__,___)=>const Center(child:Icon(Icons.image_outlined))),Align(alignment:Alignment.bottomCenter,child:Container(width:double.infinity,color:Colors.black54,padding:const EdgeInsets.all(5),child:Text(item['name'] as String,maxLines:1,overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:11)))),if(item['favorite']==1)const Positioned(top:5,right:5,child:Icon(Icons.star,color:Colors.amber))])));} ))])));}
 }
