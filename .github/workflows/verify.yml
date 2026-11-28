@@ -49,6 +49,7 @@ jobs:
       - run: python tests/check_migrations.py
       - run: python tests/check_tracked_sources.py
       - run: python tests/check_timeline.py
+      - run: python tests/check_bulk_edit.py
       - run: python tests/check_backup_snapshot.py
       - run: python tests/check_cluster_schema.py
       - run: python tests/check_content_schema.py
