@@ -205,7 +205,7 @@ class Catalog {
       if(existing.isNotEmpty){
         final row=existing.single;
         if(row['state']=='paused'||row['state']=='running')return null;
-        await t.update('scan_jobs',{'root':path,'state':'queued','updated':DateTime.now().millisecondsSinceEpoch},where:'id=?',whereArgs:[row['id']]);
+        await t.update('scan_jobs',{'root':path,'mode':mode,'state':'queued','updated':DateTime.now().millisecondsSinceEpoch},where:'id=?',whereArgs:[row['id']]);
         return row['id'] as int;
       }
       final now=DateTime.now().millisecondsSinceEpoch;
@@ -214,6 +214,11 @@ class Catalog {
   }
   Future<List<Map<String,Object?>>> queuedVolumes()=>db.query('scan_jobs',where:"volume_id IS NOT NULL AND state='queued'",orderBy:'created,id');
   Future<String?> volumeTrust(String id)=>readSetting('volume-trust:'+id);
+  Future<List<Map<String,Object?>>> trustedVolumes()=>db.query('settings',where:"key LIKE 'volume-trust:%'",orderBy:'key');
+  Future<void> startScan(int job,String path) async {
+    final changed=await db.update('scan_jobs',{'root':path,'state':'running','updated':DateTime.now().millisecondsSinceEpoch},where:"id=? AND state IN ('queued','running','interrupted','errors','paused')",whereArgs:[job]);
+    if(changed!=1)throw StateError('Scan no longer authorized or available');
+  }
   Future<void> setVolumeTrust(String id,String? mode) async {
     if(mode!=null&&!['reference','copy'].contains(mode))throw ArgumentError('Invalid mode');
     await db.transaction((t)async{
