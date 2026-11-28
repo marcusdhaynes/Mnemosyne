@@ -124,7 +124,10 @@ void main(){
       await cat.setting('auto','1');
       final root=cat.root;
       // Reconstruct the prior additive schema using the unchanged base tables.
-      await cat.db.execute('DROP TABLE face_cluster_members');
+      await cat.db.execute('DROP TABLE content_scans');
+    await cat.db.execute('DROP TABLE content_suppressed');
+    await cat.db.execute('DROP TABLE content_labels');
+    await cat.db.execute('DROP TABLE face_cluster_members');
     await cat.db.execute('DROP TABLE face_clusters');
     await cat.db.execute('DROP TABLE face_pair_rejections');
     await cat.db.execute('DROP TABLE identity_rejections');
@@ -232,6 +235,9 @@ void main(){
     final job=await cat.beginScan(dir.path,'copy');
     await cat.setScanState(job,'paused');
     final root=cat.root;
+    await cat.db.execute('DROP TABLE content_scans');
+    await cat.db.execute('DROP TABLE content_suppressed');
+    await cat.db.execute('DROP TABLE content_labels');
     await cat.db.execute('DROP TABLE face_cluster_members');
     await cat.db.execute('DROP TABLE face_clusters');
     await cat.db.execute('DROP TABLE face_pair_rejections');
@@ -274,6 +280,9 @@ void main(){
     final item=(await all()).single,id=item['id'] as String;
     await cat.flag(id,'favorite',true);
     final root=cat.root;
+    await cat.db.execute('DROP TABLE content_scans');
+    await cat.db.execute('DROP TABLE content_suppressed');
+    await cat.db.execute('DROP TABLE content_labels');
     await cat.db.execute('DROP TABLE face_cluster_members');
     await cat.db.execute('DROP TABLE face_clusters');
     await cat.db.execute('DROP TABLE face_pair_rejections');
@@ -342,6 +351,9 @@ void main(){
   test('schema 5 upgrades and visual index can be populated on existing photos',()async{
     await copy(source);
     final id=await digestFile(source),root=cat.root;
+    await cat.db.execute('DROP TABLE content_scans');
+    await cat.db.execute('DROP TABLE content_suppressed');
+    await cat.db.execute('DROP TABLE content_labels');
     await cat.db.execute('DROP TABLE face_cluster_members');
     await cat.db.execute('DROP TABLE face_clusters');
     await cat.db.execute('DROP TABLE face_pair_rejections');
@@ -418,6 +430,9 @@ void main(){
   test('schema 6 upgrade retains photo data and creates people collections',()async{
     await copy(source);
     final photo=await digestFile(source),root=cat.root;
+    await cat.db.execute('DROP TABLE content_scans');
+    await cat.db.execute('DROP TABLE content_suppressed');
+    await cat.db.execute('DROP TABLE content_labels');
     await cat.db.execute('DROP TABLE face_cluster_members');
     await cat.db.execute('DROP TABLE face_clusters');
     await cat.db.execute('DROP TABLE face_pair_rejections');
@@ -474,6 +489,9 @@ void main(){
     final photo=await digestFile(source),root=cat.root;
     final person=await cat.addPerson('Example');
     await cat.addManualFace(photo,person);
+    await cat.db.execute('DROP TABLE content_scans');
+    await cat.db.execute('DROP TABLE content_suppressed');
+    await cat.db.execute('DROP TABLE content_labels');
     await cat.db.execute('DROP TABLE face_cluster_members');
     await cat.db.execute('DROP TABLE face_clusters');
     await cat.db.execute('DROP TABLE face_pair_rejections');
@@ -539,6 +557,9 @@ void main(){
     final face=(await cat.facesFor(photo)).single['id'] as int;
     final model=List.filled(64,'c').join();
     await cat.storeEmbedding(face,model,List<double>.filled(128,0)..[0]=1);
+    await cat.db.execute('DROP TABLE content_scans');
+    await cat.db.execute('DROP TABLE content_suppressed');
+    await cat.db.execute('DROP TABLE content_labels');
     await cat.db.execute('DROP TABLE face_cluster_members');
     await cat.db.execute('DROP TABLE face_clusters');
     await cat.db.execute('DROP TABLE face_pair_rejections');
@@ -547,5 +568,45 @@ void main(){
     expect(await cat.db.getVersion(),Catalog.schema);
     expect(await cat.unknownClusterCandidates(model),hasLength(1));
     expect(await cat.unknownClusters(model),isEmpty);
+  });
+
+  test('automatic labels are searchable, counted once and hidden across sources',()async{
+    await copy(source);
+    final id=await digestFile(source);
+    await cat.storeContentLabels(id,'rules-v1',{'wide image':1});
+    await cat.storeContentLabels(id,'mlkit-base-v1',{'Wide Image':0.9,'Animal':0.8,'weak':0.3});
+    expect(await cat.photos('content:wide image','',10),hasLength(1));
+    expect(await cat.photos('all','animal',10),hasLength(1));
+    expect(await cat.photos('all','weak',10),isEmpty);
+    expect((await cat.contentCollections()).firstWhere((r)=>r['label']=='wide image')['count'],1);
+    await cat.setContentHidden(id,'wide image',true);
+    expect(await cat.photos('content:wide image','',10),isEmpty);
+    expect(await cat.photos('all','wide image',10),isEmpty);
+    await cat.storeContentLabels(id,'mlkit-base-v1',{'wide image':0.95});
+    expect(await cat.photos('content:wide image','',10),isEmpty);
+    final root=cat.root;
+    await cat.db.close();cat=Catalog();await cat.open(directory:root,factory:databaseFactoryFfi);
+    expect(await cat.photos('content:wide image','',10),isEmpty);
+    await cat.setContentHidden(id,'wide image',false);
+    expect(await cat.photos('content:wide image','',10),hasLength(1));
+    await cat.clearModelLabels();
+    expect(await cat.photos('content:wide image','',10),hasLength(1));
+    expect(await cat.pendingContent('mlkit-base-v1'),hasLength(1));
+    expect(await source.readAsString(),'test-original');
+  });
+  test('schema 9 upgrade preserves photos and exposes classification backfill',()async{
+    await copy(source);
+    final id=await digestFile(source),root=cat.root;
+    await cat.db.execute('DROP TABLE content_scans');
+    await cat.db.execute('DROP TABLE content_suppressed');
+    await cat.db.execute('DROP TABLE content_labels');
+    await cat.db.setVersion(9);
+    await cat.db.close();cat=Catalog();await cat.open(directory:root,factory:databaseFactoryFfi);
+    expect(await cat.db.getVersion(),Catalog.schema);
+    expect((await all()).single['id'],id);
+    expect(await cat.pendingContent('rules-v1'),hasLength(1));
+    expect(await cat.indexRuleLabels(id,'receipt.jpg'),true);
+    expect(await cat.photos('content:possible document','',10),hasLength(1));
+    expect(await cat.pendingContent('rules-v1'),isEmpty);
   });
 }
