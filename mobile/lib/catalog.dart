@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:crypto/crypto.dart';
 import 'photo_metadata.dart';
+import 'visual_similarity.dart';
 import 'package:flutter/foundation.dart';
 import 'package:image/image.dart' as im;
 import 'package:path/path.dart' as p;
@@ -48,7 +49,7 @@ Future<Uint8List?> makeThumb(String path,String expectedDigest) async {
 }
 class Catalog {
   late final Database db; late final Directory root; bool _ingesting=false;
-  static const schema=5;
+  static const schema=6;
   int recoveryWarnings=0;
   Future<void> open({Directory? directory,DatabaseFactory? factory}) async {
     root=directory??Directory(p.join((await getApplicationSupportDirectory()).path,'Iris'));
@@ -60,7 +61,7 @@ class Catalog {
     await recoverPending();
     await db.update('scan_jobs',{'state':'interrupted'},where:'state=?',whereArgs:['running']);
   }
-  Future<void> _upgrade(Database d,int old,int next) async {if(old<2)await _storageSchema(d);if(old<3)await _scanSchema(d);if(old<4)await _volumeSchema(d);if(old<5)await _metadataSchema(d);}
+  Future<void> _upgrade(Database d,int old,int next) async {if(old<2)await _storageSchema(d);if(old<3)await _scanSchema(d);if(old<4)await _volumeSchema(d);if(old<5)await _metadataSchema(d);if(old<6)await _visualSchema(d);}
   Future<void> _storageSchema(DatabaseExecutor d) async {
     await d.execute('CREATE TABLE IF NOT EXISTS external_refs(path TEXT PRIMARY KEY,photo TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE)');
     await d.execute('CREATE INDEX IF NOT EXISTS external_refs_photo ON external_refs(photo)');
@@ -80,8 +81,15 @@ class Catalog {
     await d.execute('CREATE INDEX IF NOT EXISTS meta_capture ON photo_metadata(captured)');
     await d.execute('CREATE INDEX IF NOT EXISTS meta_camera ON photo_metadata(make,model)');
   }
+  Future<void> _visualSchema(DatabaseExecutor d) async {
+    await d.execute('CREATE TABLE IF NOT EXISTS visual_hashes(photo TEXT PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,hash TEXT NOT NULL)');
+    await d.execute('CREATE TABLE IF NOT EXISTS visual_bands(photo TEXT NOT NULL REFERENCES visual_hashes(photo) ON DELETE CASCADE,band INTEGER NOT NULL,value INTEGER NOT NULL,PRIMARY KEY(photo,band))');
+    await d.execute('CREATE INDEX IF NOT EXISTS visual_band_lookup ON visual_bands(band,value,photo)');
+    await d.execute("CREATE TABLE IF NOT EXISTS visual_pairs(a TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,b TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,distance INTEGER NOT NULL CHECK(distance BETWEEN 0 AND 6),decision TEXT NOT NULL DEFAULT 'pending' CHECK(decision IN ('pending','distinct','similar')),CHECK(a<b),PRIMARY KEY(a,b))");
+    await d.execute('CREATE INDEX IF NOT EXISTS visual_review ON visual_pairs(decision,distance,a,b)');
+  }
   Future<void> _configure(Database d) async {await d.execute('PRAGMA foreign_keys=ON');}
-  Future<void> _create(Database d,int v) async {await d.execute('CREATE TABLE photos(id TEXT PRIMARY KEY,name TEXT NOT NULL,bytes INTEGER NOT NULL,date INTEGER NOT NULL,extension TEXT NOT NULL,favorite INTEGER DEFAULT 0,trashed INTEGER DEFAULT 0,tags TEXT DEFAULT \'\',primary_album TEXT)');await d.execute('CREATE TABLE albums(id TEXT PRIMARY KEY,name TEXT UNIQUE COLLATE NOCASE NOT NULL)');await d.execute('CREATE TABLE memberships(photo TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,album TEXT NOT NULL REFERENCES albums(id) ON DELETE CASCADE,PRIMARY KEY(photo,album))');await d.execute('CREATE INDEX membership_album ON memberships(album,photo)');await d.execute('CREATE TABLE sources(source TEXT PRIMARY KEY,photo TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,modified INTEGER NOT NULL)');await d.execute('CREATE INDEX photo_date ON photos(date DESC)');await d.execute('CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)');await _storageSchema(d);await _scanSchema(d);await _volumeSchema(d);await _metadataSchema(d);}
+  Future<void> _create(Database d,int v) async {await d.execute('CREATE TABLE photos(id TEXT PRIMARY KEY,name TEXT NOT NULL,bytes INTEGER NOT NULL,date INTEGER NOT NULL,extension TEXT NOT NULL,favorite INTEGER DEFAULT 0,trashed INTEGER DEFAULT 0,tags TEXT DEFAULT \'\',primary_album TEXT)');await d.execute('CREATE TABLE albums(id TEXT PRIMARY KEY,name TEXT UNIQUE COLLATE NOCASE NOT NULL)');await d.execute('CREATE TABLE memberships(photo TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,album TEXT NOT NULL REFERENCES albums(id) ON DELETE CASCADE,PRIMARY KEY(photo,album))');await d.execute('CREATE INDEX membership_album ON memberships(album,photo)');await d.execute('CREATE TABLE sources(source TEXT PRIMARY KEY,photo TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,modified INTEGER NOT NULL)');await d.execute('CREATE INDEX photo_date ON photos(date DESC)');await d.execute('CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)');await _storageSchema(d);await _scanSchema(d);await _volumeSchema(d);await _metadataSchema(d);await _visualSchema(d);}
   String original(Map<String,Object?> photo)=>p.join(root.path,'originals',photo['id'].toString()+photo['extension'].toString());
   String thumb(String id)=>p.join(root.path,'thumbs',id+'.jpg');
   Future<bool> known(String source,int modified) async {final r=await db.rawQuery('SELECT photos.id,photos.extension FROM sources JOIN photos ON photos.id=sources.photo WHERE source=? AND modified=?',[source,modified]);return r.isNotEmpty&&await File(original(r.first)).exists();}
@@ -118,14 +126,52 @@ class Catalog {
     if(expression==null)throw ArgumentError('Invalid smart group');
     return db.rawQuery("SELECT "+expression+" AS label,COUNT(*) AS count FROM photos p LEFT JOIN photo_metadata m ON m.photo=p.id WHERE p.trashed=0 GROUP BY label HAVING label IS NOT NULL AND label!='' ORDER BY label DESC");
   }
+  Future<void> storeVisualHash(String id,String hash) async {
+    final bands=visualBands(hash);
+    await db.transaction((t)async{
+      if((await t.query('visual_hashes',where:'photo=?',whereArgs:[id],limit:1)).isNotEmpty)return;
+      final predicates=<String>[],args=<Object?>[];
+      for(var i=0;i<bands.length;i++){predicates.add('(b.band=? AND b.value=?)');args.addAll([i,bands[i]]);}
+      // A distance <=6 guarantees at least two matching byte bands.
+      final matches=await t.rawQuery('SELECT h.photo,h.hash FROM visual_bands b JOIN visual_hashes h ON h.photo=b.photo WHERE '+predicates.join(' OR ')+' GROUP BY h.photo,h.hash HAVING COUNT(*)>=2',args);
+      await t.insert('visual_hashes',{'photo':id,'hash':hash});
+      for(var i=0;i<bands.length;i++){await t.insert('visual_bands',{'photo':id,'band':i,'value':bands[i]});}
+      for(final m in matches){
+        final other=m['photo'] as String,d=visualDistance(hash,m['hash'] as String);
+        if(d>visualThreshold)continue;
+        final order=[id,other]..sort();
+        await t.insert('visual_pairs',{'a':order[0],'b':order[1],'distance':d},conflictAlgorithm:ConflictAlgorithm.ignore);
+      }
+    });
+  }
+  Future<bool> indexVisual(String id) async {
+    try{
+      if((await db.query('visual_hashes',where:'photo=?',whereArgs:[id],limit:1)).isNotEmpty)return true;
+      final file=File(thumb(id));
+      if(!await file.exists()||await file.length()>1024*1024)return false;
+      final hash=await compute(visualFingerprint,await file.readAsBytes());
+      if(hash==null)return false;
+      await storeVisualHash(id,hash);
+      return true;
+    }catch(e){debugPrint('Visual index deferred: $e');return false;}
+  }
+  Future<List<Map<String,Object?>>> pendingVisual({String after='',int limit=100})=>db.rawQuery('SELECT p.* FROM photos p WHERE p.id>? AND p.trashed=0 AND NOT EXISTS (SELECT 1 FROM visual_hashes h WHERE h.photo=p.id) ORDER BY p.id LIMIT ?',[after,limit]);
+  Future<List<Map<String,Object?>>> visualReview({String decision='pending',int limit=100})=>db.rawQuery('SELECT v.*,a.name AS name_a,b.name AS name_b,a.bytes AS bytes_a,b.bytes AS bytes_b FROM visual_pairs v JOIN photos a ON a.id=v.a JOIN photos b ON b.id=v.b WHERE v.decision=? AND a.trashed=0 AND b.trashed=0 ORDER BY v.distance,v.a,v.b LIMIT ?',[decision,limit]);
+  Future<void> reviewVisual(String a,String b,String decision) async {
+    if(!['pending','distinct','similar'].contains(decision))throw ArgumentError('Invalid decision');
+    final changed=await db.update('visual_pairs',{'decision':decision},where:'a=? AND b=?',whereArgs:[a,b]);
+    if(changed!=1)throw StateError('Unknown visual pair');
+  }
   Future<void> _cacheThumb(File file,String id,int bytes) async {
     final destination=File(thumb(id)),temporary=File(thumb(id)+'.tmp');
     try{
-      if(bytes>maxThumbnailEncodedBytes||await destination.exists())return;
+      if(await destination.exists()){await indexVisual(id);return;}
+      if(bytes>maxThumbnailEncodedBytes)return;
       final thumbnail=await makeThumb(file.path,id);
       if(thumbnail==null)return;
       await temporary.writeAsBytes(thumbnail,flush:true);
       await temporary.rename(destination.path);
+      await indexVisual(id);
     }catch(e){debugPrint('Thumbnail cache failed: $e');}
     finally{try{if(await temporary.exists())await temporary.delete();}catch(_){} }
   }
