@@ -54,4 +54,38 @@ void main(){
     await cat.db.insert('pending_imports',{'job':'456','id':id,'name':'sample.jpg','bytes':await source.length(),'date':1,'extension':'.jpg','source':'test','modified':1});
     await cat.recoverPending();expect(cat.recoveryWarnings,greaterThan(0));expect(await stage.exists(),true);expect(await all(),isEmpty);
   });
+
+  test('verified managed duplicates reuse the same original and preserve metadata',()async{
+    expect(await copy(source),true);
+    final item=(await all()).single,id=item['id'] as String;
+    await cat.flag(id,'favorite',true);
+    final other=await source.copy(p.join(dir.path,'renamed.png'));
+    expect(await copy(other),false);
+    expect((await all()).single['favorite'],1);
+    expect(await cat.db.query('sources'),hasLength(2));
+    expect(await cat.db.query('pending_imports'),isEmpty);
+    expect(await Directory(p.join(cat.root.path,'originals')).list().length,1);
+    expect(await cat.resolveOriginal(item),isNotNull);
+  });
+  test('duplicate import does not overwrite a corrupt managed original',()async{
+    await copy(source);
+    final item=(await all()).single;
+    final managed=File(cat.original(item));
+    await managed.writeAsString('corrupted');
+    await expectLater(copy(source),throwsStateError);
+    expect(await managed.readAsString(),'corrupted');
+    expect(await source.readAsString(),'test-original');
+    expect(await cat.db.query('pending_imports'),isEmpty);
+    expect(await Directory(p.join(cat.root.path,'originals')).list().length,1);
+  });
+  test('journal with incorrect recorded byte count is retained',()async{
+    final id=await digestFile(source);
+    final stage=await source.copy(p.join(cat.root.path,'originals','.stage-789'));
+    await cat.db.insert('pending_imports',{'job':'789','id':id,'name':'sample.jpg','bytes':(await stage.length())+1,'date':1,'extension':'.jpg','source':'test','modified':1});
+    await cat.recoverPending();
+    expect(cat.recoveryWarnings,greaterThan(0));
+    expect(await stage.exists(),true);
+    expect(await cat.db.query('pending_imports'),hasLength(1));
+    expect(await all(),isEmpty);
+  });
 }
