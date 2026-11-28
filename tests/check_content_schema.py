@@ -3,10 +3,10 @@ from pathlib import Path
 import re
 import sqlite3
 source = (Path(__file__).resolve().parents[1] / 'mobile/lib/catalog.dart').read_text()
-schema = source.split('Future<void> _contentSchema(DatabaseExecutor d) async {', 1)[1].split('Future<void> _configure', 1)[0]
+schema = source.split('Future<void> _contentSchema(DatabaseExecutor d) async {', 1)[1].split('Future<void> _videoSchema', 1)[0]
 ddl = re.findall(r"await d\.execute\('([^'\n]+)'\);", schema)
 assert len(ddl) == 4, ddl
-assert 'await _contentSchema(d);}' in source.split('Future<void> _create(', 1)[1].split('String original(', 1)[0]
+assert 'await _contentSchema(d);' in source.split('Future<void> _create(', 1)[1].split('String original(', 1)[0]
 collection = re.search(r"contentCollections\(\)=>db\.rawQuery\('([^'\n]+)'\)", source).group(1)
 predicate = re.search(r"view\.startsWith\('content:'\)\)\{where\.add\('([^'\n]+)'\)", source).group(1)
 db=sqlite3.connect(':memory:')
