@@ -41,7 +41,7 @@ class IrisApp extends StatelessWidget{
  @override Widget build(BuildContext context)=>MaterialApp(title:'Mnemosyne',debugShowCheckedModeBanner:false,theme:ThemeData(colorScheme:ColorScheme.fromSeed(seedColor:const Color(0xffb9a4ff),brightness:Brightness.dark),useMaterial3:true),home:const Library(),builder:(context,child)=>ValueListenableBuilder<bool>(valueListenable:libraryLocked,builder:(context,locked,_)=>
    Stack(fit:StackFit.expand,children:[
      Offstage(offstage:locked,child:ExcludeFocus(excluding:locked,child:ExcludeSemantics(excluding:locked,child:child??const SizedBox.shrink()))),
-     if(locked)const LibraryUnlockScreen()
+     if(locked)Navigator(onGenerateRoute:(_)=>MaterialPageRoute<void>(builder:(_)=>const LibraryUnlockScreen()))
    ])));
 }
 class LibraryUnlockScreen extends StatefulWidget{
@@ -59,7 +59,8 @@ class _LibraryUnlockScreenState extends State<LibraryUnlockScreen>{
    try{ok=await activeLockVerifier!.matches(password.text);}catch(_){}
    if(!mounted)return;
    password.clear();
-   if(ok){libraryLocked.value=false;return;}
+   if(ok&&WidgetsBinding.instance.lifecycleState==AppLifecycleState.resumed){libraryLocked.value=false;return;}
+   if(ok){setState((){checking=false;error='Return to the foreground and unlock again';});return;}
    await Future<void>.delayed(const Duration(seconds:2));
    if(mounted)setState((){checking=false;error='Password incorrect or unavailable';});
  }
@@ -314,7 +315,7 @@ class _LibraryState extends State<Library> with WidgetsBindingObserver{
          if(!validLockPassword(first.text)||first.text!=second.text){message('Password length or confirmation invalid');return;}
          final verifier=await LibraryLockVerifier.create(first.text);
          if(libraryLocked.value)return;
-         await cat.setting(libraryLockKey,verifier.encode());activeLockVerifier=verifier;message('Library viewing lock enabled');
+         await cat.setting(libraryLockKey,verifier.encode());activeLockVerifier=verifier;if(!taskForeground)lockLibrary();message('Library viewing lock enabled');
        }
      }finally{if(mounted)setState(()=>busy=false);}
    }catch(e){message('Lock configuration failed: '+e.runtimeType.toString());}
