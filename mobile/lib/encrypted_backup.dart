@@ -55,7 +55,8 @@ class _Records{
 /// Single-file authenticated container. All entry names, metadata and contents
 /// are encrypted; record lengths and total archive size are not hidden.
 Future<void> encryptBackupFolder(Directory backup,File target,String password,{required bool Function() cancelled,void Function(int)? progress})async{
-  final salt=List<int>.generate(32,(_)=>Random.secure().nextInt(256));
+  final random=Random.secure();
+  final salt=List<int>.generate(32,(_)=>random.nextInt(256));
   final header=[...ascii.encode(encryptedMagic),...salt];
   final key=await _key(password,salt);
   await target.create(exclusive:true);
@@ -139,6 +140,7 @@ class EncryptedBackupResult{
   const EncryptedBackupResult(this.file,this.originals,this.missing);
 }
 Future<EncryptedBackupResult> createEncryptedLibraryBackup(Catalog catalog,Directory parent,String password,{required bool Function() cancelled,required void Function(int,int) progress,void Function(int)? cryptoProgress})async{
+  if(password.length<12||password.length>1024)throw ArgumentError('Use a password of 12–1024 characters');
   final base=await parent.resolveSymbolicLinks(),active=await catalog.root.resolveSymbolicLinks();
   if(base==active||p.isWithin(active,base))throw ArgumentError('Choose a destination outside the active library');
   final home=await libraryHome();await home.create(recursive:true);
