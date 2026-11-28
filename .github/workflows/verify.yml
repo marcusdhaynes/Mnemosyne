@@ -46,6 +46,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - run: python tests/check_migrations.py
       - run: python tests/check_cluster_schema.py
       - run: python tests/check_content_schema.py
       - run: python tests/check_video_schema.py
