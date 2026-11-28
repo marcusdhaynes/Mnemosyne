@@ -47,6 +47,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: python tests/check_migrations.py
+      - run: python tests/check_tracked_sources.py
       - run: python tests/check_backup_snapshot.py
       - run: python tests/check_cluster_schema.py
       - run: python tests/check_content_schema.py
