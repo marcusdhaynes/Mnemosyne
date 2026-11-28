@@ -1,0 +1,59 @@
+name: Android ABI package qualification
+on:
+  push:
+    branches: [qualification/android-abi-r44]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android-abi:
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    defaults:
+      run:
+        working-directory: mobile
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python tool/android_abi.py --self-test
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          channel: stable
+          cache: true
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - run: sdkmanager 'platforms;android-36'
+      - run: bash tool/bootstrap.sh
+      - name: Build universal baseline
+        run: |
+          flutter build apk --release --dart-define=BUILD_SHA=$GITHUB_SHA --dart-define=BUILD_CHANNEL=beta
+          mkdir -p abi-baseline
+          cp build/app/outputs/flutter-apk/app-release.apk abi-baseline/universal.apk
+      - name: Build three architecture-specific candidates
+        run: flutter build apk --release --split-per-abi --dart-define=BUILD_SHA=$GITHUB_SHA --dart-define=BUILD_CHANNEL=beta
+      - name: Check native libraries, application identities, signatures and measured size reductions
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          TOOLS="$(find "$SDK/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          VERSION="$(sed -n 's/^version: *//p' pubspec.yaml)"
+          python tool/android_abi.py --universal abi-baseline/universal.apk --splits build/app/outputs/flutter-apk --tools "$TOOLS" --output abi-evidence --commit "$GITHUB_SHA" --version "$VERSION"
+      - name: Preserve non-release candidates and measured report
+        uses: actions/upload-artifact@v4
+        with:
+          name: unqualified-android-abi-candidates-${{ github.sha }}
+          path: |
+            mobile/abi-evidence/abi-report.json
+            mobile/build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk
+            mobile/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+            mobile/build/app/outputs/flutter-apk/app-x86_64-release.apk
+          if-no-files-found: error
