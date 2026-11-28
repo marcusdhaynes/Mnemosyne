@@ -7,6 +7,7 @@ import 'photo_metadata.dart';
 import 'visual_similarity.dart';
 import 'dart:convert';
 import 'identity_matching.dart';
+import 'face_clustering.dart';
 import 'package:flutter/foundation.dart';
 import 'package:image/image.dart' as im;
 import 'package:path/path.dart' as p;
@@ -51,7 +52,7 @@ Future<Uint8List?> makeThumb(String path,String expectedDigest) async {
 }
 class Catalog {
   late final Database db; late final Directory root; bool _ingesting=false;
-  static const schema=8;
+  static const schema=9;
   int recoveryWarnings=0;
   Future<void> open({Directory? directory,DatabaseFactory? factory}) async {
     root=directory??Directory(p.join((await getApplicationSupportDirectory()).path,'Iris'));
@@ -63,7 +64,7 @@ class Catalog {
     await recoverPending();
     await db.update('scan_jobs',{'state':'interrupted'},where:'state=?',whereArgs:['running']);
   }
-  Future<void> _upgrade(Database d,int old,int next) async {if(old<2)await _storageSchema(d);if(old<3)await _scanSchema(d);if(old<4)await _volumeSchema(d);if(old<5)await _metadataSchema(d);if(old<6)await _visualSchema(d);if(old<7)await _peopleSchema(d);if(old<8)await _identitySchema(d);}
+  Future<void> _upgrade(Database d,int old,int next) async {if(old<2)await _storageSchema(d);if(old<3)await _scanSchema(d);if(old<4)await _volumeSchema(d);if(old<5)await _metadataSchema(d);if(old<6)await _visualSchema(d);if(old<7)await _peopleSchema(d);if(old<8)await _identitySchema(d);if(old<9)await _clusterSchema(d);}
   Future<void> _storageSchema(DatabaseExecutor d) async {
     await d.execute('CREATE TABLE IF NOT EXISTS external_refs(path TEXT PRIMARY KEY,photo TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE)');
     await d.execute('CREATE INDEX IF NOT EXISTS external_refs_photo ON external_refs(photo)');
@@ -102,8 +103,14 @@ class Catalog {
     await d.execute('CREATE INDEX IF NOT EXISTS face_embeddings_model ON face_embeddings(model,face)');
     await d.execute('CREATE TABLE IF NOT EXISTS identity_rejections(face INTEGER NOT NULL REFERENCES faces(id) ON DELETE CASCADE,person INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,PRIMARY KEY(face,person))');
   }
+  Future<void> _clusterSchema(DatabaseExecutor d) async {
+    await d.execute('CREATE TABLE IF NOT EXISTS face_clusters(id INTEGER PRIMARY KEY AUTOINCREMENT,model TEXT NOT NULL,created INTEGER NOT NULL,UNIQUE(id,model))');
+    await d.execute('CREATE TABLE IF NOT EXISTS face_cluster_members(cluster INTEGER NOT NULL,model TEXT NOT NULL,face INTEGER NOT NULL REFERENCES faces(id) ON DELETE CASCADE,PRIMARY KEY(model,face),FOREIGN KEY(cluster,model) REFERENCES face_clusters(id,model) ON DELETE CASCADE,FOREIGN KEY(face,model) REFERENCES face_embeddings(face,model) ON DELETE CASCADE)');
+    await d.execute('CREATE INDEX IF NOT EXISTS cluster_members_group ON face_cluster_members(cluster,face)');
+    await d.execute('CREATE TABLE IF NOT EXISTS face_pair_rejections(a INTEGER NOT NULL REFERENCES faces(id) ON DELETE CASCADE,b INTEGER NOT NULL REFERENCES faces(id) ON DELETE CASCADE,CHECK(a<b),PRIMARY KEY(a,b))');
+  }
   Future<void> _configure(Database d) async {await d.execute('PRAGMA foreign_keys=ON');}
-  Future<void> _create(Database d,int v) async {await d.execute('CREATE TABLE photos(id TEXT PRIMARY KEY,name TEXT NOT NULL,bytes INTEGER NOT NULL,date INTEGER NOT NULL,extension TEXT NOT NULL,favorite INTEGER DEFAULT 0,trashed INTEGER DEFAULT 0,tags TEXT DEFAULT \'\',primary_album TEXT)');await d.execute('CREATE TABLE albums(id TEXT PRIMARY KEY,name TEXT UNIQUE COLLATE NOCASE NOT NULL)');await d.execute('CREATE TABLE memberships(photo TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,album TEXT NOT NULL REFERENCES albums(id) ON DELETE CASCADE,PRIMARY KEY(photo,album))');await d.execute('CREATE INDEX membership_album ON memberships(album,photo)');await d.execute('CREATE TABLE sources(source TEXT PRIMARY KEY,photo TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,modified INTEGER NOT NULL)');await d.execute('CREATE INDEX photo_date ON photos(date DESC)');await d.execute('CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)');await _storageSchema(d);await _scanSchema(d);await _volumeSchema(d);await _metadataSchema(d);await _visualSchema(d);await _peopleSchema(d);await _identitySchema(d);}
+  Future<void> _create(Database d,int v) async {await d.execute('CREATE TABLE photos(id TEXT PRIMARY KEY,name TEXT NOT NULL,bytes INTEGER NOT NULL,date INTEGER NOT NULL,extension TEXT NOT NULL,favorite INTEGER DEFAULT 0,trashed INTEGER DEFAULT 0,tags TEXT DEFAULT \'\',primary_album TEXT)');await d.execute('CREATE TABLE albums(id TEXT PRIMARY KEY,name TEXT UNIQUE COLLATE NOCASE NOT NULL)');await d.execute('CREATE TABLE memberships(photo TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,album TEXT NOT NULL REFERENCES albums(id) ON DELETE CASCADE,PRIMARY KEY(photo,album))');await d.execute('CREATE INDEX membership_album ON memberships(album,photo)');await d.execute('CREATE TABLE sources(source TEXT PRIMARY KEY,photo TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,modified INTEGER NOT NULL)');await d.execute('CREATE INDEX photo_date ON photos(date DESC)');await d.execute('CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)');await _storageSchema(d);await _scanSchema(d);await _volumeSchema(d);await _metadataSchema(d);await _visualSchema(d);await _peopleSchema(d);await _identitySchema(d);await _clusterSchema(d);
   String original(Map<String,Object?> photo)=>p.join(root.path,'originals',photo['id'].toString()+photo['extension'].toString());
   String thumb(String id)=>p.join(root.path,'thumbs',id+'.jpg');
   Future<bool> known(String source,int modified) async {final r=await db.rawQuery('SELECT photos.id,photos.extension FROM sources JOIN photos ON photos.id=sources.photo WHERE source=? AND modified=?',[source,modified]);return r.isNotEmpty&&await File(original(r.first)).exists();}
@@ -343,7 +350,7 @@ class Catalog {
     await db.insert('identity_rejections',{'face':face,'person':person},conflictAlgorithm:ConflictAlgorithm.ignore);
   }
   Future<void> clearEmbeddings() async {
-    await db.transaction((t)async{await t.delete('face_embeddings');await t.delete('identity_rejections');await t.delete('settings',where:'key=?',whereArgs:['identityModel']);});
+    await db.transaction((t)async{await t.delete('face_clusters');await t.delete('face_pair_rejections');await t.delete('face_embeddings');await t.delete('identity_rejections');await t.delete('settings',where:'key=?',whereArgs:['identityModel']);});
   }
   List<double> _decodeEmbedding(Object? raw)=>normalizeEmbedding((jsonDecode(raw as String) as List).map((v)=>(v as num).toDouble()).toList());
   Future<List<Map<String,Object?>>> identitySuggestions(String model,{int after=0,int limit=30}) async {
@@ -376,6 +383,75 @@ class Catalog {
       result.add(row);
     }
     return result;
+  }
+  Future<void> _pruneClusters(DatabaseExecutor t) async {
+    await t.rawDelete('DELETE FROM face_cluster_members WHERE face IN (SELECT f.id FROM faces f JOIN photos p ON p.id=f.photo WHERE f.person IS NOT NULL OR f.ignored=1 OR p.trashed=1)');
+    await t.rawDelete('DELETE FROM face_clusters WHERE (SELECT COUNT(*) FROM face_cluster_members m WHERE m.cluster=face_clusters.id)<2');
+  }
+  Future<List<Map<String,Object?>>> unknownClusterCandidates(String model,{int after=0})=>db.rawQuery("SELECT f.id,f.photo,e.vector FROM faces f JOIN photos p ON p.id=f.photo JOIN face_embeddings e ON e.face=f.id WHERE f.id>? AND f.origin='detected' AND f.person IS NULL AND f.ignored=0 AND p.trashed=0 AND e.model=? AND NOT EXISTS (SELECT 1 FROM face_cluster_members m WHERE m.face=f.id AND m.model=e.model) ORDER BY f.id LIMIT ?",[after,model,clusterWindow]);
+  Future<int> groupClusterWindow(String model,List<Map<String,Object?>> rows) async {
+    if(rows.length>clusterWindow)throw ArgumentError('Clustering window exceeded');
+    final candidates=rows.map((r)=>UnknownFace(r['id'] as int,r['photo'] as String,_decodeEmbedding(r['vector']))).toList();
+    if(candidates.length<2)return 0;
+    final ids=candidates.map((r)=>r.id).toList();
+    final slots=List.filled(ids.length,'?').join(',');
+    final exclusions=await db.rawQuery('SELECT a,b FROM face_pair_rejections WHERE a IN ('+slots+') AND b IN ('+slots+')',[...ids,...ids]);
+    final groups=groupUnknownFaces(candidates,exclusions.map((r)=>facePairKey(r['a'] as int,r['b'] as int)).toSet());
+    return db.transaction((t)async{
+      await _pruneClusters(t);
+      var created=0;
+      for(final group in groups){
+        var valid=true;
+        for(final face in group){
+          final current=await t.rawQuery("SELECT f.id FROM faces f JOIN photos p ON p.id=f.photo JOIN face_embeddings e ON e.face=f.id WHERE f.id=? AND f.person IS NULL AND f.ignored=0 AND p.trashed=0 AND e.model=? AND NOT EXISTS(SELECT 1 FROM face_cluster_members m WHERE m.face=f.id AND m.model=e.model)",[face.id,model]);
+          if(current.isEmpty){valid=false;break;}
+        }
+        if(!valid)continue;
+        for(var i=0;i<group.length&&valid;i++){
+          for(var j=i+1;j<group.length;j++){
+            final a=group[i].id,b=group[j].id;
+            if((await t.query('face_pair_rejections',where:'a=? AND b=?',whereArgs:[min(a,b),max(a,b)],limit:1)).isNotEmpty){valid=false;break;}
+          }
+        }
+        if(!valid)continue;
+        final id=await t.insert('face_clusters',{'model':model,'created':DateTime.now().millisecondsSinceEpoch});
+        for(final face in group){await t.insert('face_cluster_members',{'cluster':id,'model':model,'face':face.id});}
+        created++;
+      }
+      return created;
+    });
+  }
+  Future<List<Map<String,Object?>>> unknownClusters(String model,{int after=0,int limit=30}) async {
+    await db.transaction((t)=>_pruneClusters(t));
+    return db.rawQuery('SELECT c.id,COUNT(m.face) AS count FROM face_clusters c JOIN face_cluster_members m ON m.cluster=c.id WHERE c.model=? AND c.id>? GROUP BY c.id HAVING COUNT(m.face)>=2 ORDER BY c.id LIMIT ?',[model,after,limit]);
+  }
+  Future<List<Map<String,Object?>>> clusterFaces(int id)=>db.rawQuery('SELECT f.*,p.name AS photo_name FROM face_cluster_members m JOIN faces f ON f.id=m.face JOIN photos p ON p.id=f.photo WHERE m.cluster=? AND f.person IS NULL AND f.ignored=0 AND p.trashed=0 ORDER BY f.id',[id]);
+  Future<void> rejectCluster(int id,{int? removeFace}) async {
+    await db.transaction((t)async{
+      final members=await t.query('face_cluster_members',where:'cluster=?',whereArgs:[id]);
+      final ids=members.map((r)=>r['face'] as int).toList()..sort();
+      if(removeFace!=null&&!ids.contains(removeFace))throw StateError('Cluster changed');
+      for(var i=0;i<ids.length;i++){for(var j=i+1;j<ids.length;j++){
+        if(removeFace==null||ids[i]==removeFace||ids[j]==removeFace)await t.insert('face_pair_rejections',{'a':ids[i],'b':ids[j]},conflictAlgorithm:ConflictAlgorithm.ignore);
+      }}
+      if(removeFace==null){await t.delete('face_clusters',where:'id=?',whereArgs:[id]);}
+      else{await t.delete('face_cluster_members',where:'cluster=? AND face=?',whereArgs:[id,removeFace]);}
+      await _pruneClusters(t);
+    });
+  }
+  Future<void> confirmCluster(int id,List<int> reviewed,int person) async {
+    await db.transaction((t)async{
+      await _pruneClusters(t);
+      final current=(await t.query('face_cluster_members',where:'cluster=?',whereArgs:[id],orderBy:'face')).map((r)=>r['face'] as int).toList();
+      final expected=[...reviewed]..sort();
+      if(current.length<2||current.join(',')!=expected.join(','))throw StateError('Cluster changed; review it again');
+      if((await t.query('people',where:'id=?',whereArgs:[person])).isEmpty)throw StateError('Unknown person');
+      for(final face in current){
+        await t.update('faces',{'person':person,'ignored':0},where:'id=? AND person IS NULL AND ignored=0',whereArgs:[face]);
+        await t.delete('identity_rejections',where:'face=? AND person=?',whereArgs:[face,person]);
+      }
+      await _pruneClusters(t);
+    });
   }
   Future<List<Map<String,Object?>>> people()=>db.rawQuery('SELECT p.id,p.name,COUNT(DISTINCT CASE WHEN a.trashed=0 AND f.ignored=0 THEN f.photo END) AS count FROM people p LEFT JOIN faces f ON f.person=p.id LEFT JOIN photos a ON a.id=f.photo GROUP BY p.id,p.name ORDER BY p.name COLLATE NOCASE');
   String _personName(String name){final n=name.trim();if(n.isEmpty||n.length>120)throw ArgumentError('Name must contain 1–120 characters');return n;}
