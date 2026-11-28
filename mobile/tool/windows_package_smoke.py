@@ -94,6 +94,21 @@ def create_album_ui(handle,pid,album,output,phase,report):
     keyboard.send_keys(album,with_spaces=True,pause=.07,vk_packet=False)
     time.sleep(.3)
     capture(output,phase,'after-text',handle)
+    # Inspect the live text after typing; the label can change once populated.
+    # Some Flutter accessibility bridges expose no UIA ValuePattern, so retain
+    # the exact read-only catalog assertion even in that case.
+    observed=None
+    try:
+        edits=[item for item in root.descendants(control_type='Edit')
+               if item.is_visible() and item.is_enabled()]
+        if len(edits)==1:
+            observed=edits[0].iface_value.CurrentValue
+    except Exception as error:
+        report['checks'].append({'name':f'input_value_{phase}','status':'unavailable','detail':str(error)})
+    if observed is not None:
+        report['checks'].append({'name':f'input_value_{phase}','expected':album,'observed':observed})
+        if observed!=album:
+            raise RuntimeError('Typed album name does not match expected text')
     try:
         buttons=[item for item in root.descendants(control_type='Button')
                  if item.element_info.name.strip().casefold()=='create'
@@ -154,7 +169,7 @@ def run(qualified,output,expected_commit,expected_run):
         handle=None
         phase=0
         try:
-            for phase,album in [(1,'Smoke First Album'),(2,'Smoke Reopened Album')]:
+            for phase,album in [(1,'smoke first album'),(2,'smoke reopened album')]:
                 with (output/f'launch-{phase}.log').open('wb') as log:
                     start=time.monotonic()
                     process=subprocess.Popen([str(exe)],cwd=exe.parent,stdout=log,stderr=subprocess.STDOUT)
@@ -170,10 +185,14 @@ def run(qualified,output,expected_commit,expected_run):
                     db=wait_for(catalog,'catalog initialization',process)
                     report['checks'].append({'name':f'launch_{phase}','window_and_catalog_ms':round((time.monotonic()-start)*1000),'status':'passed'})
                     if phase==2:
-                        if 'Smoke First Album' not in read_names(db):raise RuntimeError('Album did not persist')
+                        if 'smoke first album' not in read_names(db):raise RuntimeError('Album did not persist')
                         report['checks'].append({'name':'album_persisted','status':'passed'})
                     create_album_ui(handle,process.pid,album,output,phase,report)
-                    wait_for(lambda:album in (read_names(db) or set()),'album creation through UI',process)
+                    try:
+                        wait_for(lambda:album in (read_names(db) or set()),'album creation through UI',process)
+                    except RuntimeError:
+                        report['observed_album_names']=sorted(read_names(db) or set())
+                        raise
                     report['checks'].append({'name':f'create_album_{phase}','status':'passed'})
                     capture(output,phase,'confirmed-album',handle)
                     powershell("$p=Get-Process -Id ([int]$env:MNEMO_ARG_0); if(-not $p.CloseMainWindow()){throw 'Close failed'}",process.pid)
@@ -183,6 +202,7 @@ def run(qualified,output,expected_commit,expected_run):
                     process=None
             with sqlite3.connect(db.as_uri()+'?mode=ro',uri=True) as conn:
                 if conn.execute('PRAGMA quick_check').fetchone()!=('ok',) or conn.execute('PRAGMA foreign_key_check').fetchall():raise RuntimeError('Catalog integrity failed')
+            if read_names(db)!={'smoke first album','smoke reopened album'}:raise RuntimeError('Unexpected final album inventory')
             report['checks'].append({'name':'catalog_integrity','status':'passed'})
         except Exception as error:
             report['error']=str(error)
