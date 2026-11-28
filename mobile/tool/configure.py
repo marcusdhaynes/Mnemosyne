@@ -90,6 +90,9 @@ if config.exists():
   if gradle.exists():
    s=gradle.read_text()
    updated=re.sub(r'\bjcenter\s*\(\s*\)', 'mavenCentral()', s)
+   # AndroidX dependencies now require API 34+, including in library modules.
+   updated,count=re.subn(r'(\s*compileSdk(?:Version)?\s*(?:=\s*)?)\d+\b',r'\g<1>36',updated)
+   if count!=1:raise RuntimeError('Unexpected video_thumbnail compile SDK declaration')
    # AGP 8+ requires namespace in build.gradle, not the manifest.
    manifest=root/'android/src/main/AndroidManifest.xml'
    if not re.search(r'(?m)^\s*namespace\s*[= ]',updated):

@@ -13,7 +13,7 @@ with tempfile.TemporaryDirectory() as folder:
     manifest=android/'src/main/AndroidManifest.xml'
     manifest.parent.mkdir(parents=True)
     gradle=android/'build.gradle'
-    gradle.write_text('buildscript { repositories { jcenter() } }\nandroid { compileSdkVersion 36 }\n')
+    gradle.write_text('buildscript { repositories { jcenter() } }\nandroid { compileSdkVersion 33 }\n')
     manifest.write_text('<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="example.plugin"><application/></manifest>')
     config=root/'.dart_tool/package_config.json'
     config.parent.mkdir()
@@ -23,6 +23,7 @@ with tempfile.TemporaryDirectory() as folder:
     patched=gradle.read_text(); migrated=manifest.read_text()
     assert 'mavenCentral()' in patched and 'jcenter()' not in patched
     assert "namespace 'example.plugin'" in patched
+    assert 'compileSdkVersion 36' in patched and 'compileSdkVersion 33' not in patched
     assert 'package=' not in migrated and '<application/>' in migrated
     print('PASS: plugin repository and namespace migration')
     run()
