@@ -124,7 +124,8 @@ void main(){
       await cat.setting('auto','1');
       final root=cat.root;
       // Reconstruct the prior additive schema using the unchanged base tables.
-      await cat.db.execute('DROP TABLE video_info');
+      await cat.db.execute('DROP TABLE photo_text');
+    await cat.db.execute('DROP TABLE video_info');
     await cat.db.execute('DROP TABLE content_scans');
     await cat.db.execute('DROP TABLE content_suppressed');
     await cat.db.execute('DROP TABLE content_labels');
@@ -236,6 +237,7 @@ void main(){
     final job=await cat.beginScan(dir.path,'copy');
     await cat.setScanState(job,'paused');
     final root=cat.root;
+    await cat.db.execute('DROP TABLE photo_text');
     await cat.db.execute('DROP TABLE video_info');
     await cat.db.execute('DROP TABLE content_scans');
     await cat.db.execute('DROP TABLE content_suppressed');
@@ -282,6 +284,7 @@ void main(){
     final item=(await all()).single,id=item['id'] as String;
     await cat.flag(id,'favorite',true);
     final root=cat.root;
+    await cat.db.execute('DROP TABLE photo_text');
     await cat.db.execute('DROP TABLE video_info');
     await cat.db.execute('DROP TABLE content_scans');
     await cat.db.execute('DROP TABLE content_suppressed');
@@ -354,6 +357,7 @@ void main(){
   test('schema 5 upgrades and visual index can be populated on existing photos',()async{
     await copy(source);
     final id=await digestFile(source),root=cat.root;
+    await cat.db.execute('DROP TABLE photo_text');
     await cat.db.execute('DROP TABLE video_info');
     await cat.db.execute('DROP TABLE content_scans');
     await cat.db.execute('DROP TABLE content_suppressed');
@@ -434,6 +438,7 @@ void main(){
   test('schema 6 upgrade retains photo data and creates people collections',()async{
     await copy(source);
     final photo=await digestFile(source),root=cat.root;
+    await cat.db.execute('DROP TABLE photo_text');
     await cat.db.execute('DROP TABLE video_info');
     await cat.db.execute('DROP TABLE content_scans');
     await cat.db.execute('DROP TABLE content_suppressed');
@@ -494,6 +499,7 @@ void main(){
     final photo=await digestFile(source),root=cat.root;
     final person=await cat.addPerson('Example');
     await cat.addManualFace(photo,person);
+    await cat.db.execute('DROP TABLE photo_text');
     await cat.db.execute('DROP TABLE video_info');
     await cat.db.execute('DROP TABLE content_scans');
     await cat.db.execute('DROP TABLE content_suppressed');
@@ -563,6 +569,7 @@ void main(){
     final face=(await cat.facesFor(photo)).single['id'] as int;
     final model=List.filled(64,'c').join();
     await cat.storeEmbedding(face,model,List<double>.filled(128,0)..[0]=1);
+    await cat.db.execute('DROP TABLE photo_text');
     await cat.db.execute('DROP TABLE video_info');
     await cat.db.execute('DROP TABLE content_scans');
     await cat.db.execute('DROP TABLE content_suppressed');
@@ -604,6 +611,7 @@ void main(){
   test('schema 9 upgrade preserves photos and exposes classification backfill',()async{
     await copy(source);
     final id=await digestFile(source),root=cat.root;
+    await cat.db.execute('DROP TABLE photo_text');
     await cat.db.execute('DROP TABLE video_info');
     await cat.db.execute('DROP TABLE content_scans');
     await cat.db.execute('DROP TABLE content_suppressed');
@@ -641,11 +649,60 @@ void main(){
   test('schema 10 migration retains photo library and creates video catalog',()async{
     await copy(source);
     final id=await digestFile(source),root=cat.root;
+    await cat.db.execute('DROP TABLE photo_text');
     await cat.db.execute('DROP TABLE video_info');
     await cat.db.setVersion(10);
     await cat.db.close();cat=Catalog();await cat.open(directory:root,factory:databaseFactoryFfi);
     expect(await cat.db.getVersion(),Catalog.schema);
     expect((await cat.photos('images','',10)).single['id'],id);
     expect(await cat.photos('videos','',10),isEmpty);
+  });
+
+  test('OCR search and document collections preserve corrections across scans and restarts',()async{
+    await copy(source);
+    final id=await digestFile(source),root=cat.root;
+    await cat.storeOcr(id,'test-a','INVOICE 001\nAmount due 150');
+    expect(await cat.photos('all','invoice 150',10),hasLength(1));
+    expect(await cat.photos('ocr:invoice','',10),hasLength(1));
+    expect((await cat.ocrCollections()).single['count'],1);
+    await cat.correctOcr(id,'Receipt 002\nTotal 250');
+    expect(await cat.photos('ocr:receipt','250',10),hasLength(1));
+    expect(await cat.photos('all','150',10),isEmpty);
+    await cat.storeOcr(id,'test-b','Incorrect model output');
+    expect(await cat.photos('all','250',10),hasLength(1));
+    await cat.hideOcr(id,true);
+    expect(await cat.photos('ocr-all','',10),isEmpty);
+    expect(await cat.photos('all','250',10),isEmpty);
+    expect(await cat.pendingOcr('test-c'),isEmpty);
+    await cat.db.close();cat=Catalog();await cat.open(directory:root,factory:databaseFactoryFfi);
+    expect((await cat.textFor(id))!['hidden'],1);
+    await cat.hideOcr(id,false);
+    expect(await cat.photos('ocr:receipt','250',10),hasLength(1));
+    await cat.correctOcr(id,null);
+    expect(await cat.photos('all','incorrect',10),hasLength(1));
+    await cat.clearOcr();
+    expect(await cat.textFor(id),isNull);
+    expect(await cat.pendingOcr('test-b'),hasLength(1));
+    expect(await source.readAsString(),'test-original');
+  });
+  test('OCR excludes videos and recognizes empty scan completion',()async{
+    final f=await File(p.join(dir.path,'clip.mp4')).writeAsString('video');
+    await copy(source);await copy(f);
+    final id=await digestFile(source),video=await digestFile(f);
+    expect(await cat.pendingOcr('test'),hasLength(1));
+    await expectLater(cat.storeOcr(video,'test','invalid'),throwsArgumentError);
+    await cat.storeOcr(id,'test','  ');
+    expect(await cat.pendingOcr('test'),isEmpty);
+    expect(await cat.photos('ocr-all','',10),isEmpty);
+  });
+  test('schema 11 migrates without altering media',()async{
+    await copy(source);
+    final id=await digestFile(source),root=cat.root;
+    await cat.db.execute('DROP TABLE photo_text');
+    await cat.db.setVersion(11);
+    await cat.db.close();cat=Catalog();await cat.open(directory:root,factory:databaseFactoryFfi);
+    expect(await cat.db.getVersion(),Catalog.schema);
+    expect((await all()).single['id'],id);
+    expect(await cat.pendingOcr('test'),hasLength(1));
   });
 }
