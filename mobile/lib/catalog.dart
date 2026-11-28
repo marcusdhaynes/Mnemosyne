@@ -419,7 +419,7 @@ class Catalog {
     final result=<Map<String,Object?>>[];
     for(final target in targets){
       final vector=_decodeEmbedding(target['vector']);
-      final matches=<IdentityCandidate>[];
+      final matches=<int,IdentityCandidate>{};
       int cursor=0;
       while(true){
         final refs=await db.rawQuery('SELECT f.id,f.person,e.vector FROM faces f JOIN photos p ON p.id=f.photo JOIN face_embeddings e ON e.face=f.id WHERE f.id>? AND f.person IS NOT NULL AND f.ignored=0 AND p.trashed=0 AND e.model=? AND f.photo<>? AND NOT EXISTS (SELECT 1 FROM identity_rejections r WHERE r.face=? AND r.person=f.person) ORDER BY f.id LIMIT 200',[cursor,model,target['photo'],target['id']]);
@@ -427,11 +427,14 @@ class Catalog {
         for(final ref in refs){
           cursor=ref['id'] as int;
           final v=_decodeEmbedding(ref['vector']);
-          if(v.length==vector.length)matches.add(IdentityCandidate(ref['person'] as int,cursor,cosine(vector,v)));
+          if(v.length==vector.length){
+            final person=ref['person'] as int,score=cosine(vector,v);
+            if(!matches.containsKey(person)||matches[person]!.score<score)matches[person]=IdentityCandidate(person,cursor,score);
+          }
         }
         if(refs.length<200)break;
       }
-      final best=bestIdentity(matches);
+      final best=bestIdentity(matches.values.toList());
       final row=<String,Object?>{...target}..remove('vector');
       if(best!=null){
         final person=await db.query('people',where:'id=?',whereArgs:[best.person],limit:1);
