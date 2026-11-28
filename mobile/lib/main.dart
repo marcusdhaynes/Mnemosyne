@@ -62,6 +62,17 @@ class _LibraryState extends State<Library> with WidgetsBindingObserver{
    if(value){await startVolumes();message('Watching for approved drives. Use Connected drives to authorize a device.');}
    else{volumeTimer?.cancel();seenVolumeIds.clear();volumes={};}
  }
+ Future<void> showTrustedVolumes()async{
+   final trusted=await cat.trustedVolumes();if(!mounted)return;
+   final selected=await showDialog<String>(context:context,builder:(ctx)=>AlertDialog(
+     title:const Text('Authorized drives'),
+     content:SizedBox(width:480,height:320,child:trusted.isEmpty?const Text('No remembered drive permissions.'):ListView(children:[
+       for(final t in trusted)ListTile(title:Text((t['key'] as String).substring('volume-trust:'.length)),subtitle:Text(t['value'] as String),trailing:const Icon(Icons.remove_circle_outline),onTap:()=>Navigator.pop(ctx,(t['key'] as String).substring('volume-trust:'.length)))
+     ])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Close'))]));
+   if(selected==null||!mounted||busy)return;
+   final confirm=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Forget this drive?'),content:const Text('Future automatic scanning and queued retries will be disabled. Indexed photos and originals will not be deleted.'),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Forget'))]));
+   if(confirm==true&&mounted&&!busy){await cat.setVolumeTrust(selected,null);message('Drive authorization removed.');}
+ }
  Future<void> showVolumes()async{
    final found=await discoverVolumes();if(!mounted)return;
    final selected=await showDialog<MountedVolume>(context:context,builder:(ctx)=>AlertDialog(
@@ -69,7 +80,7 @@ class _LibraryState extends State<Library> with WidgetsBindingObserver{
      content:SizedBox(width:480,height:320,child:found.isEmpty?const Text('No supported mounted drives detected. You can still select a folder manually.'):ListView(children:[
        for(final v in found.values)ListTile(title:Text(v.path),subtitle:Text(v.identity==null?'Unidentified or ambiguous · manual scan only':'Identified volume · select to manage permission'),onTap:()=>Navigator.pop(ctx,v))
      ])),
-     actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Close'))]));
+     actions:[TextButton(onPressed:(){Navigator.pop(ctx);unawaited(showTrustedVolumes());},child:const Text('Authorized drives')),TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Close'))]));
    if(selected==null||!mounted||busy)return;
    final id=selected.identity;
    final trust=id==null?null:await cat.volumeTrust(id);
@@ -100,15 +111,16 @@ class _LibraryState extends State<Library> with WidgetsBindingObserver{
    final useReference=previousMode!=null?previousMode=='reference':desktop&&referenceFolders;
    await runScan((count)async{
      final job=resumeJob??await cat.beginScan(folder,useReference?'reference':'copy');
-     await cat.setScanState(job,'running');
+     await cat.startScan(job,folder);
      try{
        if(expectedVolume!=null){
          final current=await discoverVolumes();
+         if(autoVolumes)volumes=current;
          if(current[folder]?.identity!=expectedVolume||(requireTrust&&await cat.volumeTrust(expectedVolume)!=(useReference?'reference':'copy')))throw StateError('Drive disconnected or authorization changed');
        }
        await for(final entry in walkPhotos(Directory(folder),excludedRoot:cat.root.path,cancelled:()=>cancel)){
          if(cancel)break;
-         if(expectedVolume!=null&&autoVolumes&&volumes.isNotEmpty&&volumes[folder]?.identity!=expectedVolume)throw StateError('Drive disconnected or replaced');
+         if(expectedVolume!=null&&autoVolumes&&volumes[folder]?.identity!=expectedVolume)throw StateError('Drive disconnected or replaced');
          if(entry.error!=null){scanErrors++;await cat.recordScanError(job);debugPrint('Scan error: ${entry.path}');continue;}
          final file=entry.file!;
          try{
