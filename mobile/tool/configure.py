@@ -78,3 +78,16 @@ android {
 }
 '''
     gradle.write_text(s)
+
+# Gradle 9 removed jcenter(). Patch only the resolved video_thumbnail plugin.
+# Keep the version pinned and use Maven Central instead of the retired repository.
+if config.exists():
+ plugin=next((x for x in packages if x['name']=='video_thumbnail'),None)
+ if plugin:
+  uri=urlparse(plugin['rootUri'])
+  root=Path(url2pathname(uri.path)) if uri.scheme=='file' else (config.parent/unquote(plugin['rootUri'])).resolve()
+  gradle=root/'android/build.gradle'
+  if gradle.exists():
+   s=gradle.read_text()
+   updated=re.sub(r'\bjcenter\s*\(\s*\)', 'mavenCentral()', s)
+   if updated!=s: gradle.write_text(updated)
