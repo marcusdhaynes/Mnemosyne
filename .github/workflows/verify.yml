@@ -18,6 +18,7 @@ jobs:
           python-version: '3.12'
       - run: python tests/check_cluster_schema.py
       - run: python tests/check_content_schema.py
+      - run: python tests/check_video_schema.py
       - run: pip install playwright && python -m playwright install --with-deps chromium
       - run: |
           python -m http.server 8765 --directory web &
