@@ -124,7 +124,10 @@ void main(){
       await cat.setting('auto','1');
       final root=cat.root;
       // Reconstruct the prior additive schema using the unchanged base tables.
-      await cat.db.execute('DROP TABLE visual_pairs');
+      await cat.db.execute('DROP TABLE face_scans');
+    await cat.db.execute('DROP TABLE faces');
+    await cat.db.execute('DROP TABLE people');
+    await cat.db.execute('DROP TABLE visual_pairs');
     await cat.db.execute('DROP TABLE visual_bands');
     await cat.db.execute('DROP TABLE visual_hashes');
     await cat.db.execute('DROP TABLE photo_metadata');
@@ -224,6 +227,9 @@ void main(){
     final job=await cat.beginScan(dir.path,'copy');
     await cat.setScanState(job,'paused');
     final root=cat.root;
+    await cat.db.execute('DROP TABLE face_scans');
+    await cat.db.execute('DROP TABLE faces');
+    await cat.db.execute('DROP TABLE people');
     await cat.db.execute('DROP TABLE visual_pairs');
     await cat.db.execute('DROP TABLE visual_bands');
     await cat.db.execute('DROP TABLE visual_hashes');
@@ -258,6 +264,9 @@ void main(){
     final item=(await all()).single,id=item['id'] as String;
     await cat.flag(id,'favorite',true);
     final root=cat.root;
+    await cat.db.execute('DROP TABLE face_scans');
+    await cat.db.execute('DROP TABLE faces');
+    await cat.db.execute('DROP TABLE people');
     await cat.db.execute('DROP TABLE visual_pairs');
     await cat.db.execute('DROP TABLE visual_bands');
     await cat.db.execute('DROP TABLE visual_hashes');
@@ -318,6 +327,9 @@ void main(){
   test('schema 5 upgrades and visual index can be populated on existing photos',()async{
     await copy(source);
     final id=await digestFile(source),root=cat.root;
+    await cat.db.execute('DROP TABLE face_scans');
+    await cat.db.execute('DROP TABLE faces');
+    await cat.db.execute('DROP TABLE people');
     await cat.db.execute('DROP TABLE visual_pairs');
     await cat.db.execute('DROP TABLE visual_bands');
     await cat.db.execute('DROP TABLE visual_hashes');
@@ -330,5 +342,72 @@ void main(){
     await cat.storeVisualHash(id,'123456789abcdef0');
     expect(await cat.pendingVisual(),isEmpty);
     expect(await cat.resolveOriginal((await all()).single),isNotNull);
+  });
+
+  test('person collections count distinct photos, support multiple names and search',()async{
+    await copy(source);
+    final photo=await digestFile(source);
+    final a=await cat.addPerson('Alice'),b=await cat.addPerson('Bob');
+    await cat.addManualFace(photo,a);await cat.addManualFace(photo,b);
+    expect(await cat.photos('person:$a','Alice',10),hasLength(1));
+    expect(await cat.photos('person:$b','Bob',10),hasLength(1));
+    expect(await cat.photos('all','Alice Bob',10),hasLength(1));
+    await cat.renamePerson(a,'Alicia');
+    expect(await cat.photos('all','Alicia',10),hasLength(1));
+    await cat.mergePeople(a,b);
+    expect((await cat.people()).single['count'],1);
+    expect(await cat.photos('all','Alicia',10),isEmpty);
+    expect(await source.readAsString(),'test-original');
+  });
+  test('detected faces persist, can be reassigned or ignored and are not duplicated by repeat scan',()async{
+    await copy(source);
+    final photo=await digestFile(source);
+    final a=await cat.addPerson('Alice'),b=await cat.addPerson('Bob');
+    final boxes=[{'x':0.1,'y':0.2,'w':0.3,'h':0.4}];
+    await cat.storeDetectedFaces(photo,boxes,'test-v1');
+    await cat.storeDetectedFaces(photo,boxes,'test-v1');
+    final face=(await cat.facesFor(photo)).single['id'] as int;
+    expect(await cat.unassignedFaces(),1);
+    expect(await cat.pendingFaces(),isEmpty);
+    await cat.assignFace(face,a);
+    await cat.assignFace(face,b);
+    expect(await cat.photos('person:$a','',10),isEmpty);
+    expect(await cat.photos('person:$b','',10),hasLength(1));
+    await cat.assignFace(face,null,ignored:true);
+    expect(await cat.unassignedFaces(),0);
+    await cat.assignFace(face,null);
+    expect(await cat.unassignedFaces(),1);
+    await cat.assignFace(face,b);
+    await cat.removePerson(b);
+    expect(await cat.unassignedFaces(),1);
+    expect(await cat.resolveOriginal((await all()).single),isNotNull);
+  });
+  test('invalid face box rolls back scan and assignments survive restart',()async{
+    await copy(source);
+    final photo=await digestFile(source),root=cat.root;
+    await expectLater(cat.storeDetectedFaces(photo,[{'x':0.8,'y':0.2,'w':0.5,'h':0.4}],'test'),throwsArgumentError);
+    expect(await cat.facesFor(photo),isEmpty);
+    expect(await cat.pendingFaces(),hasLength(1));
+    final person=await cat.addPerson('Alice');
+    await cat.addManualFace(photo,person);
+    await cat.db.close();
+    cat=Catalog();
+    await cat.open(directory:root,factory:databaseFactoryFfi);
+    expect(await cat.photos('person:$person','',10),hasLength(1));
+  });
+  test('schema 6 upgrade retains photo data and creates people collections',()async{
+    await copy(source);
+    final photo=await digestFile(source),root=cat.root;
+    await cat.db.execute('DROP TABLE face_scans');
+    await cat.db.execute('DROP TABLE faces');
+    await cat.db.execute('DROP TABLE people');
+    await cat.db.setVersion(6);
+    await cat.db.close();
+    cat=Catalog();
+    await cat.open(directory:root,factory:databaseFactoryFfi);
+    expect(await cat.db.getVersion(),Catalog.schema);
+    expect((await all()).single['id'],photo);
+    expect(await cat.people(),isEmpty);
+    expect(await cat.pendingFaces(),hasLength(1));
   });
 }
