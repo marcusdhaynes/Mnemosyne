@@ -41,7 +41,7 @@ void main(){
     final photos=await all();expect(photos.length,1);
     expect(await Directory(p.join(cat.root.path,'originals')).list().length,0);
     expect(await cat.resolveOriginal(photos.single),isNotNull);
-    await source.delete();expect((await cat.resolveOriginal(photos.single))?.path,other.path);
+    await source.delete();expect((await cat.resolveOriginal(photos.single))?.path,await other.resolveSymbolicLinks());
     await other.delete();expect(await cat.resolveOriginal(photos.single),isNull);
   });
   test('changed external original is never returned for old identity',()async{
