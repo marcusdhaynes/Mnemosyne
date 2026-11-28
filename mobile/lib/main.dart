@@ -495,7 +495,7 @@ class _LibraryState extends State<Library> with WidgetsBindingObserver{
          cursor=row['id'] as String;
          try{
            if(useModel){final labels=await engine!.classify(File(cat.thumb(cursor)));await cat.storeContentLabels(cursor,source,labels);}
-           else{await cat.indexRuleLabels(cursor,row['name'] as String);}
+           else if(!await cat.indexRuleLabels(cursor,row['name'] as String)){skipped++;continue;}
            done++;
          }catch(e){skipped++;debugPrint('Content classification deferred: $e');}
          if((done+skipped)%20==0)message('Content: $done processed · $skipped skipped');
