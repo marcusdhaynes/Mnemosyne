@@ -124,7 +124,10 @@ void main(){
       await cat.setting('auto','1');
       final root=cat.root;
       // Reconstruct the prior additive schema using the unchanged base tables.
-      await cat.db.execute('DROP TABLE identity_rejections');
+      await cat.db.execute('DROP TABLE face_cluster_members');
+    await cat.db.execute('DROP TABLE face_clusters');
+    await cat.db.execute('DROP TABLE face_pair_rejections');
+    await cat.db.execute('DROP TABLE identity_rejections');
     await cat.db.execute('DROP TABLE face_embeddings');
     await cat.db.execute('DROP TABLE face_scans');
     await cat.db.execute('DROP TABLE faces');
@@ -229,6 +232,9 @@ void main(){
     final job=await cat.beginScan(dir.path,'copy');
     await cat.setScanState(job,'paused');
     final root=cat.root;
+    await cat.db.execute('DROP TABLE face_cluster_members');
+    await cat.db.execute('DROP TABLE face_clusters');
+    await cat.db.execute('DROP TABLE face_pair_rejections');
     await cat.db.execute('DROP TABLE identity_rejections');
     await cat.db.execute('DROP TABLE face_embeddings');
     await cat.db.execute('DROP TABLE face_scans');
@@ -268,6 +274,9 @@ void main(){
     final item=(await all()).single,id=item['id'] as String;
     await cat.flag(id,'favorite',true);
     final root=cat.root;
+    await cat.db.execute('DROP TABLE face_cluster_members');
+    await cat.db.execute('DROP TABLE face_clusters');
+    await cat.db.execute('DROP TABLE face_pair_rejections');
     await cat.db.execute('DROP TABLE identity_rejections');
     await cat.db.execute('DROP TABLE face_embeddings');
     await cat.db.execute('DROP TABLE face_scans');
@@ -333,6 +342,9 @@ void main(){
   test('schema 5 upgrades and visual index can be populated on existing photos',()async{
     await copy(source);
     final id=await digestFile(source),root=cat.root;
+    await cat.db.execute('DROP TABLE face_cluster_members');
+    await cat.db.execute('DROP TABLE face_clusters');
+    await cat.db.execute('DROP TABLE face_pair_rejections');
     await cat.db.execute('DROP TABLE identity_rejections');
     await cat.db.execute('DROP TABLE face_embeddings');
     await cat.db.execute('DROP TABLE face_scans');
@@ -406,6 +418,9 @@ void main(){
   test('schema 6 upgrade retains photo data and creates people collections',()async{
     await copy(source);
     final photo=await digestFile(source),root=cat.root;
+    await cat.db.execute('DROP TABLE face_cluster_members');
+    await cat.db.execute('DROP TABLE face_clusters');
+    await cat.db.execute('DROP TABLE face_pair_rejections');
     await cat.db.execute('DROP TABLE identity_rejections');
     await cat.db.execute('DROP TABLE face_embeddings');
     await cat.db.execute('DROP TABLE face_scans');
@@ -459,6 +474,9 @@ void main(){
     final photo=await digestFile(source),root=cat.root;
     final person=await cat.addPerson('Example');
     await cat.addManualFace(photo,person);
+    await cat.db.execute('DROP TABLE face_cluster_members');
+    await cat.db.execute('DROP TABLE face_clusters');
+    await cat.db.execute('DROP TABLE face_pair_rejections');
     await cat.db.execute('DROP TABLE identity_rejections');
     await cat.db.execute('DROP TABLE face_embeddings');
     await cat.db.setVersion(7);
@@ -467,5 +485,67 @@ void main(){
     await cat.open(directory:root,factory:databaseFactoryFfi);
     expect(await cat.db.getVersion(),Catalog.schema);
     expect((await cat.facesFor(photo)).single['person'],person);
+  });
+
+  test('unknown-face groups survive restart and split corrections prevent regrouping',()async{
+    final model=List.filled(64,'a').join(),vector=List<double>.filled(128,0)..[0]=1;
+    final ids=<int>[];
+    for(var i=0;i<3;i++){
+      final f=await File(p.join(dir.path,'group-$i.jpg')).writeAsString('photo $i');
+      await copy(f);
+      final photo=await digestFile(f);
+      await cat.storeDetectedFaces(photo,[{'x':0.1,'y':0.1,'w':0.5,'h':0.5}],'test');
+      final face=(await cat.facesFor(photo)).single['id'] as int;
+      await cat.storeEmbedding(face,model,vector);ids.add(face);
+    }
+    expect(await cat.groupClusterWindow(model,await cat.unknownClusterCandidates(model)),1);
+    final group=(await cat.unknownClusters(model)).single['id'] as int;
+    final root=cat.root;
+    await cat.db.close();cat=Catalog();await cat.open(directory:root,factory:databaseFactoryFfi);
+    expect(await cat.clusterFaces(group),hasLength(3));
+    await cat.rejectCluster(group,removeFace:ids.last);
+    expect(await cat.clusterFaces(group),hasLength(2));
+    expect(await cat.groupClusterWindow(model,await cat.unknownClusterCandidates(model)),0);
+    final person=await cat.addPerson('Reviewed person');
+    await expectLater(cat.confirmCluster(group,ids,person),throwsStateError);
+    await cat.confirmCluster(group,ids.take(2).toList(),person);
+    expect(await cat.photos('person:$person','',10),hasLength(2));
+    expect(await cat.unknownClusters(model),isEmpty);
+    expect(await cat.unassignedFaces(),1);
+    expect(await all(),hasLength(3));
+  });
+  test('rejected face group is not proposed again and reset clears grouping data',()async{
+    final model=List.filled(64,'b').join(),vector=List<double>.filled(128,0)..[0]=1;
+    for(var i=0;i<2;i++){
+      final f=await File(p.join(dir.path,'reject-$i.jpg')).writeAsString('photo $i');
+      await copy(f);
+      final photo=await digestFile(f);
+      await cat.storeDetectedFaces(photo,[{'x':0.1,'y':0.1,'w':0.5,'h':0.5}],'test');
+      await cat.storeEmbedding((await cat.facesFor(photo)).single['id'] as int,model,vector);
+    }
+    await cat.groupClusterWindow(model,await cat.unknownClusterCandidates(model));
+    await cat.rejectCluster((await cat.unknownClusters(model)).single['id'] as int);
+    expect(await cat.groupClusterWindow(model,await cat.unknownClusterCandidates(model)),0);
+    expect(await cat.db.query('face_pair_rejections'),hasLength(1));
+    await cat.clearEmbeddings();
+    expect(await cat.db.query('face_pair_rejections'),isEmpty);
+    expect(await cat.db.query('face_cluster_members'),isEmpty);
+    expect(await cat.unassignedFaces(),2);
+  });
+  test('schema 8 upgrade preserves embeddings and assignments',()async{
+    await copy(source);
+    final photo=await digestFile(source),root=cat.root;
+    await cat.storeDetectedFaces(photo,[{'x':0.1,'y':0.1,'w':0.5,'h':0.5}],'test');
+    final face=(await cat.facesFor(photo)).single['id'] as int;
+    final model=List.filled(64,'c').join();
+    await cat.storeEmbedding(face,model,List<double>.filled(128,0)..[0]=1);
+    await cat.db.execute('DROP TABLE face_cluster_members');
+    await cat.db.execute('DROP TABLE face_clusters');
+    await cat.db.execute('DROP TABLE face_pair_rejections');
+    await cat.db.setVersion(8);
+    await cat.db.close();cat=Catalog();await cat.open(directory:root,factory:databaseFactoryFfi);
+    expect(await cat.db.getVersion(),Catalog.schema);
+    expect(await cat.unknownClusterCandidates(model),hasLength(1));
+    expect(await cat.unknownClusters(model),isEmpty);
   });
 }
