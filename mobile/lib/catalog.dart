@@ -9,6 +9,7 @@ import 'dart:convert';
 import 'identity_matching.dart';
 import 'face_clustering.dart';
 import 'content_labels.dart';
+import 'video_metadata.dart';
 import 'package:flutter/foundation.dart';
 import 'package:image/image.dart' as im;
 import 'package:path/path.dart' as p;
@@ -53,7 +54,7 @@ Future<Uint8List?> makeThumb(String path,String expectedDigest) async {
 }
 class Catalog {
   late final Database db; late final Directory root; bool _ingesting=false;
-  static const schema=10;
+  static const schema=11;
   int recoveryWarnings=0;
   Future<void> open({Directory? directory,DatabaseFactory? factory}) async {
     root=directory??Directory(p.join((await getApplicationSupportDirectory()).path,'Iris'));
@@ -65,7 +66,7 @@ class Catalog {
     await recoverPending();
     await db.update('scan_jobs',{'state':'interrupted'},where:'state=?',whereArgs:['running']);
   }
-  Future<void> _upgrade(Database d,int old,int next) async {if(old<2)await _storageSchema(d);if(old<3)await _scanSchema(d);if(old<4)await _volumeSchema(d);if(old<5)await _metadataSchema(d);if(old<6)await _visualSchema(d);if(old<7)await _peopleSchema(d);if(old<8)await _identitySchema(d);if(old<9)await _clusterSchema(d);if(old<10)await _contentSchema(d);}
+  Future<void> _upgrade(Database d,int old,int next) async {if(old<2)await _storageSchema(d);if(old<3)await _scanSchema(d);if(old<4)await _volumeSchema(d);if(old<5)await _metadataSchema(d);if(old<6)await _visualSchema(d);if(old<7)await _peopleSchema(d);if(old<8)await _identitySchema(d);if(old<9)await _clusterSchema(d);if(old<10)await _contentSchema(d);if(old<11)await _videoSchema(d);}
   Future<void> _storageSchema(DatabaseExecutor d) async {
     await d.execute('CREATE TABLE IF NOT EXISTS external_refs(path TEXT PRIMARY KEY,photo TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE)');
     await d.execute('CREATE INDEX IF NOT EXISTS external_refs_photo ON external_refs(photo)');
@@ -116,8 +117,12 @@ class Catalog {
     await d.execute('CREATE TABLE IF NOT EXISTS content_suppressed(photo TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,label TEXT NOT NULL,PRIMARY KEY(photo,label))');
     await d.execute('CREATE TABLE IF NOT EXISTS content_scans(photo TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,source TEXT NOT NULL,completed INTEGER NOT NULL,PRIMARY KEY(photo,source))');
   }
+  Future<void> _videoSchema(DatabaseExecutor d) async {
+    await d.execute('CREATE TABLE IF NOT EXISTS video_info(photo TEXT PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,duration_ms INTEGER CHECK(duration_ms>0),video_width INTEGER CHECK(video_width>0),video_height INTEGER CHECK(video_height>0),container TEXT,scanned INTEGER NOT NULL DEFAULT 0)');
+    await d.execute('CREATE INDEX IF NOT EXISTS video_duration ON video_info(duration_ms,photo)');
+  }
   Future<void> _configure(Database d) async {await d.execute('PRAGMA foreign_keys=ON');}
-  Future<void> _create(Database d,int v) async {await d.execute('CREATE TABLE photos(id TEXT PRIMARY KEY,name TEXT NOT NULL,bytes INTEGER NOT NULL,date INTEGER NOT NULL,extension TEXT NOT NULL,favorite INTEGER DEFAULT 0,trashed INTEGER DEFAULT 0,tags TEXT DEFAULT \'\',primary_album TEXT)');await d.execute('CREATE TABLE albums(id TEXT PRIMARY KEY,name TEXT UNIQUE COLLATE NOCASE NOT NULL)');await d.execute('CREATE TABLE memberships(photo TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,album TEXT NOT NULL REFERENCES albums(id) ON DELETE CASCADE,PRIMARY KEY(photo,album))');await d.execute('CREATE INDEX membership_album ON memberships(album,photo)');await d.execute('CREATE TABLE sources(source TEXT PRIMARY KEY,photo TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,modified INTEGER NOT NULL)');await d.execute('CREATE INDEX photo_date ON photos(date DESC)');await d.execute('CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)');await _storageSchema(d);await _scanSchema(d);await _volumeSchema(d);await _metadataSchema(d);await _visualSchema(d);await _peopleSchema(d);await _identitySchema(d);await _clusterSchema(d);await _contentSchema(d);}
+  Future<void> _create(Database d,int v) async {await d.execute('CREATE TABLE photos(id TEXT PRIMARY KEY,name TEXT NOT NULL,bytes INTEGER NOT NULL,date INTEGER NOT NULL,extension TEXT NOT NULL,favorite INTEGER DEFAULT 0,trashed INTEGER DEFAULT 0,tags TEXT DEFAULT \'\',primary_album TEXT)');await d.execute('CREATE TABLE albums(id TEXT PRIMARY KEY,name TEXT UNIQUE COLLATE NOCASE NOT NULL)');await d.execute('CREATE TABLE memberships(photo TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,album TEXT NOT NULL REFERENCES albums(id) ON DELETE CASCADE,PRIMARY KEY(photo,album))');await d.execute('CREATE INDEX membership_album ON memberships(album,photo)');await d.execute('CREATE TABLE sources(source TEXT PRIMARY KEY,photo TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,modified INTEGER NOT NULL)');await d.execute('CREATE INDEX photo_date ON photos(date DESC)');await d.execute('CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)');await _storageSchema(d);await _scanSchema(d);await _volumeSchema(d);await _metadataSchema(d);await _visualSchema(d);await _peopleSchema(d);await _identitySchema(d);await _clusterSchema(d);await _contentSchema(d);await _videoSchema(d);}
   String original(Map<String,Object?> photo)=>p.join(root.path,'originals',photo['id'].toString()+photo['extension'].toString());
   String thumb(String id)=>p.join(root.path,'thumbs',id+'.jpg');
   Future<bool> known(String source,int modified) async {final r=await db.rawQuery('SELECT photos.id,photos.extension FROM sources JOIN photos ON photos.id=sources.photo WHERE source=? AND modified=?',[source,modified]);return r.isNotEmpty&&await File(original(r.first)).exists();}
@@ -134,6 +139,7 @@ class Catalog {
   Future<void> _attach(DatabaseExecutor t,Map<String,Object?> row,{String? reference}) async {
     final id=row['id'] as String;
     await t.insert('photos',{'id':id,'name':row['name'],'bytes':row['bytes'],'date':row['date'],'extension':row['extension']},conflictAlgorithm:ConflictAlgorithm.ignore);
+    if(isVideo(row['extension'].toString()))await t.insert('video_info',{'photo':id},conflictAlgorithm:ConflictAlgorithm.ignore);
     await t.insert('sources',{'source':row['source'],'photo':id,'modified':row['modified']},conflictAlgorithm:ConflictAlgorithm.replace);
     if(reference!=null){await t.insert('external_refs',{'path':reference,'photo':id},conflictAlgorithm:ConflictAlgorithm.replace);}
   }
@@ -152,7 +158,7 @@ class Catalog {
     await storeContentLabels(id,rulesSource,metadataLabels(name,rows.single));
     return true;
   }
-  Future<List<Map<String,Object?>>> pendingContent(String source,{String after='',int limit=100})=>db.rawQuery('SELECT p.id,p.name FROM photos p WHERE p.id>? AND p.trashed=0 AND NOT EXISTS (SELECT 1 FROM content_scans s WHERE s.photo=p.id AND s.source=?) ORDER BY p.id LIMIT ?',[after,source,limit]);
+  Future<List<Map<String,Object?>>> pendingContent(String source,{String after='',int limit=100})=>db.rawQuery('SELECT p.id,p.name FROM photos p WHERE p.id>? AND p.trashed=0 AND NOT EXISTS (SELECT 1 FROM video_info v WHERE v.photo=p.id) AND NOT EXISTS (SELECT 1 FROM content_scans s WHERE s.photo=p.id AND s.source=?) ORDER BY p.id LIMIT ?',[after,source,limit]);
   Future<List<Map<String,Object?>>> contentCollections()=>db.rawQuery('SELECT c.label,COUNT(DISTINCT c.photo) AS count FROM content_labels c JOIN photos p ON p.id=c.photo WHERE p.trashed=0 AND NOT EXISTS (SELECT 1 FROM content_suppressed s WHERE s.photo=c.photo AND s.label=c.label) GROUP BY c.label ORDER BY count DESC,c.label');
   Future<List<Map<String,Object?>>> contentFor(String photo)=>db.rawQuery('SELECT c.label,c.source,c.score,CASE WHEN s.label IS NULL THEN 0 ELSE 1 END AS hidden FROM content_labels c LEFT JOIN content_suppressed s ON s.photo=c.photo AND s.label=c.label WHERE c.photo=? ORDER BY c.label,c.source',[photo]);
   Future<void> setContentHidden(String photo,String raw,bool hidden) async {
@@ -167,7 +173,19 @@ class Catalog {
       await t.delete('content_scans',where:'source=?',whereArgs:[modelSource]);
     });
   }
+  Future<bool> indexVideoMetadata(File file,String id) async {
+    try{
+      final row=await db.query('video_info',where:'photo=?',whereArgs:[id]);
+      if(row.isEmpty)return false;
+      if(row.single['scanned']==1)return true;
+      final before=await file.stat(),metadata=await readVideoMetadata(file),after=await file.stat();
+      if(before.size!=after.size||before.modified!=after.modified||before.changed!=after.changed||await digestFile(file)!=id)return false;
+      await db.update('video_info',{...metadata,'scanned':1},where:'photo=?',whereArgs:[id]);
+      return true;
+    }catch(e){debugPrint('Video metadata deferred: $e');return false;}
+  }
   Future<bool> indexMetadata(File file,String id,String name) async {
+    if((await db.query('video_info',where:'photo=?',whereArgs:[id],limit:1)).isNotEmpty)return indexVideoMetadata(file,id);
     try{
       if((await db.query('photo_metadata',where:'photo=?',whereArgs:[id],limit:1)).isNotEmpty){if((await db.query('content_scans',where:'photo=? AND source=?',whereArgs:[id,rulesSource],limit:1)).isEmpty)await indexRuleLabels(id,name);return true;}
       final before=await file.stat();
@@ -179,7 +197,7 @@ class Catalog {
       return true;
     }catch(e){debugPrint('Metadata indexing deferred: $e');return false;}
   }
-  Future<List<Map<String,Object?>>> pendingMetadata({String after='',int limit=100})=>db.rawQuery('SELECT p.* FROM photos p WHERE p.id>? AND NOT EXISTS (SELECT 1 FROM photo_metadata m WHERE m.photo=p.id) ORDER BY p.id LIMIT ?',[after,limit]);
+  Future<List<Map<String,Object?>>> pendingMetadata({String after='',int limit=100})=>db.rawQuery('SELECT p.* FROM photos p WHERE p.id>? AND NOT EXISTS (SELECT 1 FROM video_info v WHERE v.photo=p.id) AND NOT EXISTS (SELECT 1 FROM photo_metadata m WHERE m.photo=p.id) ORDER BY p.id LIMIT ?',[after,limit]);
   Future<List<Map<String,Object?>>> smartGroups(String kind) async {
     final expression=kind=='year'?"substr(COALESCE(m.captured,strftime('%Y-%m-%d',p.date/1000,'unixepoch')),1,4)":kind=='camera'?"trim(COALESCE(m.make,'')||' '||COALESCE(m.model,''))":null;
     if(expression==null)throw ArgumentError('Invalid smart group');
@@ -214,7 +232,7 @@ class Catalog {
       return true;
     }catch(e){debugPrint('Visual index deferred: $e');return false;}
   }
-  Future<List<Map<String,Object?>>> pendingVisual({String after='',int limit=100})=>db.rawQuery('SELECT p.* FROM photos p WHERE p.id>? AND p.trashed=0 AND NOT EXISTS (SELECT 1 FROM visual_hashes h WHERE h.photo=p.id) ORDER BY p.id LIMIT ?',[after,limit]);
+  Future<List<Map<String,Object?>>> pendingVisual({String after='',int limit=100})=>db.rawQuery('SELECT p.* FROM photos p WHERE p.id>? AND p.trashed=0 AND NOT EXISTS (SELECT 1 FROM video_info v WHERE v.photo=p.id) AND NOT EXISTS (SELECT 1 FROM visual_hashes h WHERE h.photo=p.id) ORDER BY p.id LIMIT ?',[after,limit]);
   Future<List<Map<String,Object?>>> visualReview({String decision='pending',int limit=100})=>db.rawQuery('SELECT v.*,a.name AS name_a,b.name AS name_b,a.bytes AS bytes_a,b.bytes AS bytes_b FROM visual_pairs v JOIN photos a ON a.id=v.a JOIN photos b ON b.id=v.b WHERE v.decision=? AND a.trashed=0 AND b.trashed=0 ORDER BY v.distance,v.a,v.b LIMIT ?',[decision,limit]);
   Future<void> reviewVisual(String a,String b,String decision) async {
     if(!['pending','distinct','similar'].contains(decision))throw ArgumentError('Invalid decision');
@@ -222,6 +240,7 @@ class Catalog {
     if(changed!=1)throw StateError('Unknown visual pair');
   }
   Future<void> _cacheThumb(File file,String id,int bytes) async {
+    if((await db.query('video_info',where:'photo=?',whereArgs:[id],limit:1)).isNotEmpty)return;
     final destination=File(thumb(id)),temporary=File(thumb(id)+'.tmp');
     try{
       if(await destination.exists()){await indexVisual(id);return;}
@@ -522,7 +541,7 @@ class Catalog {
       await t.insert('face_scans',{'photo':photo,'detector':detector,'completed':DateTime.now().millisecondsSinceEpoch});
     });
   }
-  Future<List<Map<String,Object?>>> pendingFaces({String after='',int limit=100})=>db.rawQuery('SELECT p.* FROM photos p WHERE p.trashed=0 AND p.id>? AND NOT EXISTS (SELECT 1 FROM face_scans s WHERE s.photo=p.id) ORDER BY p.id LIMIT ?',[after,limit]);
+  Future<List<Map<String,Object?>>> pendingFaces({String after='',int limit=100})=>db.rawQuery('SELECT p.* FROM photos p WHERE p.trashed=0 AND p.id>? AND NOT EXISTS (SELECT 1 FROM video_info v WHERE v.photo=p.id) AND NOT EXISTS (SELECT 1 FROM face_scans s WHERE s.photo=p.id) ORDER BY p.id LIMIT ?',[after,limit]);
   Future<int> unassignedFaces() async => (await db.rawQuery('SELECT COUNT(*) AS n FROM faces f JOIN photos p ON p.id=f.photo WHERE p.trashed=0 AND f.person IS NULL AND f.ignored=0')).single['n'] as int;
   Future<List<Map<String,Object?>>> albums()=>db.query('albums',orderBy:'name COLLATE NOCASE');
   Future<void> addAlbum(String name) async {name=name.trim();if(name.isEmpty)throw ArgumentError('Empty name');await db.insert('albums',{'id':DateTime.now().microsecondsSinceEpoch.toString(),'name':name});}
@@ -530,6 +549,11 @@ class Catalog {
     final args=<Object?>[],where=<String>[view=='trash'?'p.trashed=1':'p.trashed=0'];
     const timeline="COALESCE(m.captured,strftime('%Y-%m-%d %H:%M:%S',p.date/1000,'unixepoch'))";
     if(view=='favorites')where.add('p.favorite=1');
+    if(view=='images')where.add('v.photo IS NULL');
+    if(view=='videos')where.add('v.photo IS NOT NULL');
+    if(view=='shorts')where.add('v.duration_ms IS NOT NULL AND v.duration_ms<=180000');
+    if(view=='long-videos')where.add('v.duration_ms>180000');
+    if(view=='unknown-duration')where.add('v.photo IS NOT NULL AND v.duration_ms IS NULL');
     if(view=='unfiled')where.add('NOT EXISTS (SELECT 1 FROM memberships a WHERE a.photo=p.id)');
     if(view=='screenshots')where.add('m.screenshot=1');
     if(view=='located')where.add('m.latitude IS NOT NULL AND m.longitude IS NOT NULL');
@@ -540,11 +564,11 @@ class Catalog {
     if(view.startsWith('camera:')){where.add("trim(COALESCE(m.make,'')||' '||COALESCE(m.model,''))=?");args.add(view.substring(7));}
     if(view.startsWith('album:')){where.add('EXISTS (SELECT 1 FROM memberships a WHERE a.photo=p.id AND a.album=?)');args.add(view.substring(6));}
     for(final term in q.trim().split(RegExp(r'\s+')).where((s)=>s.isNotEmpty).take(12)){
-      where.add("(instr(lower(p.name),lower(?))>0 OR instr(lower(p.tags),lower(?))>0 OR instr(lower(COALESCE(m.make,'')||' '||COALESCE(m.model,'')||' '||COALESCE(m.format,'')||' '||"+timeline+"),lower(?))>0 OR EXISTS (SELECT 1 FROM memberships a JOIN albums b ON b.id=a.album WHERE a.photo=p.id AND instr(lower(b.name),lower(?))>0) OR EXISTS (SELECT 1 FROM faces f JOIN people z ON z.id=f.person WHERE f.photo=p.id AND f.ignored=0 AND instr(lower(z.name),lower(?))>0) OR EXISTS (SELECT 1 FROM content_labels c WHERE c.photo=p.id AND instr(c.label,lower(?))>0 AND NOT EXISTS (SELECT 1 FROM content_suppressed s WHERE s.photo=c.photo AND s.label=c.label)))");
+      where.add("(instr(lower(p.name),lower(?))>0 OR instr(lower(p.tags),lower(?))>0 OR instr(lower(COALESCE(m.make,'')||' '||COALESCE(m.model,'')||' '||COALESCE(m.format,v.container,'')||' '||p.extension||' '||CASE WHEN v.photo IS NULL THEN 'photo' ELSE 'video' END||' '||"+timeline+"),lower(?))>0 OR EXISTS (SELECT 1 FROM memberships a JOIN albums b ON b.id=a.album WHERE a.photo=p.id AND instr(lower(b.name),lower(?))>0) OR EXISTS (SELECT 1 FROM faces f JOIN people z ON z.id=f.person WHERE f.photo=p.id AND f.ignored=0 AND instr(lower(z.name),lower(?))>0) OR EXISTS (SELECT 1 FROM content_labels c WHERE c.photo=p.id AND instr(c.label,lower(?))>0 AND NOT EXISTS (SELECT 1 FROM content_suppressed s WHERE s.photo=c.photo AND s.label=c.label)))");
       args.addAll([term,term,term,term,term,term]);
     }
     args.add(limit);
-    return db.rawQuery('SELECT p.*,m.format,m.captured,m.make,m.model,m.width,m.height,m.orientation,m.latitude,m.longitude,m.screenshot FROM photos p LEFT JOIN photo_metadata m ON m.photo=p.id WHERE '+where.join(' AND ')+' ORDER BY '+timeline+' DESC,p.id DESC LIMIT ?',args);
+    return db.rawQuery('SELECT p.*,m.format,m.captured,m.make,m.model,m.width,m.height,m.orientation,m.latitude,m.longitude,m.screenshot,v.photo AS video_id,v.duration_ms,v.video_width,v.video_height,v.container AS video_container FROM photos p LEFT JOIN photo_metadata m ON m.photo=p.id LEFT JOIN video_info v ON v.photo=p.id WHERE '+where.join(' AND ')+' ORDER BY '+timeline+' DESC,p.id DESC LIMIT ?',args);
   }
   Future<List<String>> members(String id)async=>(await db.query('memberships',where:'photo=?',whereArgs:[id])).map((x)=>x['album'] as String).toList();
   Future<void> edit(String id,List<String> groups,String? primary,String tags)async{await db.transaction((t)async{await t.delete('memberships',where:'photo=?',whereArgs:[id]);for(final group in groups.toSet()){await t.insert('memberships',{'photo':id,'album':group});}await t.update('photos',{'primary_album':choosePrimary(groups,primary),'tags':tags},where:'id=?',whereArgs:[id]);});}
