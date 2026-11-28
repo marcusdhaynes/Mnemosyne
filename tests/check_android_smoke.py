@@ -38,3 +38,27 @@ for s in ["sdkVersion:'23'", "minSdkVersion:'23'", "sdkVersion:'23'\nminSdkVersi
 for s in ['', "sdkVersion:'23'\nminSdkVersion:'24'", "minSdkVersion:'Q'", "targetSdkVersion:'36'"]:
     reject('missing or conflicting SDK field '+repr(s),lambda:minimum_sdk(s))
 assert inspect_badging(badging.replace('sdkVersion:', 'minSdkVersion:'),'0.4.8+30')['min_sdk']==23
+
+
+from android_smoke import visible_bounds, check_catalog
+import sqlite3
+xml = '<hierarchy><node package="app.iris.iris" enabled="true" text="" content-desc="Library tools" bounds="[10,20][90,60]"/></hierarchy>'
+assert visible_bounds(xml, 'Library tools') == (10,20,90,60)
+assert visible_bounds(xml.replace('enabled="true"', 'enabled="false"'), 'Library tools') is None
+assert visible_bounds(xml.replace('app.iris.iris','other.app'), 'Library tools') is None
+assert visible_bounds(xml, 'Library') is None
+assert visible_bounds(xml.replace('[90,60]','[10,20]'), 'Library tools') is None
+reject('ambiguous controls', lambda: visible_bounds(xml.replace('</hierarchy>', '<node package="app.iris.iris" enabled="true" text="Library tools" bounds="[100,20][190,60]"/></hierarchy>'), 'Library tools'))
+with tempfile.TemporaryDirectory() as tmp:
+    db = Path(tmp)/'catalog.db'
+    with sqlite3.connect(db) as c:
+        c.execute('CREATE TABLE albums(name TEXT)')
+        c.execute('INSERT INTO albums VALUES (?)', ('android first album',))
+    assert check_catalog(db, ['android first album']) == ['android first album']
+    reject('missing persisted album', lambda: check_catalog(db, ['android first album','android reopened album']))
+    with sqlite3.connect(db) as c:
+        c.execute('CREATE TABLE parent(id INTEGER PRIMARY KEY)')
+        c.execute('CREATE TABLE child(parent_id REFERENCES parent(id))')
+        c.execute('INSERT INTO child VALUES (123)')
+    reject('invalid foreign key', lambda: check_catalog(db, ['android first album']))
+print('PASS 9 additional accessibility and catalog fixtures')
