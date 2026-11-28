@@ -26,6 +26,86 @@ def wait_for(fn, label, process=None, seconds=60):
         time.sleep(.25)
     raise RuntimeError('Timed out: '+label)
 
+def capture(output, phase, step, handle=None):
+    """Best-effort evidence; never turn an interaction failure into success."""
+    try:
+        from PIL import ImageGrab
+        ImageGrab.grab(all_screens=True).save(output/f'phase-{phase}-{step}.png')
+    except Exception as error:
+        (output/f'phase-{phase}-{step}-capture-error.txt').write_text(str(error),encoding='utf-8')
+    if handle:
+        try:
+            from pywinauto import Desktop
+            root=Desktop(backend='uia').window(handle=handle)
+            elements=[]
+            for item in root.descendants()[:300]:
+                info=item.element_info
+                elements.append({'name':info.name,'type':info.control_type,'automation_id':info.automation_id})
+            (output/f'phase-{phase}-{step}-uia.json').write_text(json.dumps(elements,indent=2),encoding='utf-8')
+        except Exception as error:
+            (output/f'phase-{phase}-{step}-uia-error.txt').write_text(str(error),encoding='utf-8')
+
+
+def create_album_ui(handle,pid,album,output,phase,report):
+    from pywinauto import Desktop, keyboard
+    import win32gui
+    import win32process
+    native=Desktop(backend='win32').window(handle=handle)
+    native.restore()
+    native.maximize()
+    native.set_focus()
+    def foreground():
+        hwnd=win32gui.GetForegroundWindow()
+        return bool(hwnd and win32process.GetWindowThreadProcessId(hwnd)[1]==pid)
+    wait_for(foreground,'verified foreground application',seconds=15)
+    # Catalog initialization alone does not prove Flutter has rendered its
+    # interactive toolbar. Allow the first frame and accessibility tree to settle.
+    time.sleep(2)
+    capture(output,phase,'before-input',handle)
+    root=Desktop(backend='uia').window(handle=handle)
+    mode='native-shortcut'
+    try:
+        candidates=[item for item in root.descendants(control_type='Button')
+                    if item.element_info.name.strip().casefold()=='new album'
+                    and item.is_visible() and item.is_enabled()]
+    except Exception:
+        candidates=[]
+    if len(candidates)==1:
+        candidates[0].click_input()
+        mode='accessible-button'
+    else:
+        keyboard.send_keys('^n',pause=.15,vk_packet=False)
+    report['checks'].append({'name':f'input_route_{phase}','route':mode,'foreground_pid':pid})
+    time.sleep(1.2)
+    if not foreground():raise RuntimeError('Album dialog input lost foreground focus')
+    capture(output,phase,'after-open',handle)
+    # Use the actual focused edit control, when exposed by Flutter, and normal
+    # native keyboard events otherwise. Database remains read-only in this test.
+    edit=None
+    try:
+        candidates=[item for item in root.descendants(control_type='Edit')
+                    if item.is_visible() and item.is_enabled() and
+                    'album' in item.element_info.name.casefold()]
+        if len(candidates)==1:edit=candidates[0]
+    except Exception:
+        pass
+    if edit is not None:edit.click_input()
+    if not foreground():raise RuntimeError('Album entry lost foreground focus')
+    keyboard.send_keys(album,with_spaces=True,pause=.07,vk_packet=False)
+    time.sleep(.3)
+    capture(output,phase,'after-text',handle)
+    try:
+        buttons=[item for item in root.descendants(control_type='Button')
+                 if item.element_info.name.strip().casefold()=='create'
+                 and item.is_visible() and item.is_enabled()]
+    except Exception:
+        buttons=[]
+    if len(buttons)==1:buttons[0].click_input()
+    else:keyboard.send_keys('{ENTER}',pause=.15,vk_packet=False)
+    time.sleep(.5)
+    capture(output,phase,'after-submit',handle)
+
+
 def catalog_paths(roots, components):
     # Known-folder candidates only: the packaged Flutter runner's version
     # metadata identifies the company/product names used by path_provider.
@@ -71,6 +151,8 @@ def run(qualified,output,expected_commit,expected_run):
         report['candidate_components']=sorted(components)
         if catalog_paths(roots,components):raise RuntimeError('Existing catalog detected; refusing to modify it')
         process=None
+        handle=None
+        phase=0
         try:
             for phase,album in [(1,'Smoke First Album'),(2,'Smoke Reopened Album')]:
                 with (output/f'launch-{phase}.log').open('wb') as log:
@@ -78,7 +160,7 @@ def run(qualified,output,expected_commit,expected_run):
                     process=subprocess.Popen([str(exe)],cwd=exe.parent,stdout=log,stderr=subprocess.STDOUT)
                     def window():
                         return powershell("$p=Get-Process -Id ([int]$env:MNEMO_ARG_0) -ErrorAction Stop; if ($p.MainWindowHandle -ne 0) {$p.MainWindowHandle}",process.pid)
-                    wait_for(window,'visible window',process)
+                    handle=int(wait_for(window,'visible window',process))
                     def catalog():
                         paths=catalog_paths(roots,components)
                         if len(paths)>1:raise RuntimeError('Ambiguous catalog path')
@@ -90,13 +172,10 @@ def run(qualified,output,expected_commit,expected_run):
                     if phase==2:
                         if 'Smoke First Album' not in read_names(db):raise RuntimeError('Album did not persist')
                         report['checks'].append({'name':'album_persisted','status':'passed'})
-                    # Send real foreground keyboard input to the running app.
-                    powershell("$w=New-Object -ComObject WScript.Shell; if(-not $w.AppActivate([int]$env:MNEMO_ARG_0)){throw 'Activation failed'}; Start-Sleep -Milliseconds 800; $w.SendKeys('^n'); Start-Sleep -Milliseconds 800; $w.SendKeys($env:MNEMO_ARG_1); $w.SendKeys('{ENTER}')",process.pid,album)
+                    create_album_ui(handle,process.pid,album,output,phase,report)
                     wait_for(lambda:album in (read_names(db) or set()),'album creation through UI',process)
                     report['checks'].append({'name':f'create_album_{phase}','status':'passed'})
-                    # Capture screenshots as diagnostic evidence, not a visual
-                    # correctness assertion.
-                    powershell("Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; $r=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $b=New-Object Drawing.Bitmap $r.Width,$r.Height; $g=[Drawing.Graphics]::FromImage($b); try{$g.CopyFromScreen($r.Location,[Drawing.Point]::Empty,$r.Size); $b.Save($env:MNEMO_ARG_0,[Drawing.Imaging.ImageFormat]::Png)}finally{$g.Dispose();$b.Dispose()}",output/f'launch-{phase}.png')
+                    capture(output,phase,'confirmed-album',handle)
                     powershell("$p=Get-Process -Id ([int]$env:MNEMO_ARG_0); if(-not $p.CloseMainWindow()){throw 'Close failed'}",process.pid)
                     process.wait(timeout=30)
                     if process.returncode!=0:raise RuntimeError(f'Unexpected close exit {process.returncode}')
@@ -107,6 +186,7 @@ def run(qualified,output,expected_commit,expected_run):
             report['checks'].append({'name':'catalog_integrity','status':'passed'})
         except Exception as error:
             report['error']=str(error)
+            capture(output,phase,'failure',handle)
             raise
         finally:
             if process is not None and process.poll() is None:

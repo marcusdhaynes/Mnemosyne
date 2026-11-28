@@ -20,6 +20,8 @@ jobs:
           run-id: 46130499384
           name: mnemosyne-beta-windows-73d915c652f734cf3875b025bef84efed003595d
           path: package
+      - name: Install native Windows UI automation dependencies
+        run: python -m pip install pywinauto==0.6.9 Pillow==11.3.0
       - name: Exercise exact previously compiled Windows package
         run: python mobile/tool/windows_package_smoke.py --qualified package --output windows-smoke --commit 73d915c652f734cf3875b025bef84efed003595d --run-id 46130499384
       - uses: actions/upload-artifact@v4
