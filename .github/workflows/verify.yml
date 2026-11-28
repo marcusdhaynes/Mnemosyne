@@ -69,6 +69,7 @@ jobs:
       - run: python tests/check_release_set.py
       - run: python tests/check_distribution.py
       - run: python tests/check_android_smoke.py
+      - run: python tests/check_macos_smoke.py
       - run: pip install playwright && python -m playwright install --with-deps chromium
       - run: command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
       - run: |
@@ -206,6 +207,28 @@ jobs:
         with:
           name: windows-ui-smoke-${{ github.sha }}
           path: mobile/windows-smoke-results/
+          if-no-files-found: ignore
+          overwrite: true
+      - name: Preserve compiled macOS candidate for troubleshooting
+        if: matrix.target == 'macos'
+        uses: actions/upload-artifact@v4
+        with:
+          name: unqualified-macos-candidate-${{ github.sha }}
+          path: mobile/qualified/
+          if-no-files-found: error
+          overwrite: true
+      - name: Exercise exact macOS release bundle
+        if: matrix.target == 'macos'
+        run: |
+          set -euo pipefail
+          VERSION="$(sed -n 's/^version: *//p' pubspec.yaml)"
+          python tool/macos_package_smoke.py --qualified qualified --output macos-smoke-results --helper tool/macos_gui_driver.swift --commit "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" --version "$VERSION"
+      - name: Preserve macOS interaction and shutdown evidence
+        if: always() && matrix.target == 'macos'
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-ui-smoke-${{ github.sha }}
+          path: mobile/macos-smoke-results/
           if-no-files-found: ignore
           overwrite: true
       - name: Install Linux UI smoke test dependencies
