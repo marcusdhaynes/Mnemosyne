@@ -50,9 +50,9 @@ export function tileBadge(item, burstSizes=new Map()){
 }
 
 /** Visible tiles: active items without companion files (Live video, extra burst frames). */
-export function tilesOf(photos){
+export function tilesOf(photos, {library=photos}={}){
   const burstSizes = new Map();
-  for(const p of photos){
+  for(const p of library){
     if(p.deletedAt) continue;
     const key = p.mediaGroupId || p.burstId; if(!key) continue;
     if(p.mediaRole === 'burst-frame' || p.mediaRole === 'cover' || formatKindOf(p) === 'burst') burstSizes.set(key, (burstSizes.get(key) || 0) + 1);
@@ -211,8 +211,8 @@ export function applyOverrides(groups, overrides){
 }
 
 /** Pick the source for a scheme and build the preview. */
-export function buildPreview({photos=[], scheme='event', proposals=null, overrides=null}={}){
-  const tiles = tilesOf(photos);
+export function buildPreview({photos=[], library=photos, scheme='event', proposals=null, overrides=null}={}){
+  const tiles = tilesOf(photos, {library});
   const def = SCHEMES.find(s => s.id === scheme) || SCHEMES[1];
   const proposal = proposals ? def.engine.map(k => proposals[k]).find(Boolean) : null;
   let groups, source = 'local', missing = 0, completeness = 1;
@@ -235,15 +235,15 @@ export function groupsContaining(preview, id){
  */
 export function commitPlan(preview, {albums=[], photos=[], newId=() => crypto.randomUUID()}={}){
   const byName = new Map(albums.map(a => [a.name.toLowerCase(), a]));
-  const ops = [], created = [];
+  const ops = [], created = [], touched = new Set();
   for(const g of preview.groups){
     if(g.dashed || g.album === false || !g.items.length) continue;
     let album = byName.get(g.title.toLowerCase());
     if(!album){ album = {id:newId(), name:g.title}; byName.set(g.title.toLowerCase(), album); created.push(album); }
     for(const t of g.items) for(const p of companionsOf(photos.length ? photos : [t.item], t.item)){
       if((p.albumIds || []).includes(album.id)) continue;
-      ops.push({op:'album_add', item_id:p.id, album_id:album.id, album_title:album.name});
+      ops.push({op:'album_add', item_id:p.id, album_id:album.id, album_title:album.name}); touched.add(album);
     }
   }
-  return {plan:{id:newId(), mode:'album_only', ops}, created, albums:new Set(ops.map(o => o.album_id)).size};
+  return {plan:{id:newId(), mode:'album_only', ops}, created, albums:touched.size};
 }

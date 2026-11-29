@@ -60,6 +60,7 @@ test('manual moves and commit with undo through commit.js',()=>{
   assert.ok(created.some(a=>a.name==='Keepers'));
   assert.ok(plan.ops.some(o=>o.item_id==='f1'),'burst frames follow their tile');
   assert.ok(!plan.ops.some(o=>o.item_id==='a1'),'Needs a look is never committed');
+  assert.equal(commitPlan(p,{albums:[],photos:library,newId:()=>'same'}).albums,created.length,'album count is by album, even with placeholder ids');
   const {catalog,journal}=applyAlbumPlan(plan,{photos:library,albums:[]});
   assert.ok(catalog.photos.find(x=>x.id==='nodate').albumIds.length===1);
   const again=commitPlan(buildPreview({photos:catalog.photos,scheme:'event',overrides}),{albums:catalog.albums,photos:catalog.photos});
