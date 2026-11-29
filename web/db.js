@@ -46,7 +46,7 @@ export async function changeAlbum(db,action){
   if(result.removed){
    store.delete(result.removed);
    const media=t.objectStore('photos');
-   await new Promise((resolve,reject)=>{const request=media.openCursor();request.onerror=()=>reject(request.error);request.onsuccess=()=>{const cursor=request.result;if(!cursor){resolve();return}const next=removeAlbumMembership(cursor.value,result.removed);if(next!==cursor.value)cursor.update(next);cursor.continue()}});
+   await new Promise((resolve,reject)=>{const request=media.openCursor();request.onerror=()=>reject(request.error);request.onsuccess=()=>{const cursor=request.result;if(!cursor){resolve();return}const previous=cursor.value,next=removeAlbumMembership(previous,result.removed);if(next!==previous)cursor.update(next);cursor.continue()}});
   }
   const old=new Map(rows.map(a=>[a.id,a]));
   for(const a of result.albums){const before=old.get(a.id);if(!before||before.name!==a.name||(before.parentId??null)!==(a.parentId??null))store.put(a)}

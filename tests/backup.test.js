@@ -19,3 +19,10 @@ test('truncated and trailing archives rejected',async()=>{const b=await encodeBa
 test('invalid membership and duplicate albums rejected',async()=>{await assert.rejects(encodeBackup({...snapshot,albums:[]}));await assert.rejects(encodeBackup({...snapshot,albums:[...snapshot.albums,...snapshot.albums]}))});
 test('oversized manifest payload rejected',()=>assert.throws(()=>validateManifest({format:1,albums:[],entries:[]},MAX_BACKUP+1)));
 test('empty library round trips',async()=>assert.deepEqual(await decodeBackup(await encodeBackup({albums:[],items:[]})),{albums:[],items:[]}));
+
+test('nested album hierarchy survives backup restore and cycles fail',async()=>{
+ const albums=[{id:'a',name:'Memories'},{id:'child',name:'Trips',parentId:'a'},{id:'other',name:'Trips'}];
+ const restored=await decodeBackup(await encodeBackup({...snapshot,albums}));
+ assert.deepEqual(restored.albums,albums);
+ await assert.rejects(encodeBackup({...snapshot,albums:[{id:'a',name:'Memories',parentId:'child'},{id:'child',name:'Trips',parentId:'a'}]}),/descendant/);
+});
