@@ -1,0 +1,18 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {assessCandidate,findRecoveryCandidates,recoverable} from '../web/library-recovery.js';
+const file=new Blob(['original bytes']),id=createHash('sha256').update('original bytes').digest('hex'),photo={id,size:file.size,name:'original.png'};
+const read=original=>async key=>key===id?{photo,original,token:'r'}:{};
+test('exact missing match',async()=>assert.equal((await assessCandidate(file,read(undefined))).status,'missing-original'));
+test('same-size corruption is recoverable',async()=>assert.equal((await assessCandidate(file,read(new Blob(['modified bytes'])))).status,'digest-mismatch'));
+test('wrong size is recoverable',async()=>assert.equal((await assessCandidate(file,read(new Blob(['x'])))).status,'size-mismatch'));
+test('healthy copy not a recovery target',async()=>assert.equal((await assessCandidate(file,read(file))).status,'verified'));
+test('unrelated source never matched by filename',async()=>assert.equal((await assessCandidate(new Blob(['other']),read(undefined))).status,'no-catalog-match'));
+test('invalid catalog metadata rejected',async()=>assert.equal((await assessCandidate(file,async()=>({photo:{...photo,size:1}}))).status,'invalid-candidate'));
+test('only explicit damaged/missing states eligible',()=>{for(const s of ['verified','invalid-catalog','unreadable-original','invalid-original','no-catalog-match'])assert.equal(recoverable(s),false)});
+test('duplicate source candidates produce one match',async()=>{const r=await findRecoveryCandidates([file,file,new Blob(['other'])],read(undefined));assert.equal(r.matches.length,1);assert.equal(r.checked,3);assert.equal(r.skipped,2)});
+test('bounded file scan and match count',async()=>{let r=await findRecoveryCandidates([new Blob(['other']),file],read(undefined),{maxFiles:1});assert.equal(r.limited,true);assert.equal(r.checked,1);r=await findRecoveryCandidates([file,file],read(undefined),{maxMatches:1});assert.equal(r.limited,true);assert.equal(r.matches.length,1)});
+test('cancellation never starts another file',async()=>{let stop=false;const r=await findRecoveryCandidates([file,file],read(undefined),{cancelled:()=>stop,progress:()=>{stop=true}});assert.equal(r.cancelled,true);assert.equal(r.checked,1)});
+test('read failure isolated',async()=>{const r=await findRecoveryCandidates([file,new Blob(['other'])],async key=>{if(key===id)throw Error('read');return {}});assert.equal(r.errors,1);assert.equal(r.checked,2)});
+test('bounds validated',async()=>assert.rejects(findRecoveryCandidates([],read(undefined),{maxFiles:10001}),/bounds/));
