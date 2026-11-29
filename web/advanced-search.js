@@ -78,22 +78,30 @@ export function validatePresets(rows){
 }
 export async function readPresets(db){const t=db.transaction('settings'),p=done(t);try{const r=await req(t.objectStore('settings').get(ADVANCED_KEY));await p;return {token:r?.token??null,rows:validatePresets(r?.rows||[])}}catch(e){await p.catch(()=>{});throw e}}
 export async function savePresets(db,expected,rows){const clean=validatePresets(rows),t=db.transaction('settings','readwrite'),p=done(t);try{const s=t.objectStore('settings'),old=await req(s.get(ADVANCED_KEY));if((old?.token??null)!==expected)throw Error('Presets changed in another tab; reopen search');const r={token:crypto.randomUUID(),rows:clean};s.put(r,ADVANCED_KEY);await p;return r}catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}}
-export function wireAdvanced(db,{photos,albums,apply}){
+export function wireAdvanced(db,{photos,albums,apply,index=null,recentSearches=null}){
  const $=id=>document.getElementById(id),dialog=$('advancedDialog'),status=$('advancedStatus'),select=$('advancedPreset');
  const keys=['expression','tags','excludeTags','people','camera','source','album','from','to','kind','orientation','favorite','tagMode','peopleMode','minMiB','maxMiB','minWidth','maxWidth','minHeight','maxHeight'];
- let record={token:null,rows:[]},working=false,timer=null;
+ let record={token:null,rows:[]},working=false,timer=null,recent=[];
+ const historyKey='mnemosyne-advanced-recent-v1';
+ function readRecent(){try{const r=JSON.parse(localStorage.getItem(historyKey)||'[]');return Array.isArray(r)?r.slice(0,20).filter(x=>{try{validateFilter(x.filter);return typeof x.name==='string'}catch{return false}}):[]}catch{return []}}
+ function drawRecent(){const el=$('advancedRecent');el.replaceChildren(new Option('Recent searches',''));recent.forEach((x,i)=>el.add(new Option(x.name+' · '+new Date(x.at).toLocaleString(),String(i))))}
+ function remember(filter,name){if(!recentSearches)return;recent=recentSearches(readRecent(),filter,name);try{localStorage.setItem(historyKey,JSON.stringify(recent))}catch{}drawRecent()}
+ function suggest(){if(!index)return;for(const k of ['tags','people','camera','source','album']){const el=$('advSuggest'+k[0].toUpperCase()+k.slice(1));el.replaceChildren();const prefix=field(k).value.split(',').at(-1)||'';for(const x of index.suggestions(k,prefix)){const opt=document.createElement('option');opt.value=['tags','people'].includes(k)&&field(k).value.includes(',')?field(k).value.slice(0,field(k).value.lastIndexOf(',')+1)+' '+x.value:x.value;el.append(opt)}}}
  const field=k=>$('adv'+k[0].toUpperCase()+k.slice(1)),draft=()=>validateFilter(Object.fromEntries(keys.map(k=>[k,field(k).value])));
  function fields(filter){const f=validateFilter(filter);for(const k of keys)field(k).value=f[k]??''}
- function preview(){clearTimeout(timer);timer=setTimeout(()=>{try{const match=compileFilter(draft()),a=albums();let n=0;for(const p of photos())if(match(p,a))n++;status.textContent=n.toLocaleString()+' matching media items'}catch(e){status.textContent=e.message}},200)}
+ function preview(){clearTimeout(timer);timer=setTimeout(()=>{try{const f=draft(),a=albums(),rows=photos();let n=0;if(index){n=index.result(rows,a,f).length;const counts=index.facets(rows,a,f);$('advancedFacets').textContent=counts.photos+' photos · '+counts.videos+' videos · '+counts.favorites+' favorites · '+counts.landscape+' landscape · '+counts.portrait+' portrait · '+counts.square+' square';suggest()}else{const match=compileFilter(f);for(const p of rows)if(match(p,a))n++}status.textContent=n.toLocaleString()+' matching media items'}catch(e){status.textContent=e.message}},200)}
  function controls(v){working=v;for(const id of ['advancedPreset','advancedApply','advancedSave','advancedDelete','advancedReset','advancedOpen','advancedClose'])$(id).disabled=v}
  function draw(id=''){select.replaceChildren(new Option('Custom search',''));for(const r of record.rows)select.add(new Option(r.name,r.id));select.value=id;$('advancedName').value=record.rows.find(r=>r.id===id)?.name||''}
- async function open(){if(working)return;dialog.showModal();controls(true);try{record=await readPresets(db);draw(select.value);preview()}catch(e){status.textContent=e.message}finally{controls(false)}}
+ async function open(){if(working)return;dialog.showModal();controls(true);try{record=await readPresets(db);draw(select.value);recent=readRecent();drawRecent();index?.ensure(photos(),albums());preview()}catch(e){status.textContent=e.message}finally{controls(false)}}
  $('advancedOpen').onclick=open;$('settingsAdvanced').onclick=()=>{$('settingsOverview').close();open()};
  select.onchange=()=>{const r=record.rows.find(x=>x.id===select.value);$('advancedName').value=r?.name||'';fields(r?.filter||{});preview()};
  for(const k of keys)field(k).oninput=preview;
  $('advancedReset').onclick=()=>{draw();fields({});preview()};
- $('advancedApply').onclick=()=>{try{const f=draft();dialog.close();apply(f,select.value?record.rows.find(x=>x.id===select.value)?.name:'Advanced search')}catch(e){status.textContent=e.message}};
+ $('advancedApply').onclick=()=>{try{const f=draft();const name=select.value?record.rows.find(x=>x.id===select.value)?.name:'Advanced search';remember(f,name);dialog.close();apply(f,name)}catch(e){status.textContent=e.message}};
  $('advancedSave').onclick=async()=>{if(working)return;controls(true);try{const filter=draft(),id=select.value||crypto.randomUUID(),name=$('advancedName').value,rows=[...record.rows.filter(r=>r.id!==id),{id,name,filter}];record=await savePresets(db,record.token,rows);draw(id);status.textContent='Search preset saved'}catch(e){status.textContent=e.message}finally{controls(false)}};
  $('advancedDelete').onclick=async()=>{if(working||!select.value||!confirm('Delete this search preset? Media are unchanged.'))return;controls(true);try{record=await savePresets(db,record.token,record.rows.filter(r=>r.id!==select.value));draw();status.textContent='Search preset deleted'}catch(e){status.textContent=e.message}finally{controls(false)}};
+ $('advancedRecent').onchange=()=>{const value=$('advancedRecent').value;if(value==='')return;const r=recent[Number(value)];if(r){draw();fields(r.filter);preview()}};
+ $('advancedClearRecent').onclick=()=>{recent=[];try{localStorage.removeItem(historyKey)}catch{}drawRecent();status.textContent='Recent searches cleared'};
+ dialog.addEventListener('focusin',suggest);
  fields({});
 }
