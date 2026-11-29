@@ -300,3 +300,7 @@ Earlier incremental candidate bd0e19b9, run 46231230611 web job 141247256015 pas
 ## Round 70 — recoverable batched web imports
 
 Implemented bounded batch transaction (8 files / 32 MiB source blob references, large single allowed), atomic progress checkpoint, pause/resume UI, session fencing and exact rehash/dedup on reselect. 15 production logic checks passed; browser interrupted session fixture authored. Resume re-enumerates source, no persistent file cursor. Main unchanged, candidate extends deferred index. No strict closure or performance claim.
+
+## Round 71 — local image metadata and import regression correction
+
+Main b14c9ba deployment run 46232125740 web/deploy passed. Recoverable import candidate run 46232098583 web failed: async import dialog reopened after file selection and blocked album click; all five native jobs passed. Corrected synchronous dialog open and guarded async refresh. Added bounded local metadata parser, EXIF date/camera/orientation, dimensions, explicit opt-in GPS, searchable camera and backup preservation. 15 local logic fixtures executed successfully; actual import test authored, pending. Strict audit closure unchanged; no native parity, old-library backfill or broad format coverage claim.
