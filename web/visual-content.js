@@ -39,21 +39,22 @@ export async function saveContent(db,id,revision,result){
 }
 export async function scanContent(db,rows,{revision,limit=SCAN_LIMIT,cancelled=()=>false,progress=()=>{},extract=extractContent}={}){
  if(!Number.isInteger(limit)||limit<1||limit>SCAN_LIMIT)throw Error('Invalid scan limit');
- let attempted=0,scanned=0,cached=0,skipped=0,failed=0,checked=0;const counts={},examples=[];
+ let attempted=0,scanned=0,cached=0,skipped=0,failed=0,checked=0,deferred=0;const counts={},examples=[];
  for(const p of rows){if(cancelled())break;checked++;
   if(!eligibleContent(p)){skipped++;continue}
   let r=await readContent(db,p.id);
-  if(r)cached++;
-  else if(attempted<limit){attempted++;const item=await integrityItem(db,p.id);if(await verifyOriginal(p.id,item.photo,item.original)!=='verified'){failed++;continue}
-   try{r=await extract(item.original)}catch{r={version:CONTENT_VERSION,labels:[],features:null,status:'decode-unavailable'}}
+  if(r){cached++;if(r.status)failed++;}
+  else if(attempted<limit){attempted++;const item=await integrityItem(db,p.id);if(await verifyOriginal(p.id,item.photo,item.original)!=='verified')r={version:CONTENT_VERSION,labels:[],features:null,status:'original-unverified'};
+   else try{r=await extract(item.original)}catch{r={version:CONTENT_VERSION,labels:[],features:null,status:'decode-unavailable'}}
    if(cancelled())break;await saveContent(db,p.id,revision,r);if(r.status)failed++;else scanned++;
-  }else continue;
+  }else{deferred++;continue;}
   for(const l of r.labels||[]){counts[l.id]=(counts[l.id]||0)+1;if(examples.length<100)examples.push({photoId:p.id,name:p.name,...l})}
   if(checked%32===0||attempted)progress({checked,total:rows.length,attempted,scanned,cached,skipped,failed});
   if(checked%16===0)await new Promise(r=>setTimeout(r,0));
  }
- return {checked,attempted,scanned,cached,skipped,failed,counts,examples,cancelled:cancelled()};
+ return {checked,attempted,scanned,cached,skipped,failed,deferred,counts,examples,cancelled:cancelled()};
 }
+export async function clearUnavailableContent(db){const t=db.transaction('settings','readwrite'),p=done(t);let count=0;try{await new Promise((ok,no)=>{const r=t.objectStore('settings').openCursor(IDBKeyRange.bound(CONTENT_PREFIX,CONTENT_PREFIX+'\uffff'));r.onerror=()=>no(r.error);r.onsuccess=()=>{const c=r.result;if(!c){ok();return}if(c.value?.status){c.delete();count++}c.continue()}});await p;return count}catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}}
 export async function applyContentLabel(db,id,label,revision){
  if(!Object.hasOwn(VISUAL_LABELS,label))throw Error('Unknown visual label');
  const t=db.transaction(['photos','settings'],'readwrite'),p=done(t);
@@ -64,12 +65,13 @@ export async function applyContentLabel(db,id,label,revision){
 }
 export function wireContent({db,getRows,getRevision,refresh}){
  const $=id=>document.getElementById(id),dialog=$('contentDialog'),list=$('contentResults'),status=$('contentStatus');let busy=false,stop=false;
- function controls(v){busy=v;$('contentScan').disabled=v;$('contentStop').disabled=!v;$('contentClose').disabled=v}
+ function controls(v){busy=v;$('contentScan').disabled=v;$('contentRetry').disabled=v;$('contentStop').disabled=!v;$('contentClose').disabled=v}
  $('settingsContent').onclick=()=>{$('settingsOverview').close();dialog.showModal()};
+ $('contentRetry').onclick=async()=>{if(busy)return;controls(true);try{const n=await clearUnavailableContent(db);status.textContent=n+' unavailable records reset; scan again.'}catch(e){status.textContent=e.message}finally{controls(false)}};
  $('contentStop').onclick=()=>{stop=true;$('contentStop').disabled=true};
  dialog.addEventListener('cancel',e=>{if(busy){e.preventDefault();stop=true}});
  $('contentScan').onclick=async()=>{if(busy)return;stop=false;controls(true);list.replaceChildren();const revision=getRevision();try{const r=await scanContent(db,getRows(),{revision,cancelled:()=>stop||revision!==getRevision(),progress:x=>status.textContent=x.checked+' / '+x.total+' checked · '+x.scanned+' newly analyzed'});
-  status.textContent=(r.cancelled?'Paused':'Batch finished')+' · '+r.scanned+' new · '+r.cached+' cached · '+r.skipped+' ineligible · '+r.failed+' failed this pass';
+  status.textContent=(r.cancelled?'Paused':'Batch finished')+' · '+r.scanned+' new · '+r.cached+' cached · '+r.skipped+' ineligible · '+r.failed+' unavailable · '+r.deferred+' pending';
   for(const [id,count] of Object.entries(r.counts)){const el=document.createElement('p');el.textContent=VISUAL_LABELS[id]+': '+count;list.append(el)}
   for(const x of r.examples){const row=document.createElement('p'),b=document.createElement('button');row.textContent=x.name+' — '+VISUAL_LABELS[x.id]+' · '+x.evidence;b.textContent='Apply visual tag';b.onclick=async()=>{if(busy||!confirm('Add this suggested visual tag?'))return;controls(true);try{await applyContentLabel(db,x.photoId,x.id,getRevision());await refresh();b.disabled=true;status.textContent='Visual tag added.'}catch(e){status.textContent=e.message}finally{controls(false)}};row.append(b);list.append(row)}
  }catch(e){status.textContent=e.message}finally{controls(false)}}
