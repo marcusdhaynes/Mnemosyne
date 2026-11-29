@@ -1,0 +1,14 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {summarizeCatalog,validThumbnail,cacheDecision} from '../web/storage-management.js';
+const p=(size,sources,trashed=false)=>({size,sources,trashed});
+const s=(label,path)=>({label,path});
+const blob=(size,type='image/webp')=>new Blob([new Uint8Array(size)],{type});
+test('deduplicated catalog and hypothetical avoided copies',()=>{const r=summarizeCatalog([p(10,[s('A','x'),s('A','y'),s('B','z')]),p(20,[s('A','q')],true)]);assert.equal(r.catalogBytes,30);assert.equal(r.trashBytes,20);assert.equal(r.referenceBytes,50);assert.equal(r.estimatedAvoidedBytes,20);assert.equal(r.additionalReferences,2)});
+test('source unique bytes and references distinct',()=>{const r=summarizeCatalog([p(10,[s('A','x'),s('A','y'),s('B','z')])]);assert.deepEqual(r.sources.map(x=>[x.label,x.files,x.references,x.uniqueBytes,x.referenceBytes]),[['A',1,2,10,20],['B',1,1,10,10]])});
+test('duplicate alias records do not inflate savings',()=>{const r=summarizeCatalog([p(10,[s('A','x'),s('A','x')])]);assert.equal(r.references,1);assert.equal(r.estimatedAvoidedBytes,0)});
+test('empty or invalid catalog sizes handled',()=>{assert.equal(summarizeCatalog([]).catalogBytes,0);assert.equal(summarizeCatalog([p(-1,[]),p(NaN,[])]).catalogBytes,0)});
+test('thumbnail validity bounds and MIME',()=>{assert.equal(validThumbnail(blob(10)),true);for(const x of [undefined,{},blob(0),blob(2097153),blob(10,'text/plain')])assert.equal(validThumbnail(x),false)});
+test('regeneration only with valid derivative',()=>{assert.equal(cacheDecision(undefined,blob(10)),'regenerate');assert.equal(cacheDecision(blob(10,'text/plain'),blob(10)),'regenerate');assert.equal(cacheDecision(undefined,null),'unavailable')});
+test('compaction only when smaller',()=>{assert.equal(cacheDecision(blob(20),blob(10)),'compact');assert.equal(cacheDecision(blob(10),blob(20)),'keep');assert.equal(cacheDecision(blob(10),blob(10)),'keep')});
+test('failed derivative keeps original cache untouched',()=>assert.equal(cacheDecision(blob(20),blob(10,'text/plain')),'unavailable'));
