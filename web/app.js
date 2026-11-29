@@ -1,3 +1,4 @@
+import {wireSources} from './source-reconciliation.js';
 import {wireRecovery} from './library-recovery.js';
 import {wireIntegrity} from './library-integrity.js';
 import {personKey,validatePeopleGroups,matchesPeople} from './people-groups.js';
@@ -664,3 +665,5 @@ folderHandle=await get(db,'settings','folder').catch(()=>null);importSession=awa
 wireIntegrity(db);
 
 wireRecovery(db,()=>reload(true));
+
+wireSources(db,()=>reload(true));
