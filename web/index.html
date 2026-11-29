@@ -1,76 +1,48 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="aurora" data-mode="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#111214" />
-  <meta name="description" content="Mnemosyne — a private, artfully organized home for every photograph." />
+  <meta name="theme-color" content="#0b0d14" />
+  <meta name="description" content="Mnemosyne — a private, local-first home for every photograph, organized in a few clicks." />
   <link rel="icon" type="image/svg+xml" href="./assets/mark.svg" />
-  <link rel="stylesheet" href="./styles.css" /><link rel="stylesheet" href="./glass.css" />
-  <title>Mnemosyne — A Beautiful Place for Every Memory</title>
+  <script src="./boot-theme.js"></script>
+  <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./glass.css" />
+  <title>Mnemosyne — Every Photo, Beautifully Organized</title>
 </head>
 <body>
-<div id="app" class="app-shell">
-  <aside class="sidebar" id="sidebar" aria-label="Main navigation">
-    <div class="brand"><div class="brand-mark"><img src="./assets/mark.svg" alt=""/></div><div class="brand-type">MNEMOSYNE<span>YOUR PRIVATE PHOTO ATELIER</span></div></div>
-    <div class="sidebar-scroll">
-      <div class="nav-section-label">LIBRARY</div>
-      <nav id="main-nav" class="nav-stack">
-        <button data-view="library" class="nav-link active"><span class="nav-icon">◫</span> All Photographs <span class="nav-count" data-count="library">0</span></button>
-        <button data-view="favorites" class="nav-link"><span class="nav-icon">♡</span> Favorites <span class="nav-count" data-count="favorites">0</span></button>
-        <button data-view="recent" class="nav-link"><span class="nav-icon">◷</span> Recently Added</button>
-        <button data-view="shorts" class="nav-link"><span class="nav-icon">▷</span> Shorts & Clips <span class="nav-count" data-count="shorts">0</span></button>
-        <button data-view="videos" class="nav-link"><span class="nav-icon">◩</span> All Videos <span class="nav-count" data-count="videos">0</span></button>
-        <button data-view="screenshots" class="nav-link"><span class="nav-icon">▣</span> Screenshots</button>
-        <button data-view="review" class="nav-link review-link"><span class="nav-icon">✧</span> Review Suggestions <span class="nav-count" data-count="review" id="review-count">0</span></button>
-        <button data-view="duplicates" class="nav-link"><span class="nav-icon">▧</span> Duplicates <span class="nav-count" data-count="duplicates">0</span></button>
-        <button data-view="trash" class="nav-link"><span class="nav-icon">♲</span> Recently Deleted</button>
-      </nav>
-      <div class="nav-section-row"><div class="nav-section-label">COLLECTIONS</div><button id="new-album" class="icon-control small" title="Create collection" aria-label="Create collection">＋</button></div>
-      <nav id="albums-list" class="nav-stack album-stack"><div class="sidebar-hint">Collections you create will appear here.</div></nav>
-      <div class="nav-section-label smart-label">SMART DISCOVERY</div>
-      <nav class="nav-stack">
-        <button data-view="moments" class="nav-link"><span class="nav-icon">✧</span> Moments</button>
-        <button data-view="portraits" class="nav-link"><span class="nav-icon">◉</span> Portraits <span class="new-tiny">BETA</span></button>
-      </nav>
+<div class="sky" aria-hidden="true"><i></i><i></i><i></i></div>
+<div class="app" id="app">
+  <header class="topbar glass crystal">
+    <div class="brand"><div class="mark" aria-hidden="true"></div><span>Mnemosyne</span></div>
+    <div class="search" id="search">
+      <label class="search-field">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <span id="search-tokens"></span>
+        <input id="search-input" type="search" autocomplete="off" placeholder="Search photos, places, people…" aria-label="Search and filter" aria-controls="chips" />
+        <kbd aria-hidden="true">⌘K</kbd>
+      </label>
+      <div class="chips glass solid" id="chips" aria-label="Filters"></div>
     </div>
-    <div class="sidebar-footer"><div class="privacy-dot"></div><div><b>Private by design</b><small>Stored locally on this device</small></div><button id="open-settings" class="icon-control" title="Preferences" aria-label="Preferences">⚙</button></div>
-  </aside>
-  <main class="main-area">
-    <header class="topbar">
-      <button id="mobile-menu" class="icon-control mobile-only" aria-label="Toggle menu">☰</button>
-      <div class="breadcrumbs"><span>MY SPACE</span><span class="breadcrumb-separator">/</span><strong id="breadcrumb-view">All Photographs</strong></div>
-      <div class="top-actions">
-        <button id="search-toggle" class="header-search" title="Search"><span class="search-symbol">⌕</span><span>Search your memories</span><kbd>⌘ K</kbd></button>
-        <button id="organize-button" class="subtle-button organize-action"><span>✧</span> Organize</button>
-        <button id="connect-sources" class="subtle-button connect-action"><span>⬡</span> Sources</button>
-        <button id="import-folder" class="subtle-button hide-mobile"><span>▣</span> Import Folder</button>
-        <button id="import-button" class="primary-button"><span>＋</span> Add Photos</button>
-        <input type="file" id="file-input" multiple accept="image/*,video/*,.heic,.heif,.avif,.jxl,.dng,.nef,.cr2,.cr3,.arw,.raf,.orf,.rw2,.3gp,.mkv,.avi,.mts,.m2ts,.wmv,.flv,.ogv,.ts,.zip" hidden />
-        <input type="file" id="archive-input" multiple accept=".zip,application/zip" hidden />
-        <input type="file" id="folder-input" multiple webkitdirectory directory hidden />
-      </div>
-    </header>
-    <div class="main-scroll" id="main-scroll">
-      <div class="eyebrow"><span class="tiny-line"></span> A BEAUTIFUL PLACE FOR EVERY MEMORY</div>
-      <div class="page-heading"><div><h1 id="page-title">Your photographs,<br/><em>beautifully kept.</em></h1><p id="page-subtitle">A thoughtful home for life's remarkable little moments.</p></div><div class="heading-actions"><button id="slideshow-button" class="outlined-button">▷ &nbsp; Slideshow</button><button id="sort-button" class="outlined-button">↓ &nbsp; Newest First</button></div></div>
-      <section class="feature-panel" id="feature-panel" aria-label="Welcome to Mnemosyne">
-        <div class="feature-copy"><span class="feature-kicker">INTRODUCING YOUR NEW PHOTO ATELIER</span><h2>Make room for<br/>what <em>matters.</em></h2><p>Every frame tells a story. Give yours a home that feels as extraordinary as the moments themselves.</p><div class="feature-actions"><button id="welcome-import" class="light-button">Begin Your Collection <span>↗</span></button><span>YOUR PHOTOS STAY YOURS</span></div></div>
-        <div class="feature-art" aria-hidden="true"><div class="art-glow"></div><div class="polaroid back"><div class="fake-photo mountain"></div><div class="polaroid-caption">Somewhere, forever.</div></div><div class="polaroid front"><div class="fake-photo flowers"><div class="flower-stem"></div><div class="flower-head one"></div><div class="flower-head two"></div><div class="flower-head three"></div></div><div class="polaroid-caption">The beautiful ordinary.</div></div><span class="art-sparkle">✳</span></div>
-      </section>
-      <section class="stat-strip" id="stat-strip"><div><small>YOUR COLLECTION</small><strong id="stat-total">00 <span>photographs</span></strong></div><div class="stat-sep"></div><div><small>HEARTS KEPT</small><strong id="stat-favorites">00 <span>favorites</span></strong></div><div class="stat-sep"></div><div><small>COLLECTIONS</small><strong id="stat-albums">00 <span>albums</span></strong></div><div class="stat-sparkle">✣</div></section>
-      <section class="gallery-section"><div class="gallery-heading"><div><span class="eyebrow smaller">YOUR VISUAL STORY</span><h2 id="gallery-heading">The Collection <span id="filtered-count"></span></h2></div><div class="gallery-tools"><button class="layout-button active" id="grid-mode" title="Grid view" aria-label="Grid view">▦</button><button class="layout-button" id="large-mode" title="Large view" aria-label="Large view">▥</button><button id="filter-button" class="outlined-button filter-pill">☷ &nbsp; Filter <span id="filter-indicator" hidden>•</span></button></div></div>
-        <div id="filter-bar" class="filter-bar" hidden><label for="type-filter">TYPE</label><select id="type-filter"><option value="all">All media</option><option value="image">Photographs</option><option value="video">Videos</option></select><label for="month-filter">DATE</label><select id="month-filter"><option value="all">Any date</option></select><button id="clear-filters" class="quiet-button">Clear filters</button></div>
-        <div id="gallery" class="photo-grid" aria-live="polite"></div>
-        <div id="empty-gallery" class="empty-gallery"><div class="empty-orbit"><div class="empty-icon">✧</div></div><h3 id="empty-title">Your next chapter starts here.</h3><p id="empty-caption">Add your first photographs. We’ll organize verified details and ask you to approve anything uncertain.</p><button id="empty-import" class="outlined-button">＋ &nbsp; Add photographs</button></div>
-      </section>
-      <footer class="app-footer"><span>© MNEMOSYNE · MADE FOR MOMENTS WORTH KEEPING</span><span>PRIVATE · LOCAL FIRST · YOURS FOREVER</span></footer>
-    </div>
-  </main>
+    <div class="seg" id="views" role="tablist" aria-label="Organize by"></div>
+    <div class="spacer"></div>
+    <button class="icon-btn add-btn" id="add-btn" aria-label="Add photos" title="Add photos from a device, folder, drive or export">＋</button>
+    <button class="icon-btn palette-dot" id="theme-btn" aria-label="Palette and settings" title="Palette and settings" aria-haspopup="dialog"></button>
+    <input type="file" id="file-input" multiple accept="image/*,video/*,.heic,.heif,.avif,.jxl,.dng,.nef,.cr2,.cr3,.arw,.raf,.orf,.rw2,.3gp,.mkv,.avi,.mts,.m2ts,.wmv,.flv,.ogv,.ts,.zip,.json" hidden />
+    <input type="file" id="archive-input" multiple accept=".zip,application/zip" hidden />
+    <input type="file" id="folder-input" multiple webkitdirectory directory hidden />
+  </header>
+  <main class="scroll" id="scroll"><div class="page" id="page" aria-live="polite"></div></main>
 </div>
-<div id="drop-layer" class="drop-layer" hidden><div>✧<h2>Drop your memories here</h2><p>Photos and videos · Your files stay on this device</p></div></div>
-<div id="toast" class="toast" role="status" aria-live="polite"></div>
-<div id="modal-root"></div>
+<button class="main-pill" id="main-pill" hidden></button>
+<div class="undo-bar glass" id="undo-bar" role="toolbar" aria-label="Undo and redo">
+  <button id="undo-btn" type="button" disabled title="Undo (Ctrl/⌘+Z)"><span aria-hidden="true">↶</span> Undo</button>
+  <button id="redo-btn" type="button" disabled title="Redo (Shift+Ctrl/⌘+Z)"><span aria-hidden="true">↷</span> Redo</button>
+</div>
+<div class="toast glass solid" id="toast" role="status" aria-live="polite"></div>
+<div id="drop-layer" class="drop-layer glass" hidden><div>Drop photos, folders or exports<small>Your originals stay where they are</small></div></div>
+<div id="layer-root"></div>
 <script type="module" src="./main.js"></script>
 </body>
 </html>
