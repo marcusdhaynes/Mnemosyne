@@ -288,3 +288,7 @@ Main 507de79d workflow 46228505377 web and deploy succeeded; iOS job failed and 
 ## Round 67 — indexed browser search and bounded overview lists
 
 Implemented production trigram index and revision-cached summaries, bounded virtualized paginated album/people/duplicate lists. 14 local production logic checks against 100k synthetic metadata records passed. {"passed":14,"buildMs":553,"warmMs":0,"stats":{"records":100000,"postings":2383459,"terms":1168,"overflow":0,"candidates":100,"verified":100,"builds":1},"warmStats":{"records":100000,"postings":2383459,"terms":1168,"overflow":0,"candidates":300,"verified":1,"builds":1}}. Browser 100k fixture authored, pending; no strict 08.01/12.02 closure (persistent DB index, incremental edits and real hardware benchmarks remain open). Candidate extends Round 66. Main unchanged.
+
+## Round 68 — verified indexed search and incremental catalog refresh
+
+Run 46229971000 web job 141243364895 passed 122 JS tests (15+4+103), 100k browser search 297.5 ms including debounce, bounded duplicate DOM. Fast-forward main to exact tested 2752c186; deployment pending. New candidate uses schema 2 atomic bounded metadata change journal and exact index delta overlay. 11 local fixtures passed, real IndexedDB test authored. Startup/full invalidation still loads metadata, native parity and strict audit closure outstanding.

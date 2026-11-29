@@ -4,10 +4,10 @@ export class IndexedLibraryView {
  constructor(matches,text,{maxPostings=3000000,maxTerms=200000,maxText=16000000,maxRowText=4096,maxRowTerms=512}={}){
   this.matches=matches;this.text=text;this.budget={maxPostings,maxTerms,maxText,maxRowText,maxRowTerms};this.clear();
  }
- clear(){this.rows=null;this.albums=null;this.postings=new Map();this.texts=[];this.overflow=[];this.cache=new Map();this.stats={records:0,postings:0,terms:0,overflow:0,candidates:0,verified:0,builds:0};}
+ clear(){this.rows=null;this.baseRows=null;this.overlay=new Map();this.albums=null;this.postings=new Map();this.texts=[];this.overflow=[];this.cache=new Map();this.stats={records:0,postings:0,terms:0,overflow:0,candidates:0,verified:0,builds:0};}
  ensure(rows,albums){
   if(this.rows===rows&&this.albums===albums)return;
-  this.clear();this.rows=rows;this.albums=albums;let chars=0,links=0;
+  this.clear();this.rows=rows;this.baseRows=rows;this.albums=albums;let chars=0,links=0;
   const {maxPostings,maxTerms,maxText,maxRowText,maxRowTerms}=this.budget;
   for(let i=0;i<rows.length;i++){
    const t=this.text(rows[i],albums);
@@ -20,6 +20,12 @@ export class IndexedLibraryView {
   }
   for(const [g,list] of this.postings)this.postings.set(g,Uint32Array.from(list));
   this.stats={records:rows.length,postings:links,terms:this.postings.size,overflow:this.overflow.length,candidates:0,verified:0,builds:1};
+ }
+ update(rows,albums,changes){
+  if(!this.baseRows||this.albums!==albums){this.clear();return}
+  for(const {id,photo} of changes)this.overlay.set(id,photo);
+  if(this.overlay.size>1000){this.clear();return}
+  this.rows=rows;this.cache.clear();this.stats.records=rows.length;this.stats.overlay=this.overlay.size;
  }
  result(rows,albums,view,query,sort='new'){
   this.ensure(rows,albums);
@@ -35,13 +41,15 @@ export class IndexedLibraryView {
   }
   const result=[];let verified=0,seen=0;
   const test=i=>{
+   const p=this.baseRows[i];if(this.overlay.has(p.id))return;
    seen++;
-   if(q&&!(this.texts[i]??this.text(rows[i],albums)).includes(q))return;
+   if(q&&!(this.texts[i]??this.text(p,albums)).includes(q))return;
    verified++;
-   if(this.matches(rows[i],view,'',albums))result.push(rows[i]);
+   if(this.matches(p,view,'',albums))result.push(p);
   };
-  if(candidates===null){for(let i=0;i<rows.length;i++)test(i)}
+  if(candidates===null){for(let i=0;i<this.baseRows.length;i++)test(i)}
   else{for(const i of candidates)test(i);for(const i of this.overflow)test(i)}
+  for(const p of this.overlay.values()){if(!p)continue;seen++;if(q&&!this.text(p,albums).includes(q))continue;verified++;if(this.matches(p,view,'',albums))result.push(p)}
   result.sort((a,b)=>((sort==='name'?a.name.localeCompare(b.name):sort==='old'?a.date-b.date:b.date-a.date)||a.id.localeCompare(b.id)));
   this.stats.candidates=seen;this.stats.verified=verified;
   this.cache.set(key,result);if(this.cache.size>4)this.cache.delete(this.cache.keys().next().value);

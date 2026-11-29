@@ -1,16 +1,32 @@
+import {JOURNAL_KEY,appendChange,changesSince} from './catalog-journal.js';
 import {SMART_KEY,validateSmart,smartMutation} from './smart-collections.js';
 import {RULES_KEY,validateRules,confirmEntry} from './filing-rules.js';
 import {checkedIds,normalizeAction,applyAction,undoPatch,UNDO_KEY} from './bulk-organize.js';
 import {albumMutation,removeAlbumMembership} from './album-tree.js';
 const req=r=>new Promise((resolve,reject)=>{r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)});const done=t=>new Promise((resolve,reject)=>{t.oncomplete=resolve;t.onabort=()=>reject(t.error||new Error('Transaction aborted'));t.onerror=()=>reject(t.error)});
-export async function openLibrary(){const r=indexedDB.open('iris-library-v1',1);r.onupgradeneeded=()=>{const d=r.result;d.createObjectStore('photos',{keyPath:'id'});d.createObjectStore('originals');d.createObjectStore('thumbs');d.createObjectStore('albums',{keyPath:'id'});d.createObjectStore('settings');};return req(r)}
+export async function openLibrary(){const r=indexedDB.open('iris-library-v1',2);r.onupgradeneeded=e=>{const d=r.result;if(e.oldVersion===0){d.createObjectStore('photos',{keyPath:'id'});d.createObjectStore('originals');d.createObjectStore('thumbs');d.createObjectStore('albums',{keyPath:'id'});d.createObjectStore('settings')}r.transaction.objectStore('settings').put({head:crypto.randomUUID(),batches:[]},JOURNAL_KEY)};const db=await new Promise((resolve,reject)=>{let blocked=false;r.onblocked=()=>{blocked=true;reject(Error('Close other Mnemosyne tabs and reload to upgrade the library safely.'))};r.onerror=()=>reject(r.error);r.onsuccess=()=>{if(blocked)r.result.close();else resolve(r.result)}});db.onversionchange=()=>db.close();return db}
+async function markCatalog(t,ids){
+ const store=t.objectStore('settings'),old=await req(store.get(JOURNAL_KEY));
+ store.put(appendChange(old,crypto.randomUUID(),ids),JOURNAL_KEY);
+}
+export async function readCatalog(db,token){
+ const t=db.transaction(['photos','albums','settings'],'readonly'),p=done(t);
+ try{
+  const settings=t.objectStore('settings'),media=t.objectStore('photos');
+  const [record,groups,undo,smart]=await Promise.all([req(settings.get(JOURNAL_KEY)),req(t.objectStore('albums').getAll()),req(settings.get(UNDO_KEY)),req(settings.get(SMART_KEY))]);
+  const ids=changesSince(record,token);
+  const rows=ids===null?await req(media.getAll()):null;
+  const changes=ids===null?null:await Promise.all(ids.map(async id=>({id,photo:await req(media.get(id))||null})));
+  await p;return {token:record?.head??null,rows,changes,groups,undo,smart};
+ }catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}
+}
 export async function all(db,store){return req(db.transaction(store).objectStore(store).getAll())}
 export async function get(db,store,key){return req(db.transaction(store).objectStore(store).get(key))}
-export async function put(db,store,value,key){const t=db.transaction(store,'readwrite'),p=done(t);if(key===undefined)t.objectStore(store).put(value);else t.objectStore(store).put(value,key);return p}
-export async function ingest(db,{id,file,source,thumb,date,dateSource,info}){const t=db.transaction(['photos','originals','thumbs'],'readwrite'),p=done(t);try{const s=t.objectStore('photos'),old=await req(s.get(id));if(old){const key=JSON.stringify(source);if(!old.sources.some(x=>JSON.stringify(x)===key)){old.sources.push(source);s.put(old)}await p;return false}const photo={id,name:file.name,size:file.size,type:file.type,date,dateSource,imported:Date.now(),sources:[source],albums:[],primary:null,tags:[],favorite:false,trashed:false,kind:info?.kind==='video'?'video':'photo',durationMs:info?.durationMs??null,width:info?.width??null,height:info?.height??null};s.add(photo);t.objectStore('originals').add(file,id);if(thumb)t.objectStore('thumbs').add(thumb,id);await p;return true}catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}}
-export async function edit(db,id,patch){const t=db.transaction(['photos','albums'],'readwrite'),p=done(t);try{const s=t.objectStore('photos'),v=await req(s.get(id));if(v){const next={...v,...patch};if('albums' in patch||'primary' in patch){const known=new Set(await req(t.objectStore('albums').getAllKeys()));if(next.albums.some(a=>!known.has(a))||(next.primary!=null&&!next.albums.includes(next.primary)))throw Error('Album changed in another window; reopen the photo')}s.put(next)}await p;return v!==undefined}catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}}
-export async function addMembership(db,ids,album){const t=db.transaction(['photos','albums'],'readwrite'),p=done(t);const a=await req(t.objectStore('albums').get(album));if(!a){t.abort();await p.catch(()=>{});throw Error('Album missing')}const s=t.objectStore('photos');for(const id of ids){const v=await req(s.get(id));if(v&&!v.trashed){v.albums=[...new Set([...v.albums,album])];v.primary??=album;s.put(v)}}await p}
-export async function purge(db,id){const t=db.transaction(['photos','originals','thumbs'],'readwrite'),p=done(t);const v=await req(t.objectStore('photos').get(id));if(v?.trashed)for(const s of ['photos','originals','thumbs'])t.objectStore(s).delete(id);await p;return !!v?.trashed}
+export async function put(db,store,value,key){const track=store==='photos'||store==='albums',t=db.transaction(track?[store,'settings']:store,'readwrite'),p=done(t);try{if(key===undefined)t.objectStore(store).put(value);else t.objectStore(store).put(value,key);if(track)await markCatalog(t,store==='photos'?[value.id]:null);await p}catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}}
+export async function ingest(db,{id,file,source,thumb,date,dateSource,info}){const t=db.transaction(['photos','originals','thumbs','settings'],'readwrite'),p=done(t);try{const s=t.objectStore('photos'),old=await req(s.get(id));if(old){const key=JSON.stringify(source);if(!old.sources.some(x=>JSON.stringify(x)===key)){old.sources.push(source);s.put(old);await markCatalog(t,[id])}await p;return false}const photo={id,name:file.name,size:file.size,type:file.type,date,dateSource,imported:Date.now(),sources:[source],albums:[],primary:null,tags:[],favorite:false,trashed:false,kind:info?.kind==='video'?'video':'photo',durationMs:info?.durationMs??null,width:info?.width??null,height:info?.height??null};s.add(photo);t.objectStore('originals').add(file,id);if(thumb)t.objectStore('thumbs').add(thumb,id);await markCatalog(t,[id]);await p;return true}catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}}
+export async function edit(db,id,patch){const t=db.transaction(['photos','albums','settings'],'readwrite'),p=done(t);try{const s=t.objectStore('photos'),v=await req(s.get(id));if(v){const next={...v,...patch};if('albums' in patch||'primary' in patch){const known=new Set(await req(t.objectStore('albums').getAllKeys()));if(next.albums.some(a=>!known.has(a))||(next.primary!=null&&!next.albums.includes(next.primary)))throw Error('Album changed in another window; reopen the photo')}s.put(next);await markCatalog(t,[id])}await p;return v!==undefined}catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}}
+export async function addMembership(db,ids,album){const t=db.transaction(['photos','albums','settings'],'readwrite'),p=done(t);const a=await req(t.objectStore('albums').get(album));if(!a){t.abort();await p.catch(()=>{});throw Error('Album missing')}const s=t.objectStore('photos');for(const id of ids){const v=await req(s.get(id));if(v&&!v.trashed){v.albums=[...new Set([...v.albums,album])];v.primary??=album;s.put(v)}}await markCatalog(t,ids);await p}
+export async function purge(db,id){const t=db.transaction(['photos','originals','thumbs','settings'],'readwrite'),p=done(t);try{const v=await req(t.objectStore('photos').get(id));if(v?.trashed){for(const s of ['photos','originals','thumbs'])t.objectStore(s).delete(id);await markCatalog(t,[id])}await p;return !!v?.trashed}catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}}
 
 // One readonly transaction gives a consistent cross-store snapshot, including concurrent tabs.
 export async function backupSnapshot(db){
@@ -40,12 +56,12 @@ export async function restoreEmptyLibrary(db,snapshot){
    t.objectStore('photos').add(photo);t.objectStore('originals').add(original,photo.id);
    if(thumb)t.objectStore('thumbs').add(thumb,photo.id);
   }
-  await p;
+  await markCatalog(t,null);await p;
  }catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}
 }
 
 export async function changeAlbum(db,action){
- const t=db.transaction(['albums','photos'],'readwrite'),p=done(t);
+ const t=db.transaction(['albums','photos','settings'],'readwrite'),p=done(t);
  try{
   const store=t.objectStore('albums'),rows=await req(store.getAll()),result=albumMutation(rows,action);
   if(result.removed){
@@ -55,7 +71,7 @@ export async function changeAlbum(db,action){
   }
   const old=new Map(rows.map(a=>[a.id,a]));
   for(const a of result.albums){const before=old.get(a.id);if(!before||before.name!==a.name||(before.parentId??null)!==(a.parentId??null))store.put(a)}
-  await p;return result;
+  await markCatalog(t,null);await p;return result;
  }catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}
 }
 
@@ -70,7 +86,7 @@ export async function bulkOrganize(db,ids,rawAction,token,progress=()=>{}){
    if(entry){store.put({...photo,...entry.after});entries.push(entry)}
    progress(i+1,ids.length);
   }
-  if(entries.length)settings.put({token,entries,type:action.type},UNDO_KEY);
+  if(entries.length){settings.put({token,entries,type:action.type},UNDO_KEY);await markCatalog(t,entries.map(e=>e.id))}
   await p;return entries.length;
  }catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}
 }
@@ -85,7 +101,7 @@ export async function undoBulk(db,token,progress=()=>{}){
    const entry=record.entries[i],photo=await req(store.get(entry.id));
    store.put(undoPatch(photo,entry,known));progress(i+1,record.entries.length);
   }
-  settings.delete(UNDO_KEY);await p;return record.entries.length;
+  settings.delete(UNDO_KEY);await markCatalog(t,record.entries.map(e=>e.id));await p;return record.entries.length;
  }catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}
 }
 
@@ -110,7 +126,7 @@ export async function applyFilingRules(db,token,entries,undoToken,progress=()=>{
    const photo=await req(store.get(entries[i].id)),actual=confirmEntry(photo,entries[i],rules,known);
    store.put({...photo,...actual.after});changes.push(actual);progress(i+1,entries.length);
   }
-  settings.put({token:undoToken,entries:changes,type:'filing-rules'},UNDO_KEY);
+  settings.put({token:undoToken,entries:changes,type:'filing-rules'},UNDO_KEY);await markCatalog(t,changes.map(e=>e.id));
   await p;return changes.length;
  }catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}
 }
