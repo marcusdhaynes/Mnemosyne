@@ -1,7 +1,8 @@
 import {LibraryView,PreviewQueue} from './library-view.js';
 import {isVideo,inspectVideo,durationLabel} from './media.js';
 import {walkDirectory} from './walk.js';
-import {openLibrary,all,get,put,ingest,edit,addMembership,purge} from './db.js';import {isPhoto,sha256,photoMatches,choosePrimary} from './fingerprint.js';
+import {encodeBackup,decodeBackup} from './backup.js';
+import {openLibrary,all,get,put,ingest,edit,addMembership,purge,backupSnapshot,restoreEmptyLibrary} from './db.js';import {isPhoto,sha256,photoMatches,choosePrimary} from './fingerprint.js';
 const $=id=>document.getElementById(id),db=await openLibrary();let photos=[],albums=new Map(),view='all',home=true,pageIndex=0,pageCapacity=6,selected=new Set(),current=null,previewUrl=null,urls=[],generation=0,busy=false,cancel=false,folderHandle=null,searchTimer=null,observer=null,reloadRevision=0;const libraryView=new LibraryView(photoMatches),previewQueue=new PreviewQueue(4);const say=s=>$('status').textContent=s;const size=n=>n<1024?n+' B':n<1048576?(n/1024).toFixed(1)+' KB':n<1073741824?(n/1048576).toFixed(1)+' MB':(n/1073741824).toFixed(2)+' GB';const labels={all:'All media',images:'Photos',videos:'Videos',shorts:'Shorts (≤3 min)','long-videos':'Long videos','unknown-duration':'Unknown duration',favorites:'Favorites',unfiled:'Unfiled',trash:'Trash'};const worker=typeof Worker!=='undefined'?new Worker('./hash-worker.js',{type:'module'}):null;
 function hash(f){if(!worker)return sha256(f);return new Promise((resolve,reject)=>{worker.onmessage=e=>e.data.error?reject(Error(e.data.error)):resolve(e.data.id);worker.onerror=e=>reject(Error(e.message));worker.postMessage(f)})}
 async function thumbnail(f){let img;try{img=await createImageBitmap(f,{resizeWidth:320,resizeQuality:'low'});const c=document.createElement('canvas');const k=Math.min(1,320/Math.max(img.width,img.height));c.width=Math.max(1,Math.round(img.width*k));c.height=Math.max(1,Math.round(img.height*k));c.getContext('2d').drawImage(img,0,0,c.width,c.height);return await new Promise(r=>c.toBlob(r,'image/webp',.75))}catch{return null}finally{img?.close()}}
@@ -114,6 +115,34 @@ window.addEventListener('resize',()=>{fitViewport();fitGrid()});
 window.visualViewport?.addEventListener('resize',()=>{fitViewport();fitGrid()});
 new ResizeObserver(fitGrid).observe($('grid'));
 fitViewport();
+
+
+$('settingsBackup').onclick=()=>{$('settingsOverview').close();$('backupStatus').textContent='';present('backupDialog')};
+function backupBusy(value){
+ busy=value;for(const id of ['saveBackup','chooseBackup','closeBackup'])$(id).disabled=value;
+}
+$('backupDialog').addEventListener('cancel',e=>{if(busy)e.preventDefault()});
+$('saveBackup').onclick=async()=>{
+ if(busy)return;backupBusy(true);
+ try{
+  $('backupStatus').textContent='Reading library…';
+  const snapshot=await backupSnapshot(db);
+  const archive=await encodeBackup(snapshot,(n,total)=>{$('backupStatus').textContent='Verifying '+n+' / '+total});
+  const url=URL.createObjectURL(archive),a=document.createElement('a');a.href=url;a.download='mnemosyne-'+new Date().toISOString().slice(0,10)+'.mnbweb';a.click();setTimeout(()=>URL.revokeObjectURL(url),60000);
+  $('backupStatus').textContent='Verified backup download started.';
+ }catch(e){$('backupStatus').textContent='Backup failed: '+e.message}finally{backupBusy(false)}
+};
+$('chooseBackup').onclick=()=>{if(!busy){$('backupFile').value='';$('backupFile').click()}};
+$('backupFile').onchange=async()=>{
+ const file=$('backupFile').files[0];if(!file||busy)return;backupBusy(true);
+ try{
+  $('backupStatus').textContent='Checking archive…';
+  const snapshot=await decodeBackup(file,(n,total)=>{$('backupStatus').textContent='Verifying '+n+' / '+total});
+  await restoreEmptyLibrary(db,snapshot);
+  selected.clear();view='all';home=true;pageIndex=0;$('search').value='';await reload();
+  $('backupStatus').textContent='Restored '+snapshot.items.length+' originals and '+snapshot.albums.length+' albums.';
+ }catch(e){$('backupStatus').textContent='Restore failed: '+e.message}finally{backupBusy(false);$('backupFile').value=''}
+};
 
 document.getElementById('buildInfo').textContent='v0.3.2 · '+(await import('./build-info.js')).build.commit.slice(0,12)+' · schema 1 · '+(await import('./build-info.js')).build.channel;
 folderHandle=await get(db,'settings','folder').catch(()=>null);await reload();say('Local library ready.');navigator.storage?.persist?.().catch(()=>{});if('serviceWorker'in navigator)navigator.serviceWorker.register('./sw.js').catch(console.warn);

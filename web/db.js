@@ -7,3 +7,33 @@ export async function ingest(db,{id,file,source,thumb,date,dateSource,info}){con
 export async function edit(db,id,patch){const t=db.transaction('photos','readwrite'),p=done(t);const s=t.objectStore('photos'),v=await req(s.get(id));if(v)s.put({...v,...patch});await p;return v!==undefined}
 export async function addMembership(db,ids,album){const t=db.transaction(['photos','albums'],'readwrite'),p=done(t);const a=await req(t.objectStore('albums').get(album));if(!a){t.abort();await p.catch(()=>{});throw Error('Album missing')}const s=t.objectStore('photos');for(const id of ids){const v=await req(s.get(id));if(v&&!v.trashed){v.albums=[...new Set([...v.albums,album])];v.primary??=album;s.put(v)}}await p}
 export async function purge(db,id){const t=db.transaction(['photos','originals','thumbs'],'readwrite'),p=done(t);const v=await req(t.objectStore('photos').get(id));if(v?.trashed)for(const s of ['photos','originals','thumbs'])t.objectStore(s).delete(id);await p;return !!v?.trashed}
+
+// One readonly transaction gives a consistent cross-store snapshot, including concurrent tabs.
+export async function backupSnapshot(db){
+ const t=db.transaction(['photos','albums','originals','thumbs'],'readonly'),p=done(t);
+ try{
+  const [photos,albums,originals,thumbs,originalKeys,thumbKeys]=await Promise.all([
+   req(t.objectStore('photos').getAll()),req(t.objectStore('albums').getAll()),
+   req(t.objectStore('originals').getAll()),req(t.objectStore('thumbs').getAll()),
+   req(t.objectStore('originals').getAllKeys()),req(t.objectStore('thumbs').getAllKeys())
+  ]);
+  await p;
+  const originalsById=new Map(originalKeys.map((id,i)=>[id,originals[i]])),thumbsById=new Map(thumbKeys.map((id,i)=>[id,thumbs[i]])),ids=new Set(photos.map(p=>p.id));
+  if(originalKeys.length!==photos.length||originalKeys.some(id=>!ids.has(id))||thumbKeys.some(id=>!ids.has(id)))throw Error('Catalog contains missing or orphaned media; backup aborted');
+  return {albums,items:photos.map(photo=>({photo,original:originalsById.get(photo.id),thumb:thumbsById.get(photo.id)||null}))};
+ }catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}
+}
+// Restore only into an empty catalog; check emptiness and write in one transaction.
+export async function restoreEmptyLibrary(db,snapshot){
+ const names=['photos','albums','originals','thumbs'],t=db.transaction(names,'readwrite'),p=done(t);
+ try{
+  const counts=await Promise.all(names.map(name=>req(t.objectStore(name).count())));
+  if(counts.some(Boolean))throw Error('Restore requires an empty library; existing data is unchanged');
+  for(const a of snapshot.albums)t.objectStore('albums').add(a);
+  for(const {photo,original,thumb} of snapshot.items){
+   t.objectStore('photos').add(photo);t.objectStore('originals').add(original,photo.id);
+   if(thumb)t.objectStore('thumbs').add(thumb,photo.id);
+  }
+  await p;
+ }catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}
+}

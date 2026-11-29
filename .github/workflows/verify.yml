@@ -43,6 +43,7 @@ jobs:
       - run: npm test
       - run: node --test tests/walk.test.js
       - run: node --check web/app.js
+      - run: node --test tests/backup.test.js
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -76,6 +77,7 @@ jobs:
           python -m http.server 8765 --directory web &
           sleep 2
           python tests/browser_test.py
+          python tests/browser_backup_test.py
   native:
     timeout-minutes: 95
     strategy:
