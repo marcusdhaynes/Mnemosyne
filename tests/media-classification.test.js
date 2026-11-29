@@ -1,0 +1,15 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {classifyMedia,classificationPreview,categoryTag} from '../web/media-classification.js';
+const p={id:'a',name:'IMG_100.jpg',kind:'photo',width:1920,height:1080,tags:[],sources:[]};
+const ids=x=>classifyMedia(x).map(x=>x.id);
+test('image orientation and unknown capture evidence',()=>assert.deepEqual(ids(p),['landscapes','photos','unclassified']));
+test('portrait and square dimensions',()=>{assert.ok(ids({...p,width:1080,height:1920}).includes('portraits'));assert.ok(ids({...p,width:100,height:100}).includes('squares'));assert.ok(!ids({...p,width:null}).includes('landscapes'))});
+test('screenshot filename and path hints',()=>{for(const x of [{...p,name:'Screenshot_2025.png'},{...p,sources:[{path:'Pictures/Screenshots/a.png'}]}])assert.equal(classifyMedia(x).find(x=>x.id==='screenshots').certainty,'heuristic');assert.ok(!ids({...p,name:'screenshotted.jpg'}).includes('screenshots'))});
+test('document hints not content recognition',()=>{assert.ok(ids({...p,name:'Receipt 001.jpg'}).includes('documents'));assert.ok(!ids({...p,name:'platform.jpg'}).includes('documents'))});
+test('camera metadata can coexist with document hints',()=>{const x=ids({...p,name:'Scan.jpg',cameraMake:'Canon'});assert.ok(x.includes('documents')&&x.includes('camera')&&!x.includes('unclassified'))});
+test('video duration boundaries and no image content hints',()=>{assert.ok(ids({...p,kind:'video',durationMs:180000}).includes('shorts'));assert.ok(ids({...p,kind:'video',durationMs:180001}).includes('long-videos'));assert.ok(ids({...p,kind:'video',durationMs:null}).includes('unknown-duration'));assert.ok(!ids({...p,kind:'video',name:'Screenshot.mp4'}).includes('screenshots'))});
+test('trash excluded',()=>assert.deepEqual(ids({...p,trashed:true}),[]));
+test('already tagged ignored for next batch, totals remain',async()=>{const r=await classificationPreview([p,{...p,id:'b',tags:[categoryTag('photos').toUpperCase()]}]);const g=r.groups.find(x=>x.id==='photos');assert.equal(g.total,2);assert.equal(g.untagged,1);assert.deepEqual(g.ids,['a'])});
+test('bounded preview and sample evidence',async()=>{const r=await classificationPreview(Array.from({length:1200},(_,i)=>({...p,id:String(i)})),{yieldTask:async()=>{}});const g=r.groups.find(x=>x.id==='photos');assert.equal(g.total,1200);assert.equal(g.ids.length,1000);assert.equal(g.examples.length,5)});
+test('cancellation never returns partial filing group',async()=>{let stop=false;const r=await classificationPreview(Array.from({length:500},()=>p),{cancelled:()=>stop,yieldTask:async()=>{stop=true}});assert.equal(r.cancelled,true);assert.equal(r.checked,256);assert.deepEqual(r.groups,[])});
