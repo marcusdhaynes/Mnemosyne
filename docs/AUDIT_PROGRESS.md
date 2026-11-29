@@ -316,3 +316,7 @@ Round 72 candidate 5942d3fb run 46238202987 web/native/qualification passed, 187
 ## Round 74 — scalable indexed visual grouping
 
 Round 73 run 46241644359 web/native/qualification passed, 204 JS tests, actual group review, compact layout and original preservation. Main fast-forward to e453a726; Round 72 deployment passed. New candidate exact BK representative search, signature reuse, 100k indexed limit and 8m work cap, bounded group selector. 14 local checks passed: {"passed":14,"elapsed":721,"groups":1000,"indexed":100000,"work":1009269,"comparisons":0}. Browser fixture authored, pending. No strict audit closure claim.
+
+## Round 75 — continuous visual indexing
+
+Round 74 candidate 3519f642 run 46245685330 web/native/qualification passed, 218 JS tests, 100k synthetic fingerprint Chromium grouping 381.3 ms / 69 slices. Main fast-forward to tested revision. Round 73 main web/deploy passed, Android install interaction failed. New candidate continuous pending-library fingerprint generation, bounded 8-record commits, durable checkpoint, pause/restart recovery, stale writer fence. 17 local tests executed; browser legacy-photo recovery fixture authored. No strict all-target closure claim.

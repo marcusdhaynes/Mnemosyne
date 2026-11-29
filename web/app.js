@@ -1,6 +1,7 @@
 import {buildIndexedGroups,groupPage,GROUP_PAGE_SIZE} from './indexed-visual-groups.js';
 import {groupKey,GROUP_REVIEW_KEY} from './visual-groups.js';
-import {extractVisual,eligible,similarPhotos,validFingerprint,SCAN_LIMIT} from './visual-fingerprint.js';
+import {VISUAL_JOB_KEY,VISUAL_BATCH,pendingVisualIds} from './visual-index-job.js';
+import {extractVisual,eligible,similarPhotos,validFingerprint} from './visual-fingerprint.js';
 import {extractImageMetadata} from './image-metadata.js';
 import {IMPORT_KEY,BATCH_FILES,mustFlush,resumable} from './import-session.js';
 import {mergeChanges} from './catalog-journal.js';
@@ -13,7 +14,7 @@ import {RULES_KEY,validateRules,previewRules} from './filing-rules.js';
 import {MAX_BULK,UNDO_KEY} from './bulk-organize.js';
 import {orderedAlbums,albumPath} from './album-tree.js';
 import {encodeBackup,decodeBackup} from './backup.js';
-import {openLibrary,all,get,put,ingest,edit,addMembership,purge,backupSnapshot,restoreEmptyLibrary,changeAlbum,bulkOrganize,undoBulk,saveFilingRules,applyFilingRules,changeSmart,readCatalog,startImport,commitImportBatch,finishImport,setGroupReviewed} from './db.js';import {isPhoto,sha256,photoMatches,choosePrimary,searchText} from './fingerprint.js';
+import {openLibrary,all,get,put,ingest,edit,addMembership,purge,backupSnapshot,restoreEmptyLibrary,changeAlbum,bulkOrganize,undoBulk,saveFilingRules,applyFilingRules,changeSmart,readCatalog,startImport,commitImportBatch,finishImport,setGroupReviewed,startVisualIndex,commitVisualIndex,stopVisualIndex} from './db.js';import {isPhoto,sha256,photoMatches,choosePrimary,searchText} from './fingerprint.js';
 const $=id=>document.getElementById(id),db=await openLibrary().catch(e=>{document.getElementById('status').textContent=e.message;document.getElementById('emptyTitle').textContent=e.message;throw e});let photos=[],albums=new Map(),view='all',home=true,pageIndex=0,pageCapacity=6,selected=new Set(),current=null,previewUrl=null,urls=[],generation=0,busy=false,cancel=false,folderHandle=null,searchTimer=null,observer=null,reloadRevision=0,catalogToken=null,undoRecord=null,visibleRows=[],smartRecord={token:null,rows:[]},smartMap=new Map();const matchesCurrent=(p,v,q,a)=>collectionMatches(p,v,q,a,smartMap);const viewName=()=>labels[view]||smartMap.get(view.slice(6))?.name||albums.get(view.slice(6))?.name||'Media';const libraryView=new IndexedLibraryView(matchesCurrent,searchText,{schedule:task=>{if(typeof requestIdleCallback==='function')requestIdleCallback(task,{timeout:100});else setTimeout(task,0)}}),previewQueue=new PreviewQueue(4);const say=s=>$('status').textContent=s;const size=n=>n<1024?n+' B':n<1048576?(n/1024).toFixed(1)+' KB':n<1073741824?(n/1048576).toFixed(1)+' MB':(n/1073741824).toFixed(2)+' GB';const labels={all:'All media',images:'Photos',videos:'Videos',shorts:'Shorts (≤3 min)','long-videos':'Long videos','unknown-duration':'Unknown duration',favorites:'Favorites',unfiled:'Unfiled',trash:'Trash'};const worker=typeof Worker!=='undefined'?new Worker('./hash-worker.js',{type:'module'}):null;
 function hash(f){if(!worker)return sha256(f);return new Promise((resolve,reject)=>{worker.onmessage=e=>e.data.error?reject(Error(e.data.error)):resolve(e.data.id);worker.onerror=e=>reject(Error(e.message));worker.postMessage(f)})}
 async function thumbnail(f){let img;try{img=await createImageBitmap(f,{resizeWidth:320,resizeQuality:'low'});const c=document.createElement('canvas');const k=Math.min(1,320/Math.max(img.width,img.height));c.width=Math.max(1,Math.round(img.width*k));c.height=Math.max(1,Math.round(img.height*k));c.getContext('2d').drawImage(img,0,0,c.width,c.height);return await new Promise(r=>c.toBlob(r,'image/webp',.75))}catch{return null}finally{img?.close()}}
@@ -290,24 +291,55 @@ $('markGroupReviewed').onclick=async()=>{
  finally{busy=false;$('markGroupReviewed').disabled=false}
 };
 
+let visualJob=null,visualRun=null,visualError='';
 function visualScanStatus(){
- const pending=photos.filter(eligible).length;
- $('visualScanStatus').textContent=pending+' photos awaiting visual indexing. Unsupported and low-detail images are excluded.';
- $('scanVisual').disabled=busy||pending===0;
+ const pending=photos.filter(eligible).length,r=visualJob;
+ const message=visualRun?'Indexing library · '+visualRun.done+' / '+visualRun.total+' processed':pending.toLocaleString()+' photos awaiting visual indexing';
+ const saved=r?' · '+r.indexed+' indexed, '+r.excluded+' excluded, '+r.skipped+' skipped in last session':'';
+ $('visualScanStatus').textContent=visualError||message+saved+(!visualRun&&r?.state==='running'?' · interrupted session can be resumed':'');
+ $('scanVisual').textContent=r&&r.state!=='finished'?'Resume visual indexing':'Index entire library';
+ $('scanVisual').disabled=busy||pending===0;$('pauseVisual').hidden=!visualRun;$('pauseVisual').disabled=!!visualRun?.cancel;
+ $('visualScanProgress').hidden=!visualRun;if(visualRun)$('visualScanProgress').value=visualRun.total?100*visualRun.done/visualRun.total:0;
+ $('openVisualGroups').disabled=!!visualRun;
 }
-async function scanVisualBatch(){
- if(busy)return;busy=true;const queue=photos.filter(eligible).slice(0,SCAN_LIMIT);let n=0,failed=0;
- $('scanVisual').disabled=true;
+async function runVisualIndex(){
+ if(busy)return;busy=true;visualError='';const token=crypto.randomUUID(),run={cancel:false,done:0,total:0};visualRun=run;let started=false,entries=[];
+ async function flush(){
+  if(!entries.length)return;
+  visualJob=await commitVisualIndex(db,token,entries);run.done+=entries.length;entries=[];visualScanStatus();
+  await new Promise(r=>setTimeout(r,0));
+ }
  try{
-  for(const p of queue){
-   try{const blob=await get(db,'originals',p.id);await edit(db,p.id,await extractVisual(blob))}catch{failed++}
-   $('visualScanStatus').textContent='Indexing '+(++n)+' / '+queue.length+' · '+failed+' failed';
-   await new Promise(r=>setTimeout(r,0));
-  }
   await reload();
- }catch(e){say('Visual indexing stopped: '+e.message)}finally{busy=false;visualScanStatus()}
+  const queue=pendingVisualIds(photos);run.total=queue.length;
+  if(!queue.length)return;
+  const old=await get(db,'settings',VISUAL_JOB_KEY);
+  if(old?.state==='running'&&!confirm('Resume the unfinished indexing session? Any older session will stop safely.'))return;
+  visualJob=await startVisualIndex(db,old?.token??null,token);started=true;visualScanStatus();
+  for(const id of queue){
+   if(run.cancel)break;
+   const photo=await get(db,'photos',id);
+   if(!eligible(photo)){run.done++;continue}
+   const blob=await get(db,'originals',id);
+   if(!blob)throw Error('Missing original: '+photo.name+'. Previously completed batches remain safe.');
+   entries.push({id,meta:await extractVisual(blob)});
+   if(entries.length>=VISUAL_BATCH)await flush();
+   if(document.hidden)await new Promise(r=>setTimeout(r,50));
+   else await new Promise(r=>setTimeout(r,0));
+  }
+  await flush();visualJob=await stopVisualIndex(db,token,run.cancel?'paused':'finished');
+ }catch(e){
+  visualError='Visual indexing stopped: '+e.message;
+  if(started)try{visualJob=await stopVisualIndex(db,token,'interrupted')}catch{}
+ }finally{
+  visualRun=null;busy=false;
+  try{await reload();visualJob=await get(db,'settings',VISUAL_JOB_KEY)}catch(e){visualError='Index refresh failed: '+e.message}
+  visualScanStatus();say(visualError||(visualJob?.state==='finished'?'Visual indexing finished.':visualJob?.state==='paused'?'Visual indexing paused. Resume from Duplicates.':'Visual indexing session unchanged.'))
+ }
 }
-$('scanVisual').onclick=scanVisualBatch;
+$('scanVisual').onclick=runVisualIndex;
+$('pauseVisual').onclick=()=>{if(visualRun){visualRun.cancel=true;visualScanStatus()}};
+
 function renderSimilar(){
  const result=similarPhotos(visualAnchor,photos,Number($('similarThreshold').value));
  $('similarAnchor').textContent='Reference: '+visualAnchor.name;
@@ -332,7 +364,7 @@ $('findSimilar').onclick=async()=>{
  }catch(e){say('Visual comparison failed: '+e.message)}finally{busy=false;$('findSimilar').disabled=false}
 };
 
-for(const id of ['navDuplicates','duplicatesQuick'])$(id).onclick=()=>{visualScanStatus();present('duplicatesOverview')};
+for(const id of ['navDuplicates','duplicatesQuick'])$(id).onclick=()=>{visualScanStatus();present('duplicatesOverview');if(!visualRun)get(db,'settings',VISUAL_JOB_KEY).then(r=>{if(!visualRun){visualJob=r;visualScanStatus()}}).catch(e=>say(e.message))};
 for(const id of ['navSettings','headerSettings'])$(id).onclick=()=>present('settingsOverview');
 $('navSearch').onclick=()=>{switchView('all',false);$('search').focus()};$('navImports').onclick=()=>$('import').click();$('createAlbumQuick').onclick=()=>$('newAlbum').click();$('albumOverviewCreate').onclick=()=>{$('albumsOverview').close();$('newAlbum').click()};$('sourceQuick').onclick=$('cloudQuick').onclick=()=>{if($('inspectorDialog').open)$('inspectorDialog').close();$('import').click()};$('settingsRescan').onclick=()=>{$('settingsOverview').close();rescan()};$('settingsExport').onclick=()=>$('export').click();
 $('inspectPhoto').onclick=()=>{if(highlighted){if($('inspectorDialog').open)$('inspectorDialog').close();openPhoto(highlighted.id)}};$('inspectFavorite').onclick=async()=>{if(highlighted){await edit(db,highlighted.id,{favorite:!highlighted.favorite});await reload()}};$('inspectDownload').onclick=async()=>{const p=highlighted;if(!p)return;const blob=await get(db,'originals',p.id);if(!blob)return;const u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=p.name;a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)};
@@ -531,4 +563,4 @@ $('saveSmart').onclick=()=>{
 $('deleteSmart').onclick=()=>{if(smartEditing&&confirm('Delete this smart album? No media or physical albums will be deleted.'))writeSmart({type:'delete',id:smartEditing})};
 
 document.getElementById('buildInfo').textContent='v0.3.2 · '+(await import('./build-info.js')).build.commit.slice(0,12)+' · schema '+db.version+' · '+(await import('./build-info.js')).build.channel;
-folderHandle=await get(db,'settings','folder').catch(()=>null);importSession=await get(db,'settings',IMPORT_KEY);updateImportStatus();await reload();say('Local library ready.');navigator.storage?.persist?.().catch(()=>{});if('serviceWorker'in navigator)navigator.serviceWorker.register('./sw.js').catch(console.warn);
+folderHandle=await get(db,'settings','folder').catch(()=>null);importSession=await get(db,'settings',IMPORT_KEY);updateImportStatus();visualJob=await get(db,'settings',VISUAL_JOB_KEY);await reload();visualScanStatus();say('Local library ready.');navigator.storage?.persist?.().catch(()=>{});if('serviceWorker'in navigator)navigator.serviceWorker.register('./sw.js').catch(console.warn);

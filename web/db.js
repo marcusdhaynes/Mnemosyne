@@ -1,3 +1,4 @@
+import {VISUAL_JOB_KEY,VISUAL_BATCH,beginVisualJob,advanceVisualJob,finishVisualJob,visualBatch} from './visual-index-job.js';
 import {GROUP_REVIEW_KEY,reviewHistory} from './visual-groups.js';
 import {visualMetadata} from './visual-fingerprint.js';
 import {optionalMetadata} from './image-metadata.js';
@@ -179,4 +180,29 @@ export async function setGroupReviewed(db,key,reviewed){
   const store=t.objectStore('settings'),history=reviewHistory(await req(store.get(GROUP_REVIEW_KEY)),key,reviewed);
   store.put(history,GROUP_REVIEW_KEY);await p;return history;
  }catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}
+}
+
+export async function startVisualIndex(db,expected,token){
+ const t=db.transaction('settings','readwrite'),p=done(t);
+ try{const store=t.objectStore('settings'),old=await req(store.get(VISUAL_JOB_KEY));
+  if((old?.token??null)!==expected)throw Error('Indexing session changed; reopen Duplicates');
+  const next=beginVisualJob(old,token,Date.now());store.put(next,VISUAL_JOB_KEY);await p;return next;
+ }catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}
+}
+export async function commitVisualIndex(db,token,entries){
+ if(!Array.isArray(entries)||!entries.length||entries.length>VISUAL_BATCH)throw Error('Invalid visual indexing batch');
+ const t=db.transaction(['photos','settings'],'readwrite'),p=done(t);
+ try{
+  const settings=t.objectStore('settings'),store=t.objectStore('photos'),job=await req(settings.get(VISUAL_JOB_KEY));
+  if(!job||job.token!==token||job.state!=='running')throw Error('Visual indexing session changed in another tab');
+  const rows=new Map(await Promise.all(entries.map(async e=>[e.id,await req(store.get(e.id))])));
+  const {patches,counts}=visualBatch(rows,entries),next=advanceVisualJob(job,token,counts,Date.now());
+  for(const photo of patches)store.put(photo);
+  settings.put(next,VISUAL_JOB_KEY);if(patches.length)await markCatalog(t,patches.map(p=>p.id));await p;return next;
+ }catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}
+}
+export async function stopVisualIndex(db,token,state){
+ const t=db.transaction('settings','readwrite'),p=done(t);
+ try{const store=t.objectStore('settings'),job=await req(store.get(VISUAL_JOB_KEY)),next=finishVisualJob(job,token,state,Date.now());store.put(next,VISUAL_JOB_KEY);await p;return next}
+ catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}
 }

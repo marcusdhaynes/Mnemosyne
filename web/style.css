@@ -109,3 +109,5 @@ dialog h2{font-size:clamp(15px,2.4vh,20px)}dialog p{margin:5px 0;font-size:12px}
 #similarDialog label{margin:4px 0}#similarSummary,#visualScanStatus,#similarAnchor{font-size:12px;overflow-wrap:anywhere}#similarList button{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 #visualGroupsDialog label{margin:3px 0}#groupStatus{font-size:12px;overflow-wrap:anywhere}#groupProgress{width:100%;height:8px}#groupMembers button{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}#groupReview[hidden]{display:none}#groupReview>button{margin-top:4px}@media(max-height:690px){#visualGroupsDialog p{margin:3px 0;font-size:11px}#visualGroupsDialog button,#visualGroupsDialog select{min-height:26px;padding:4px 8px}}
+
+.visual-job-actions{display:flex;gap:5px;flex-wrap:wrap}.visual-job-actions button{flex:1;min-width:0}.visual-job-actions [hidden],#visualScanProgress[hidden]{display:none}#visualScanProgress{width:100%;height:7px}#visualScanStatus{min-height:0}@media(max-height:690px){#duplicatesOverview p{margin:3px 0;font-size:11px}.visual-job-actions button{min-height:26px;padding:4px 6px}}
