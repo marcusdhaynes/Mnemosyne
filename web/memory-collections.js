@@ -10,17 +10,18 @@ export function placeCell(l){if(!validGPS(l))return null;return Math.min(1799,Ma
 export function peoplePairs(p){const names=[...personKeys(p)].sort().slice(0,12),pairs=[];for(let i=0;i<names.length;i++)for(let j=i+1;j<names.length;j++)pairs.push([names[i],names[j]]);return pairs}
 export async function suggestMemories(rows,{now=Date.now(),cancelled=()=>false,progress=()=>{},yieldTask=()=>new Promise(r=>setTimeout(r,0))}={}){
  const today=dayKey(now);if(!today)throw Error('Invalid reference date');
- const groups=new Map(),days=new Map();let checked=0,limited=false;
+ const groups=new Map(),days=new Map();let checked=0,limited=false,storedIds=0;
+ const remember=(g,id)=>{if(g.ids.length>=MAX_MEMBERS)return;if(storedIds>=500000){limited=true;return}g.ids.push(id);storedIds++};
  function add(key,kind,title,p,day){
   let g=groups.get(key);if(!g){if(groups.size>=20000){limited=true;return}g={key,kind,title,count:0,ids:[],days:new Set()};groups.set(key,g)}
-  g.count++;if(g.ids.length<MAX_MEMBERS)g.ids.push(p.id);if(day&&g.days.size<2)g.days.add(day);
+  g.count++;remember(g,p.id);if(day&&g.days.size<2)g.days.add(day);
  }
  for(const p of rows){
   if(cancelled())return {collections:[],checked,cancelled:true,limited};
   checked++;
   if(!p.trashed){const day=dayKey(p.date),cell=placeCell(p.location);
    if(day){if(!days.has(day)){if(days.size<20000)days.set(day,{count:0,ids:[]});else limited=true}
-    const d=days.get(day);if(d){d.count++;if(d.ids.length<MAX_MEMBERS)d.ids.push(p.id)}
+    const d=days.get(day);if(d){d.count++;remember(d,p.id)}
     if(day.slice(5)===today.slice(5)&&day.slice(0,4)<today.slice(0,4))add('anniversary:'+day,'anniversary','On this day · '+day.slice(0,4),p,day);
     if(cell)add('trip:'+cell+':'+day.slice(0,7),'trip','Possible outing · '+day.slice(0,7),p,day);
    }
@@ -37,7 +38,7 @@ export async function suggestMemories(rows,{now=Date.now(),cancelled=()=>false,p
  const suggested=[...eventGroups,...[...groups.values()].filter(g=>g.kind==='anniversary'||g.count>=3&&(g.kind!=='people'&&g.kind!=='trip'||g.days.size>=2)).map(({days,...g})=>g)];
  const order=(a,b)=>b.count-a.count||a.key.localeCompare(b.key),collections=[];
  // Balance categories so high-volume folders cannot hide all other suggestions.
- for(const kind of ['anniversary','event','trip','place','people'])collections.push(...suggested.filter(g=>g.kind===kind).sort(order).slice(0,12));
+ for(const kind of ['anniversary','event','trip','place','people'])collections.push(...suggested.filter(g=>g.kind===kind&&g.ids.length>0).sort(order).slice(0,12));
  return {collections,checked,cancelled:false,limited,eligible:suggested.length};
 }
 export async function createMemoryAlbum(db,{revision,ids,name,albumId=crypto.randomUUID()}){
@@ -56,7 +57,7 @@ export function wireMemories({db,getRows,getRevision,refresh,openAlbum}){
  async function run(){const token=++epoch;revision=getRevision();running=true;list.replaceChildren();$('memoryCancel').disabled=false;
   try{const r=await suggestMemories(getRows(),{cancelled:()=>token!==epoch||revision!==getRevision(),progress:(n,total)=>{if(token===epoch)status.textContent=n+' / '+total+' checked'}});if(token!==epoch)return;if(r.cancelled){status.textContent='Library changed; refresh suggestions.';return}
    status.textContent=r.collections.length+' suggested collections'+(r.limited?' · discovery budget reached; some groups omitted':'');
-   for(const g of r.collections){const row=document.createElement('section'),title=document.createElement('strong'),meta=document.createElement('p'),button=document.createElement('button');row.className='memory-card';title.textContent=g.title;meta.textContent=g.kind+' · '+g.count+' media'+(g.count>g.ids.length?' · first '+g.ids.length+' available to save':'');button.textContent='Save as album';button.onclick=async()=>{if(running)return;const name=prompt('Name this album (save '+g.ids.length+' media references)',g.title);if(name===null)return;running=true;button.disabled=true;try{const saved=await createMemoryAlbum(db,{revision,ids:g.ids,name});await refresh();dialog.close();openAlbum(saved.album.id)}catch(e){status.textContent=e.message}finally{running=false;button.disabled=false}};row.append(title,meta,button);list.append(row)}
+   for(const g of r.collections){const row=document.createElement('section'),title=document.createElement('strong'),meta=document.createElement('p'),button=document.createElement('button');row.className='memory-card';title.textContent=g.title;meta.textContent=g.kind+' · '+g.count+' media'+(g.count>g.ids.length?' · '+g.ids.length+' available to save':'');button.textContent='Save as album';button.onclick=async()=>{if(running)return;const name=prompt('Name this album (save '+g.ids.length+' media references)',g.title.slice(0,120));if(name===null)return;running=true;button.disabled=true;try{const saved=await createMemoryAlbum(db,{revision,ids:g.ids,name});await refresh();dialog.close();openAlbum(saved.album.id)}catch(e){status.textContent=e.message}finally{running=false;button.disabled=false}};row.append(title,meta,button);list.append(row)}
   }catch(e){if(token===epoch)status.textContent=e.message}finally{if(token===epoch){running=false;$('memoryCancel').disabled=true}}
  }
  $('settingsMemories').onclick=()=>{$('settingsOverview').close();dialog.showModal();run()};
