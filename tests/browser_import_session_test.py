@@ -1,0 +1,9 @@
+from playwright.sync_api import sync_playwright
+with sync_playwright() as p:
+    b=p.chromium.launch()
+    page=b.new_page()
+    page.goto('http://127.0.0.1:8765');page.get_by_text('Local library ready.').wait_for()
+    result=page.evaluate("""async()=>{const {openLibrary,startImport,commitImportBatch,finishImport,all,get,readCatalog}=await import('./db.js');const {IMPORT_KEY}=await import('./import-session.js');const {sha256}=await import('./fingerprint.js');let db=await openLibrary();const items=[];for(let i=0;i<9;i++){const file=new File(['unique '+i],'photo'+i+'.png',{type:'image/png'});items.push({id:await sha256(file),file,source:{label:'Selected media',path:file.name},date:1,dateSource:'fixture',info:{kind:'photo'}})}await startImport(db,null,{token:'old',label:'Selected media',resume:false,now:1});await commitImportBatch(db,'old',items.slice(0,8));db.close();db=await openLibrary();const old=await get(db,'settings',IMPORT_KEY);if(old.added!==8||old.state!=='running')throw Error('durable checkpoint');await startImport(db,'old',{token:'resume',label:'Selected media',resume:true,now:2});let stale=false;try{await commitImportBatch(db,'old',[items[8]])}catch(e){stale=true}if(!stale||(await all(db,'photos')).length!==8)throw Error('stale writer');await commitImportBatch(db,'resume',items.slice(0,8));await commitImportBatch(db,'resume',[items[8]]);const done=await finishImport(db,'resume','finished');const rows=await all(db,'photos'),blobs=await all(db,'originals');db.close();return {added:done.added,duplicates:done.duplicates,previousAdded:done.previousAdded,attempt:done.attempt,photos:rows.length,originals:blobs.length,aliases:rows.every(x=>x.sources.length===1)}}""")
+    assert result=={'added':1,'duplicates':8,'previousAdded':8,'attempt':2,'photos':9,'originals':9,'aliases':True}
+    b.close()
+    print('PASS durable import checkpoint, resumed rehash deduplication and stale writer rejection')

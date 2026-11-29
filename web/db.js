@@ -1,3 +1,4 @@
+import {IMPORT_KEY,BATCH_FILES,BATCH_BYTES,beginSession,advanceSession,endSession} from './import-session.js';
 import {JOURNAL_KEY,appendChange,changesSince} from './catalog-journal.js';
 import {SMART_KEY,validateSmart,smartMutation} from './smart-collections.js';
 import {RULES_KEY,validateRules,confirmEntry} from './filing-rules.js';
@@ -139,4 +140,32 @@ export async function changeSmart(db,token,action,newToken){
   const record={token:newToken,rows:smartMutation(current?.rows||[],action)};
   store.put(record,SMART_KEY);await p;return record;
  }catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}
+}
+
+export async function startImport(db,expected,options){
+ const t=db.transaction('settings','readwrite'),p=done(t);
+ try{const store=t.objectStore('settings'),old=await req(store.get(IMPORT_KEY));if((old?.token??null)!==expected)throw Error('Import session changed; reopen Import');const record=beginSession(old,options);store.put(record,IMPORT_KEY);await p;return record}
+ catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}
+}
+export async function commitImportBatch(db,token,batch,failed=0){
+ if(!Array.isArray(batch)||batch.length>BATCH_FILES||batch.length>1&&batch.reduce((n,x)=>n+x.file.size,0)>BATCH_BYTES||!Number.isSafeInteger(failed)||failed<0||failed>BATCH_FILES)throw Error('Invalid import batch');
+ const t=db.transaction(['photos','originals','thumbs','settings'],'readwrite'),p=done(t);
+ try{
+  const settings=t.objectStore('settings'),session=await req(settings.get(IMPORT_KEY));
+  if(!session||session.token!==token||session.state!=='running')throw Error('Import session changed in another tab');
+  const store=t.objectStore('photos'),changed=[];let added=0,duplicates=0;
+  for(const {id,file,source,thumb,date,dateSource,info} of batch){
+   const old=await req(store.get(id));
+   if(old){const key=JSON.stringify(source);if(!old.sources.some(x=>JSON.stringify(x)===key)){old.sources.push(source);store.put(old);changed.push(id)}duplicates++;continue}
+   const photo={id,name:file.name,size:file.size,type:file.type,date,dateSource,imported:Date.now(),sources:[source],albums:[],primary:null,tags:[],favorite:false,trashed:false,kind:info?.kind==='video'?'video':'photo',durationMs:info?.durationMs??null,width:info?.width??null,height:info?.height??null};
+   store.add(photo);t.objectStore('originals').add(file,id);if(thumb)t.objectStore('thumbs').add(thumb,id);changed.push(id);added++;
+  }
+  const record=advanceSession(session,token,{added,duplicates,failed},Date.now());
+  settings.put(record,IMPORT_KEY);if(changed.length)await markCatalog(t,changed);await p;return record;
+ }catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}
+}
+export async function finishImport(db,token,state){
+ const t=db.transaction('settings','readwrite'),p=done(t);
+ try{const store=t.objectStore('settings'),old=await req(store.get(IMPORT_KEY)),record=endSession(old,token,state,Date.now());store.put(record,IMPORT_KEY);await p;return record}
+ catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}
 }

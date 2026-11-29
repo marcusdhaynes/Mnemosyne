@@ -296,3 +296,7 @@ Run 46229971000 web job 141243364895 passed 122 JS tests (15+4+103), 100k browse
 ## Round 69 — deferred cooperative search index warmup
 
 Earlier incremental candidate bd0e19b9, run 46231230611 web job 141247256015 passed 133 JS tests (15+4+114), 100k browser search, atomic catalog change feed, targeted refresh, bulk undo, purge and album invalidation. Latest v1 migration candidate 51f62ee5 still pending; no promotion of unverified migration. Implement deferred cooperative index warmup and exact fallback during construction, cancellation on metadata change, 8 ms target/512 work unit slice, schema 2 visible build metadata. Ten local checks passed; actual Chromium fixture authored. Full metadata startup and summary costs remain, no strict audit closure.
+
+## Round 70 — recoverable batched web imports
+
+Implemented bounded batch transaction (8 files / 32 MiB source blob references, large single allowed), atomic progress checkpoint, pause/resume UI, session fencing and exact rehash/dedup on reselect. 15 production logic checks passed; browser interrupted session fixture authored. Resume re-enumerates source, no persistent file cursor. Main unchanged, candidate extends deferred index. No strict closure or performance claim.
