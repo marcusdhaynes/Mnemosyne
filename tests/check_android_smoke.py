@@ -38,3 +38,38 @@ for s in ["sdkVersion:'23'", "minSdkVersion:'23'", "sdkVersion:'23'\nminSdkVersi
 for s in ['', "sdkVersion:'23'\nminSdkVersion:'24'", "minSdkVersion:'Q'", "targetSdkVersion:'36'"]:
     reject('missing or conflicting SDK field '+repr(s),lambda:minimum_sdk(s))
 assert inspect_badging(badging.replace('sdkVersion:', 'minSdkVersion:'),'0.4.8+30')['min_sdk']==23
+
+
+from android_smoke import visible_bounds, check_catalog
+import sqlite3
+xml = '<hierarchy><node package="app.iris.iris" enabled="true" text="" content-desc="Library tools" bounds="[10,20][90,60]"/></hierarchy>'
+assert visible_bounds(xml, 'Library tools') == (10,20,90,60)
+assert visible_bounds(xml.replace('enabled="true"', 'enabled="false"'), 'Library tools') is None
+assert visible_bounds(xml.replace('app.iris.iris','other.app'), 'Library tools') is None
+assert visible_bounds(xml, 'Library') is None
+assert visible_bounds(xml.replace('[90,60]','[10,20]'), 'Library tools') is None
+reject('ambiguous controls', lambda: visible_bounds(xml.replace('</hierarchy>', '<node package="app.iris.iris" enabled="true" text="Library tools" bounds="[100,20][190,60]"/></hierarchy>'), 'Library tools'))
+with tempfile.TemporaryDirectory() as tmp:
+    db = Path(tmp)/'catalog.db'
+    with sqlite3.connect(db) as c:
+        c.execute('CREATE TABLE albums(name TEXT)')
+        c.execute('INSERT INTO albums VALUES (?)', ('android first album',))
+    assert check_catalog(db, ['android first album']) == ['android first album']
+    reject('missing persisted album', lambda: check_catalog(db, ['android first album','android reopened album']))
+    with sqlite3.connect(db) as c:
+        c.execute('CREATE TABLE parent(id INTEGER PRIMARY KEY)')
+        c.execute('CREATE TABLE child(parent_id REFERENCES parent(id))')
+        c.execute('INSERT INTO child VALUES (123)')
+    reject('invalid foreign key', lambda: check_catalog(db, ['android first album']))
+print('PASS 9 additional accessibility and catalog fixtures')
+
+
+from android_smoke import album_edit_bounds
+dialog='<hierarchy><node package="app.iris.iris" enabled="true" text="Create" bounds="[10,10][30,30]"/><node package="app.iris.iris" enabled="true" text="Cancel" bounds="[30,10][50,30]"/><node package="app.iris.iris" enabled="true" class="android.widget.EditText" text="" bounds="[10,40][100,80]"/></hierarchy>'
+assert album_edit_bounds(dialog)==(10,40,100,80)
+assert album_edit_bounds(dialog,'android first album') is None
+assert album_edit_bounds(dialog.replace('text=""','text="android first album"'),'android first album')==(10,40,100,80)
+assert album_edit_bounds(dialog.replace('text="Create"','text="Other"')) is None
+assert album_edit_bounds(dialog.replace('android.widget.EditText','android.widget.TextView')) is None
+reject('ambiguous album editors',lambda:album_edit_bounds(dialog.replace('</hierarchy>','<node package="app.iris.iris" enabled="true" class="android.widget.EditText" bounds="[10,90][100,110]"/></hierarchy>')))
+print('PASS 6 album editor fixtures')

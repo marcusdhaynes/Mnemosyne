@@ -8,6 +8,8 @@ import re
 import subprocess
 import time
 import zipfile
+import sqlite3
+import xml.etree.ElementTree as ET
 
 PACKAGE = 'app.iris.iris'
 
@@ -53,10 +55,140 @@ def command(*args, timeout=60):
     return subprocess.run(list(map(str, args)), check=True, capture_output=True, text=True, timeout=timeout).stdout.strip()
 
 
+
+def visible_bounds(xml, label, package=PACKAGE):
+    """Require one exact enabled, visible accessibility match; never guess coordinates."""
+    nodes = ET.fromstring(xml).iter('node')
+    matches = set()
+    for node in nodes:
+        if node.get('package') != package or node.get('enabled') != 'true':
+            continue
+        if label not in (node.get('text'), node.get('content-desc')):
+            continue
+        bounds = re.fullmatch(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]', node.get('bounds', ''))
+        if bounds:
+            x1, y1, x2, y2 = map(int, bounds.groups())
+            if x2 > x1 and y2 > y1:
+                matches.add((x1, y1, x2, y2))
+    if len(matches) > 1:
+        raise ValueError('Ambiguous accessibility label: ' + label)
+    return next(iter(matches), None)
+
+
+def screenshot(adb, output, name):
+    with (output / (name + '.png')).open('wb') as f:
+        subprocess.run([*adb, 'exec-out', 'screencap', '-p'], stdout=f, check=True, timeout=30)
+
+
+def capture_tree(adb, output, name):
+    command(*adb, 'shell', 'uiautomator', 'dump', '/sdcard/mnemosyne-smoke.xml', timeout=30)
+    xml = command(*adb, 'shell', 'cat', '/sdcard/mnemosyne-smoke.xml')
+    (output / (name + '.xml')).write_text(xml, encoding='utf-8')
+    return xml
+
+
+def wait_label(adb, output, label, stage, seconds=45):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        xml = capture_tree(adb, output, stage)
+        bounds = visible_bounds(xml, label)
+        if bounds:
+            return bounds
+        time.sleep(.4)
+    raise RuntimeError('Missing visible accessibility label: ' + label)
+
+
+def tap_label(adb, output, label, stage):
+    x1, y1, x2, y2 = wait_label(adb, output, label, stage)
+    command(*adb, 'shell', 'input', 'tap', (x1+x2)//2, (y1+y2)//2)
+
+
+def album_edit_bounds(xml, expected=None):
+    """Flutter can expose the hint on a different node; match the focused edit."""
+    if visible_bounds(xml, 'Create') is None or visible_bounds(xml, 'Cancel') is None:
+        return None
+    matches = set()
+    for node in ET.fromstring(xml).iter('node'):
+        if node.get('package') != PACKAGE or node.get('enabled') != 'true':
+            continue
+        if node.get('class') != 'android.widget.EditText':
+            continue
+        if expected is not None and node.get('text') != expected:
+            continue
+        bounds = re.fullmatch(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]', node.get('bounds', ''))
+        if bounds:
+            x1,y1,x2,y2=map(int,bounds.groups())
+            if x2>x1 and y2>y1:
+                matches.add((x1,y1,x2,y2))
+    if len(matches)>1:
+        raise ValueError('Ambiguous album editor')
+    return next(iter(matches),None)
+
+
+def wait_edit(adb, output, stage, expected=None, seconds=45):
+    deadline=time.monotonic()+seconds
+    while time.monotonic()<deadline:
+        bounds=album_edit_bounds(capture_tree(adb,output,stage),expected)
+        if bounds:
+            return bounds
+        time.sleep(.4)
+    raise RuntimeError('Album editor or exact typed text unavailable')
+
+
+def create_album(adb, output, name, phase):
+    wait_label(adb, output, 'Library tools', f'{phase}-ready')
+    tap_label(adb, output, 'Library tools', f'{phase}-toolbar')
+    tap_label(adb, output, 'New album', f'{phase}-menu')
+    x1,y1,x2,y2=wait_edit(adb,output,f'{phase}-dialog')
+    command(*adb,'shell','input','tap',(x1+x2)//2,(y1+y2)//2)
+    command(*adb, 'shell', 'input', 'text', name.replace(' ', '%s'))
+    wait_edit(adb,output,f'{phase}-typed',expected=name)
+    screenshot(adb, output, f'{phase}-typed')
+    tap_label(adb, output, 'Create', f'{phase}-submit')
+    wait_label(adb, output, 'Library tools', f'{phase}-returned')
+    screenshot(adb, output, f'{phase}-returned')
+
+
+def check_catalog(path, expected):
+    # Only inspect a copied database, never write into the Android catalog.
+    with sqlite3.connect(path.as_uri() + '?mode=ro', uri=True) as db:
+        if db.execute('PRAGMA quick_check').fetchall() != [('ok',)]:
+            raise ValueError('Catalog quick_check failed')
+        if db.execute('PRAGMA foreign_key_check').fetchall():
+            raise ValueError('Catalog foreign key violation')
+        names = [row[0] for row in db.execute('SELECT name FROM albums ORDER BY name')]
+        if names != sorted(expected):
+            raise ValueError(f'Unexpected persisted albums: {names}')
+        return names
+
+
+def snapshot_catalog(adb, output, phase, expected):
+    # Root is restricted to the disposable emulator after stopping the app.
+    # Preserve SQLite WAL alongside the database if present.
+    if command(*adb, 'shell', 'id', '-u') != '0':
+        command(*adb, 'root')
+        command(*adb, 'wait-for-device', timeout=60)
+    if command(*adb, 'shell', 'id', '-u') != '0':
+        raise RuntimeError('Dedicated emulator does not support read-only catalog inspection')
+    pid = subprocess.run([*adb, 'shell', 'pidof', PACKAGE], capture_output=True, text=True, timeout=30)
+    if pid.stdout.strip() or pid.returncode not in (0, 1):
+        raise RuntimeError('Cannot establish stopped application')
+    root = '/data/user/0/' + PACKAGE + '/files/Iris/'
+    dest = output / f'catalog-{phase}'
+    dest.mkdir()
+    for filename in ('catalog.db', 'catalog.db-wal', 'catalog.db-shm'):
+        exists = command(*adb, 'shell', 'if', 'test', '-f', root + filename, ';', 'then', 'echo', 'yes', ';', 'fi')
+        if exists == 'yes':
+            command(*adb, 'pull', root + filename, dest / filename)
+        elif filename == 'catalog.db':
+            raise RuntimeError('Catalog database not found')
+    return check_catalog((dest / 'catalog.db').resolve(), expected)
+
+
 def run(qualified, output):
     output.mkdir(parents=True, exist_ok=True)
     m = json.loads((qualified / 'manifest.json').read_text())
-    if m['target'] != 'apk' or Path(m['artifact']).name != m['artifact']:
+    if m['target'] != 'apk' or Path(m['artifact']).name != m['artifact'] or any(m.get(key) != os.environ.get(env) for key, env in [('commit', 'GITHUB_SHA'), ('run_id', 'GITHUB_RUN_ID'), ('run_attempt', 'GITHUB_RUN_ATTEMPT')]):
         raise ValueError('Invalid APK package manifest')
     apk = qualified / m['artifact']
     with apk.open('rb') as f:
@@ -86,6 +218,7 @@ def run(qualified, output):
         command(*adb, 'install', apk, timeout=180)
         report['checks'].append('fresh_install')
         component = PACKAGE + '/' + info['activity']
+        names = []
         for n in (1, 2):
             command(*adb, 'logcat', '-c')
             started = time.monotonic()
@@ -98,6 +231,9 @@ def run(qualified, output):
             activity = command(*adb, 'shell', 'dumpsys', 'activity', 'activities')
             if not pid or not any(PACKAGE + '/' in line and ('mResumedActivity' in line or 'topResumedActivity' in line) for line in activity.splitlines()):
                 raise RuntimeError('Application not foregrounded')
+            name = 'android first album' if n == 1 else 'android reopened album'
+            create_album(adb, output, name, n)
+            names.append(name)
             crash = command(*adb, 'logcat', '-b', 'crash', '-d')
             (output / f'crash-{n}.txt').write_text(crash + '\n')
             if re.search(r'Process: ' + re.escape(PACKAGE) + r'(?:,|:|\s)', crash) or ('Fatal signal' in crash and PACKAGE in crash):
@@ -106,9 +242,16 @@ def run(qualified, output):
                 subprocess.run([*adb, 'exec-out', 'screencap', '-p'], stdout=f, check=True, timeout=30)
             report['checks'].append({'launch': n, 'am_start_ms': elapsed, 'pid': pid})
             command(*adb, 'shell', 'am', 'force-stop', PACKAGE)
-        report['checks'].append('relaunch_passed')
+            observed = snapshot_catalog(adb, output, n, names)
+            report['checks'].append({'phase': n, 'persisted_albums': observed, 'catalog_integrity': 'passed'})
+        report['checks'].append('relaunch_and_album_persistence_passed')
     except Exception as error:
         report['error'] = str(error)
+        try:
+            screenshot(adb, output, 'failure')
+            capture_tree(adb, output, 'failure')
+        except Exception as capture_error:
+            report['capture_error'] = str(capture_error)
         raise
     finally:
         (output / 'android-smoke.json').write_text(json.dumps(report, indent=2) + '\n')
