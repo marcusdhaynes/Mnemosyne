@@ -6,5 +6,6 @@ if(!['development','beta','stable'].includes(channel))throw Error('Invalid relea
 const version=JSON.parse(readFileSync('package.json','utf8')).version;
 writeFileSync('web/build-info.js','export const build = '+JSON.stringify({version,commit:sha,channel,schema:1})+';\n');
 const sw=readFileSync('web/sw.js','utf8');
-if(!sw.includes('iris-shell-v2-local-development'))throw Error('Missing shell cache stamp');
-writeFileSync('web/sw.js',sw.replace('iris-shell-v2-local-development','iris-shell-v2-'+sha));
+const marker=/iris-shell-v\d+-local-development/;
+if(!marker.test(sw))throw Error('Missing shell cache stamp');
+writeFileSync('web/sw.js',sw.replace(marker,m=>m.replace('local-development',sha)));

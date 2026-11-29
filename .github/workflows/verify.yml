@@ -264,7 +264,7 @@ jobs:
           overwrite: true
   deploy:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    needs: [qualify-release]
+    needs: [web]
     runs-on: ubuntu-latest
     permissions:
       contents: read
