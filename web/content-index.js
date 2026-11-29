@@ -33,10 +33,10 @@ export function wireContentIndex({db,getRows,getRevision,isBusy,browse}){
  async function tick(){
   if(!safe()||running){schedule();return}
   if(!navigator.locks){status.textContent='Automatic indexing requires browser Web Locks; manual scan remains available.';schedule(30000);return}
-  running=true;const token=epoch,revision=getRevision(),rows=getRows();
-  try{await navigator.locks.request('mnemosyne-visual-index-v1',{ifAvailable:true},async lock=>{if(!lock||!safe()||!await readAuto(db))return;await runAutoBatch({db,rows,revision,cancelled:()=>token!==epoch||!safe()||getRevision()!==revision})})}
+  running=true;let delay=5000;const token=epoch,revision=getRevision(),rows=getRows();
+  try{await navigator.locks.request('mnemosyne-visual-index-v1',{ifAvailable:true},async lock=>{if(!lock||!safe()||!await readAuto(db))return;const result=await runAutoBatch({db,rows,revision,cancelled:()=>token!==epoch||!safe()||getRevision()!==revision});if(!result.attempted)delay=60000})}
   catch(e){status.textContent='Index paused for this pass: '+e.message}
-  finally{running=false;schedule()}
+  finally{running=false;schedule(delay)}
  }
  toggle.onchange=async()=>{const wanted=toggle.checked;epoch++;try{await writeAuto(db,wanted);enabled=wanted;schedule(0);await show()}catch(e){toggle.checked=enabled;status.textContent=e.message}};
  $('contentIndexRefresh').onclick=()=>show().catch(e=>status.textContent=e.message);
