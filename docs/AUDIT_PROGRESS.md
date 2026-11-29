@@ -312,3 +312,7 @@ Round 71 candidate dbb35d04 run 46235740887 all web/native/qualification passed,
 ## Round 73 — structured visual duplicate groups
 
 Round 72 candidate 5942d3fb run 46238202987 web/native/qualification passed, 187 JS tests (15+4+168), resized/recompressed image matching and original preservation. Fast-forward main to tested revision. Round 71 deployment passed (46238019170). New candidate adds scoped complete-link grouping, aspect ratio safeguard, cooperative cancellable scan, stable review keys and persistent reviewed status. 17 local checks passed including worst-case 499,500 comparisons; actual browser UI/restart test authored. No strict all-target closure claim.
+
+## Round 74 — scalable indexed visual grouping
+
+Round 73 run 46241644359 web/native/qualification passed, 204 JS tests, actual group review, compact layout and original preservation. Main fast-forward to e453a726; Round 72 deployment passed. New candidate exact BK representative search, signature reuse, 100k indexed limit and 8m work cap, bounded group selector. 14 local checks passed: {"passed":14,"elapsed":721,"groups":1000,"indexed":100000,"work":1009269,"comparisons":0}. Browser fixture authored, pending. No strict audit closure claim.

@@ -1,4 +1,5 @@
-import {buildGroups,groupKey,GROUP_REVIEW_KEY} from './visual-groups.js';
+import {buildIndexedGroups,groupPage,GROUP_PAGE_SIZE} from './indexed-visual-groups.js';
+import {groupKey,GROUP_REVIEW_KEY} from './visual-groups.js';
 import {extractVisual,eligible,similarPhotos,validFingerprint,SCAN_LIMIT} from './visual-fingerprint.js';
 import {extractImageMetadata} from './image-metadata.js';
 import {IMPORT_KEY,BATCH_FILES,mustFlush,resumable} from './import-session.js';
@@ -232,10 +233,15 @@ function renderGroupMembers(){
  },{});
 }
 function renderGroupChoices(keep=0){
- $('groupSelect').replaceChildren(...groupResults.map((g,i)=>option(String(i),'Group '+(i+1)+' · '+g.members.length+' photos'+(groupReviewed.has(g.key)?' · Reviewed':''))));
- if(groupResults.length){$('groupSelect').value=String(Math.min(keep,groupResults.length-1));renderGroupMembers()}else $('groupReview').hidden=true;
+ const page=groupPage(groupResults,keep);
+ $('groupSelect').replaceChildren(...page.items.map((g,i)=>option(String(page.start+i),'Group '+(page.start+i+1)+' · '+g.members.length+' photos'+(groupReviewed.has(g.key)?' · Reviewed':''))));
+ $('groupPageNav').hidden=groupResults.length<=GROUP_PAGE_SIZE;$('groupPagePrev').disabled=!page.previous;$('groupPageNext').disabled=!page.next;
+ $('groupPageLabel').textContent=(page.start+1)+'–'+Math.min(page.start+GROUP_PAGE_SIZE,groupResults.length)+' / '+groupResults.length;
+ if(groupResults.length){$('groupSelect').value=String(page.selected);renderGroupMembers()}else $('groupReview').hidden=true;
 }
 $('groupSelect').onchange=renderGroupMembers;
+$('groupPagePrev').onclick=()=>renderGroupChoices(groupPage(groupResults,Number($('groupSelect').value)).start-GROUP_PAGE_SIZE);
+$('groupPageNext').onclick=()=>renderGroupChoices(groupPage(groupResults,Number($('groupSelect').value)).start+GROUP_PAGE_SIZE);
 $('openVisualGroups').onclick=()=>{
  if(busy)return;
  $('duplicatesOverview').close();groupResults=[];groupRevision=null;$('groupReview').hidden=true;$('groupStatus').textContent='Select sensitivity, then scan the current collection. Unindexed photos will be reported separately.';groupButtons(false);present('visualGroupsDialog');
@@ -249,23 +255,23 @@ $('runGroups').onclick=async()=>{
  try{
   await reload();
   const revision=catalogToken,threshold=Number($('groupThreshold').value),rows=libraryView.result(photos,albums,view,$('search').value.trim(),$('sort').value);
-  const work=buildGroups(rows,threshold);
+  const work=buildIndexedGroups(rows,threshold);
   let result;
   while(!run.cancel){
    const start=performance.now();let state,units=0;
    do{state=work.next();units++}while(!state.done&&units<256&&performance.now()-start<8);
    if(state.done){result=state.value;break}
    $('groupProgress').value=state.value.total?100*state.value.processed/state.value.total:0;
-   $('groupStatus').textContent=state.value.processed+' / '+state.value.total+' indexed photos · '+state.value.comparisons+' comparisons';
+   $('groupStatus').textContent=state.value.processed+' / '+state.value.total+' indexed photos · '+state.value.work.toLocaleString()+' work units';
    await new Promise(r=>setTimeout(r,0));
   }
   if(run.cancel){$('groupStatus').textContent='Scan cancelled. No changes made.';return}
   if(!result)throw Error('Group scan did not finish');
   const records=[];
-  for(const members of result.groups){if(run.cancel)break;records.push({key:await groupKey(members,threshold),members})}
+  for(let i=0;i<result.groups.length&&!run.cancel;i+=16){const members=result.groups.slice(i,i+16);records.push(...await Promise.all(members.map(async group=>({key:await groupKey(group,threshold),members:group}))));$('groupStatus').textContent='Preparing review groups '+records.length+' / '+result.groups.length;await new Promise(r=>setTimeout(r,0))}
   if(run.cancel){$('groupStatus').textContent='Scan cancelled. No changes made.';return}
   const latest=await readCatalog(db,revision);
-  if(latest.token!==revision||latest.smart?.token!==undefined&&latest.smart.token!==smartRecord.token)throw Error('Catalog changed during scan; run again.');
+  if(latest.token!==revision||(latest.smart?.token??null)!==smartRecord.token)throw Error('Catalog changed during scan; run again.');
   groupReviewed=new Set(await get(db,'settings',GROUP_REVIEW_KEY)||[]);groupResults=records;groupRevision=revision;
   $('groupStatus').textContent=records.length+' groups · '+result.indexed+' indexed · '+result.pending+' awaiting indexing · '+result.excluded+' unsupported or low detail';
   renderGroupChoices();
@@ -361,7 +367,7 @@ function paginateList(list,reset=false){
   const controls=node('div','list-pager');const previous=navButton('‹ Previous',()=>{state.index--;paginateList(list)}),next=navButton('Next ›',()=>{state.index++;paginateList(list)}),label=node('span','','');controls.append(previous,label,next);list.after(controls);state={index:0,controls,previous,next,label};listPages.set(list,state);
  }
  const height=window.visualViewport?.height||innerHeight;
- const limit=list.id==='groupMembers'?Math.max(1,Math.min(5,Math.floor((height-440)/46))):list.id==='membership'?Math.max(1,Math.min(5,Math.floor((height-490)/32))):Math.max(1,Math.min(10,Math.floor((height-300)/46)));
+ const limit=list.id==='groupMembers'?Math.max(1,Math.min(5,Math.floor((height-490)/46))):list.id==='membership'?Math.max(1,Math.min(5,Math.floor((height-490)/32))):Math.max(1,Math.min(10,Math.floor((height-300)/46)));
  if(reset)state.index=0;
  const pages=Math.max(1,Math.ceil(rows.length/limit));state.index=Math.max(0,Math.min(pages-1,state.index));
  if(virtual)list.replaceChildren(...rows.slice(state.index*limit,(state.index+1)*limit).map(virtual.make));else rows.forEach((row,i)=>row.hidden=i<state.index*limit||i>=(state.index+1)*limit);
