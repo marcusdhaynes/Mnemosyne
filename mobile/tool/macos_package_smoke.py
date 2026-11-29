@@ -146,13 +146,16 @@ def run(qualified, output, helper, commit, run_id, attempt, version):
                         report['checks'].append({'phase':phase,'launch_and_catalog_ms':round((time.monotonic()-started)*1000)})
                         time.sleep(1.5)
                         screen(output,f'{phase}-before-input')
-                        command(driver,'new',process.pid)
+                        (output/f'{phase}-before-input.ax.txt').write_text(command(driver,'tree',process.pid,timeout=90))
+                        command(driver,'new',process.pid,timeout=90)
                         time.sleep(.8)
                         screen(output,f'{phase}-dialog')
-                        command(driver,'type',process.pid,album)
+                        (output/f'{phase}-dialog.ax.txt').write_text(command(driver,'tree',process.pid,timeout=90))
+                        command(driver,'type',process.pid,album,timeout=90)
                         time.sleep(.3)
                         screen(output,f'{phase}-typed')
-                        command(driver,'submit',process.pid)
+                        (output/f'{phase}-typed.ax.txt').write_text(command(driver,'tree',process.pid,timeout=90))
+                        command(driver,'submit',process.pid,timeout=90)
                         time.sleep(.5)
                         screen(output,f'{phase}-submitted')
                         expected.append(album)
@@ -169,6 +172,11 @@ def run(qualified, output, helper, commit, run_id, attempt, version):
                         report['checks'].append({'phase':phase,'normal_exit_and_integrity':'passed'})
             finally:
                 if process is not None and process.poll() is None:
+                    try:
+                        (output/'last-accessibility-tree.txt').write_text(command(driver,'tree',process.pid,timeout=90))
+                        screen(output,'last-live-window')
+                    except Exception as capture:
+                        report['last_live_capture_error']=str(capture)
                     process.terminate()
                     try:
                         process.wait(timeout=5)
