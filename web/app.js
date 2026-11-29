@@ -1,3 +1,4 @@
+import {wireMemories} from './memory-collections.js';
 import {wireRelated} from './related-media.js';
 import {AdvancedIndex,recentSearches} from './advanced-index.js';
 import {wireAdvanced,compileFilter} from './advanced-search.js';
@@ -693,3 +694,5 @@ wireStorage(db,async(file,photo)=>{
 wireAdvanced(db,{photos:()=>photos,albums:()=>albums,index:advancedIndex,recentSearches,apply:(filter,name)=>{advancedFilter=filter;advancedMatch=compileFilter(filter);advancedTitle=name||'Advanced search';libraryView.cache.clear();$('search').value='';switchView('advanced',false)}});
 
 wireRelated({db,getAnchor:()=>current,getRows:()=>photos,getEvents:()=>eventRecord.rows,getRevision:()=>catalogToken,openPhoto,closeDetail});
+
+wireMemories({db,getRows:()=>photos,getRevision:()=>catalogToken,refresh:()=>reload(true),openAlbum:id=>{$('search').value='';switchView('album:'+id,false)}});
