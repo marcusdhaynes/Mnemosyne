@@ -15,13 +15,14 @@ with sync_playwright() as p:
  page.locator('[data-view=all]').click()
  assert page.locator('#settingsOverview').is_hidden()
  def fit():
-  assert page.evaluate('document.documentElement.scrollHeight <= innerHeight && document.documentElement.scrollWidth <= innerWidth')
+  page.wait_for_function('document.documentElement.scrollHeight <= innerHeight && document.documentElement.scrollWidth <= innerWidth && document.querySelector(".app-shell").getBoundingClientRect().bottom <= innerHeight+1')
+  assert page.evaluate('document.documentElement.scrollHeight <= innerHeight && document.documentElement.scrollWidth <= innerWidth'),page.evaluate('({viewport:[innerWidth,innerHeight],document:[document.documentElement.scrollWidth,document.documentElement.scrollHeight]})')
   assert page.locator('.app-shell').evaluate('(e)=>e.getBoundingClientRect().bottom <= innerHeight+1')
  for width,height in [(390,844),(360,640),(768,1024),(1280,720),(1440,900)]:
   page.set_viewport_size({'width':width,'height':height});fit()
   page.locator('#navSettings').click();assert page.locator('#settingsOverview').evaluate('(e)=>e.scrollHeight <= e.clientHeight+1');page.locator('#settingsOverview [data-close]').click()
  page.set_viewport_size({'width':1440,'height':900})
- assert page.locator('.inspector').is_visible()
+ page.locator('.inspector').wait_for(state='visible')
  assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
  page.set_viewport_size({'width':390,'height':844})
 
