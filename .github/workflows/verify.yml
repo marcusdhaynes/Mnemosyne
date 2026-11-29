@@ -100,6 +100,7 @@ jobs:
           python tests/browser_storage_management_test.py
           python tests/browser_advanced_search_test.py
           python tests/browser_advanced_index_test.py
+          python tests/browser_related_media_test.py
   native:
     timeout-minutes: 95
     strategy:
