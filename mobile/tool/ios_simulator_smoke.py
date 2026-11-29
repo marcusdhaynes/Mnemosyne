@@ -69,6 +69,27 @@ def verify_catalog(container, expected):
     return names
 
 
+def catalog_identity(container, expected):
+    """Compare durable album identities, not replaceable simulator path UUIDs."""
+    verify_catalog(container, expected)
+    found=[p for p in container.rglob('catalog.db') if p.parent.name=='Iris']
+    if len(found)!=1:
+        raise ValueError('Expected one simulator catalog')
+    with sqlite3.connect(found[0].resolve().as_uri()+'?mode=ro',uri=True,timeout=3) as db:
+        rows=db.execute('SELECT id,name FROM albums ORDER BY id').fetchall()
+        if len(rows)!=len(expected) or any(not row[0] for row in rows):
+            raise ValueError('Invalid persistent album identities')
+        return {'albums':[list(row) for row in rows],
+                'schema':db.execute('PRAGMA user_version').fetchone()[0]}
+
+
+def require_catalog_identity(container, expected, baseline):
+    actual=catalog_identity(container,expected)
+    if actual!=baseline:
+        raise ValueError('Persistent catalog identities or schema changed')
+    return actual
+
+
 def logged(args, path, timeout):
     with path.open('w',encoding='utf-8') as log:
         subprocess.run([str(a) for a in args],stdout=log,stderr=subprocess.STDOUT,
@@ -125,12 +146,16 @@ def run(output, qualified, version, commit):
             command('xcrun','simctl','io',udid,'screenshot',output/'integration-finished.png')
             command('xcrun','simctl','terminate',udid,bid)
             names=['ios first album','ios second album']
-            report['checks'].append({'persisted_after_test':verify_catalog(container,names)})
+            baseline=catalog_identity(container,names)
+            report['checks'].append({'persisted_after_test':verify_catalog(container,names),'catalog_identity':baseline})
             # Install normal app over the test build, preserving its sandbox.
             command('xcrun','simctl','install',udid,normal,timeout=120)
             after=Path(command('xcrun','simctl','get_app_container',udid,bid,'data'))
-            if after.resolve()!=container.resolve():
-                raise RuntimeError('App data container unexpectedly changed')
+            # Simulator install can rotate the container directory UUID. The
+            # app identity, exact existing album IDs and schema must survive;
+            # no catalog is copied, reconstructed or written by this test.
+            report['container_relocated']=after.resolve()!=container.resolve()
+            report['checks'].append({'after_normal_install':require_catalog_identity(after,names,baseline)})
             launched=command('xcrun','simctl','launch',udid,bid)
             match=re.fullmatch(re.escape(bid)+r':\s*(\d+)',launched)
             if not match:
@@ -139,7 +164,8 @@ def run(output, qualified, version, commit):
             os.kill(int(match[1]),0)
             command('xcrun','simctl','io',udid,'screenshot',output/'normal-relaunch.png')
             command('xcrun','simctl','terminate',udid,bid)
-            report['checks'].append({'normal_relaunch_and_integrity':verify_catalog(after,names)})
+            final=Path(command('xcrun','simctl','get_app_container',udid,bid,'data'))
+            report['checks'].append({'normal_relaunch_and_integrity':require_catalog_identity(final,names,baseline)})
     except Exception as error:
         report['error']=str(error)
         if udid:

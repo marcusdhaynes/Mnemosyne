@@ -36,3 +36,32 @@ with tempfile.TemporaryDirectory() as tmp:
         c.execute('INSERT INTO child VALUES (123)')
     reject(lambda:verify_catalog(root,['ios first album','ios second album']))
 print('PASS 9 simulator selection, identity, persistence and integrity fixtures')
+
+
+from ios_simulator_smoke import catalog_identity, require_catalog_identity
+import shutil
+with tempfile.TemporaryDirectory() as tmp:
+    first=Path(tmp)/'first'
+    (first/'Iris').mkdir(parents=True)
+    db=first/'Iris/catalog.db'
+    with sqlite3.connect(db) as c:
+        c.execute('CREATE TABLE albums(id TEXT PRIMARY KEY,name TEXT)')
+        c.executemany('INSERT INTO albums VALUES (?,?)',[('id1','ios first album'),('id2','ios second album')])
+        c.execute('PRAGMA user_version=12')
+    names=['ios first album','ios second album']
+    baseline=catalog_identity(first,names)
+    moved=Path(tmp)/'new-container-uuid'
+    shutil.copytree(first,moved)
+    assert require_catalog_identity(moved,names,baseline)==baseline
+    with sqlite3.connect(moved/'Iris/catalog.db') as c:
+        c.execute("UPDATE albums SET id='new-id' WHERE id='id1'")
+    reject(lambda:require_catalog_identity(moved,names,baseline))
+    with sqlite3.connect(moved/'Iris/catalog.db') as c:
+        c.execute("UPDATE albums SET id='id1' WHERE id='new-id'")
+        c.execute('PRAGMA user_version=13')
+    reject(lambda:require_catalog_identity(moved,names,baseline))
+    with sqlite3.connect(moved/'Iris/catalog.db') as c:
+        c.execute('PRAGMA user_version=12')
+        c.execute("DELETE FROM albums WHERE id='id2'")
+    reject(lambda:require_catalog_identity(moved,names,baseline))
+print('PASS: relocated container, changed album ID, changed schema, missing album')
