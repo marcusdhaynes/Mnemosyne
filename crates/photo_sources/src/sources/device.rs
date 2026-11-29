@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use crate::error::Result;
 use crate::file::{source_id_for, Enumeration, SourceKind};
 use crate::formats::FormatResolver;
-use crate::sources::{walk_enumeration, SourceAdapter};
+use crate::sources::{walk_enumeration, ExportRegion, SourceAdapter};
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct DiscoveredDevice {
@@ -84,6 +84,7 @@ pub struct RemovableDeviceAdapter {
     label: String,
     device_kind: String,
     layout_hint: String,
+    export_regions: Vec<ExportRegion>,
 }
 
 impl RemovableDeviceAdapter {
@@ -96,7 +97,14 @@ impl RemovableDeviceAdapter {
             label,
             device_kind: hint.device_kind,
             layout_hint: hint.layout_hint,
+            export_regions: Vec::new(),
         }
+    }
+
+    /// Label the parts of this device that are exports (for example a copied `Takeout/`).
+    pub fn with_export_regions(mut self, regions: Vec<ExportRegion>) -> Self {
+        self.export_regions = regions;
+        self
     }
 }
 
@@ -120,6 +128,7 @@ impl SourceAdapter for RemovableDeviceAdapter {
             self.label.clone(),
             Some(self.device_kind.clone()),
             Some(self.layout_hint.clone()),
+            &self.export_regions,
             resolver,
         )
     }

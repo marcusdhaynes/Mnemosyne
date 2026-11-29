@@ -99,6 +99,10 @@ pub struct Enumeration {
     pub export_kind: Option<ExportKind>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub device_kind: Option<String>,
+    /// Exports found inside a mixed folder (for example its `Takeout/` subfolder).
+    /// Files inside a region carry that region's `export_kind`; others carry none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub export_regions: Vec<crate::sources::export::ExportRegion>,
     pub files: Vec<SourceFile>,
     pub media_count: usize,
     pub sidecar_count: usize,

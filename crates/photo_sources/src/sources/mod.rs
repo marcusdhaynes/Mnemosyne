@@ -18,7 +18,10 @@ pub use device::{
     discover_all_devices, discover_devices, discover_everything, DeviceDiscovery, DiscoveredDevice,
     RemovableDeviceAdapter,
 };
-pub use export::{detect_export_kind, unpack_export, ExportAdapter, UnpackReport};
+pub use export::{
+    analyze_exports, detect_export_kind, detect_export_regions, unpack_export, ExportAdapter,
+    ExportRegion, UnpackReport,
+};
 pub use local::LocalFolderAdapter;
 pub use wpd::{is_wpd_path, PortableDeviceInfo, WpdAdapter, WpdUri};
 
@@ -54,13 +57,15 @@ pub fn open_path(path: impl AsRef<Path>) -> Result<Box<dyn SourceAdapter>> {
             "expected a folder, a mounted device, or a .zip export".into(),
         ));
     }
-    if let Some(kind) = detect_export_kind(path) {
+    let (whole, regions) = analyze_exports(path);
+    if let Some(kind) = whole {
         return Ok(Box::new(ExportAdapter::from_folder(path, kind)));
     }
+    // A mixed folder: label only the parts that are exports.
     if device::looks_like_device(path) {
-        return Ok(Box::new(RemovableDeviceAdapter::new(path)));
+        return Ok(Box::new(RemovableDeviceAdapter::new(path).with_export_regions(regions)));
     }
-    Ok(Box::new(LocalFolderAdapter::new(path)))
+    Ok(Box::new(LocalFolderAdapter::new(path).with_export_regions(regions)))
 }
 
 pub fn enumerate_path(
@@ -82,8 +87,11 @@ pub(crate) fn walk_enumeration(
     label: String,
     device_kind: Option<String>,
     layout_hint: Option<String>,
+    regions: &[ExportRegion],
     resolver: &dyn FormatResolver,
 ) -> Result<Enumeration> {
+    let region_roots: Vec<(PathBuf, ExportKind)> =
+        regions.iter().map(|r| (root.join(&r.rel), r.kind)).collect();
     let mut media = Vec::new();
     let mut sidecars = Vec::new();
     let mut skipped_other = 0u64;
@@ -98,9 +106,21 @@ pub(crate) fn walk_enumeration(
         if !entry.file_type().is_file() {
             continue;
         }
-        match file::from_path(entry.path(), &source_id, source_kind, export_kind, root) {
+        // The deepest region containing this file decides its export kind.
+        let file_kind = region_roots
+            .iter()
+            .filter(|(r, _)| entry.path().starts_with(r))
+            .max_by_key(|(r, _)| r.components().count())
+            .map(|(_, k)| *k)
+            .or(export_kind);
+        match file::from_path(entry.path(), &source_id, source_kind, file_kind, root) {
             Ok(None) => skipped_other += 1,
-            Ok(Some((Role::Media, rec))) => media.push(rec),
+            Ok(Some((Role::Media, mut rec))) => {
+                if file_kind != export_kind {
+                    rec.layout_hint = file_kind.map(|k| k.as_str().to_string());
+                }
+                media.push(rec)
+            }
             Ok(Some((Role::Sidecar, rec))) => sidecars.push(rec),
             Ok(Some((Role::Other, _))) => skipped_other += 1,
             Err(_) => skipped_other += 1,
@@ -119,6 +139,10 @@ pub(crate) fn walk_enumeration(
         skipped_other,
         resolver,
     )
+    .map(|mut e| {
+        e.export_regions = regions.to_vec();
+        e
+    })
 }
 
 /// Attach sidecar paths, apply the layout hint, and run the format hook.
@@ -165,6 +189,7 @@ pub(crate) fn assemble_enumeration(
         label,
         export_kind,
         device_kind,
+        export_regions: Vec::new(),
         files,
         media_count,
         sidecar_count,

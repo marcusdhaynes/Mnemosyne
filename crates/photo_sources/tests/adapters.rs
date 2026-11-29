@@ -199,3 +199,63 @@ fn unused_path_guard() {
     // keep PathBuf import used if rustc complains otherwise
     let _ = PathBuf::from(".");
 }
+
+#[test]
+fn mixed_folder_labels_only_the_takeout_subtree() {
+    use photo_sources::ExportKind;
+    let root = common::temp_dir("mixed");
+    write_tree(&root, "Takeout/Google Photos/Photos from 2024/IMG_1.jpg", b"t1");
+    write_tree(
+        &root,
+        "Takeout/Google Photos/Photos from 2024/IMG_1.jpg.supplemental-metadata.json",
+        common::TAKEOUT_JSON.as_bytes(),
+    );
+    write_tree(&root, "DCIM/Camera/IMG_2.jpg", b"cam");
+    write_tree(&root, "Vacation/IMG_3.jpg", b"trip");
+    write_tree(&root, "Vacation/IMG_3.jpg.json", b"{}");
+    write_tree(&root, "ig/your_instagram_activity/media/posts/202401/IMG_ig.jpg", b"ig");
+    write_tree(&root, "ig/your_instagram_activity/media/posts_1.json", common::INSTAGRAM_POSTS.as_bytes());
+
+    // Not one export as a whole any more.
+    assert_eq!(detect_export_kind(&root), None);
+    let regions = sources::detect_export_regions(&root);
+    assert_eq!(regions.len(), 2, "{regions:?}");
+    let (_, spelled) = sources::analyze_exports(&root);
+    assert!(spelled.iter().any(|r| r.rel == PathBuf::from("Takeout") && r.kind == ExportKind::Takeout), "{spelled:?}");
+    assert!(spelled.iter().any(|r| r.rel == PathBuf::from("ig") && r.kind == ExportKind::Instagram), "{spelled:?}");
+
+    let listing = enumerate_path(&root, &PassThroughResolver).unwrap();
+    assert_eq!(listing.export_kind, None);
+    assert_eq!(listing.export_regions.len(), 2);
+    let kind_of = |name: &str| listing.files.iter().find(|f| f.name == name).unwrap().export_kind;
+    assert_eq!(kind_of("IMG_1.jpg"), Some(ExportKind::Takeout));
+    assert_eq!(kind_of("IMG_ig.jpg"), Some(ExportKind::Instagram));
+    assert_eq!(kind_of("IMG_2.jpg"), None);
+    // A loose `.jpg.json` next to ordinary photos is not a Takeout signal by itself.
+    assert_eq!(kind_of("IMG_3.jpg"), None);
+    let t1 = listing.files.iter().find(|f| f.name == "IMG_1.jpg").unwrap();
+    assert_eq!(t1.layout_hint.as_deref(), Some("takeout"));
+    assert_eq!(t1.sidecar_paths.len(), 1);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn takeout_needs_real_signals() {
+    use photo_sources::ExportKind;
+    let root = common::temp_dir("takeout-signals");
+    // A folder someone named "Takeout" with plain photos is not a Google Takeout.
+    write_tree(&root, "plain/Takeout/IMG_1.jpg", b"a");
+    write_tree(&root, "plain/Memories/IMG_2.jpg", b"b");
+    assert_eq!(detect_export_kind(&root.join("plain")), None);
+    assert!(sources::detect_export_regions(&root.join("plain")).is_empty());
+    // A "Google Photos" folder only counts with Takeout sidecars or album metadata.
+    write_tree(&root, "gp/Google Photos/IMG_1.jpg", b"a");
+    assert_eq!(detect_export_kind(&root.join("gp")), None);
+    write_tree(&root, "gp/Google Photos/IMG_1.jpg.supplemental-metada.json", b"{}");
+    assert_eq!(detect_export_kind(&root.join("gp")), Some(ExportKind::Takeout));
+    // Extracted photo folders with only supplemental-metadata sidecars are Takeout too.
+    write_tree(&root, "loose/Photos from 2019/IMG_9.jpg", b"a");
+    write_tree(&root, "loose/Photos from 2019/IMG_9.jpg.supplemental-metadata.json", b"{}");
+    assert_eq!(detect_export_kind(&root.join("loose")), Some(ExportKind::Takeout));
+    let _ = fs::remove_dir_all(&root);
+}
