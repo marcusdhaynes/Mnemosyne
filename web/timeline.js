@@ -17,7 +17,7 @@ export function monthBounds(month){
 }
 export function monthGrid(photos,month){
  const {start,end,days}=monthBounds(month),counts=Array(days).fill(0);
- for(const p of photos)if(!p.trashed&&p.date>=start&&p.date<end)counts[Math.floor((p.date-start)/DAY)]++;
+ for(const p of photos)if(!p.trashed&&!p.archived&&p.date>=start&&p.date<end)counts[Math.floor((p.date-start)/DAY)]++;
  return {offset:new Date(start).getUTCDay(),counts,total:counts.reduce((a,b)=>a+b,0)};
 }
 export function validateEvents(rows){
@@ -47,7 +47,7 @@ export function dateMatches(p,view,query,albums,events){
 }
 export function suggestEvents(photos,month){
  const {start,end}=monthBounds(month),days=new Map();
- for(const p of photos)if(!p.trashed&&p.date>=start&&p.date<end){const k=dayKey(p.date);days.set(k,(days.get(k)||0)+1)}
+ for(const p of photos)if(!p.trashed&&!p.archived&&p.date>=start&&p.date<end){const k=dayKey(p.date);days.set(k,(days.get(k)||0)+1)}
  const out=[];let group=null;
  for(const [day,count] of [...days].sort((a,b)=>a[0].localeCompare(b[0]))){
   if(group&&dayTime(day)-dayTime(group.through)<=DAY){group.through=day;group.count+=count}

@@ -328,3 +328,7 @@ Round 75 candidate 5f4cb0d run 46249381298 web passed, 235 JS tests and continuo
 ## Round 77 — people-group intersections
 
 Round 76 candidate 3ea234db run 46249853797 web passed 251 JS tests and timeline/calendar/edited trip/persistence/backup acceptance; main fast-forward to verified web revision, native/deploy pending. Added exact person labels, persistent people groups, ALL/ANY dynamic views, preview, revision-safe editing and archive portability. 17 local checks passed, browser acceptance authored. No automatic facial recognition or strict audit closure claim.
+
+## Round 78 — media classification
+
+People-group candidate 9dce013e still awaiting CI at inspection. Added star ratings, named colors, archive, separate filtered collections, single and bulk editing, classification-aware undo with legacy undo compatibility, archive portability. 19 local tests executed. Browser acceptance pending. Archive is not security; private encrypted collection design remains open. No strict all-platform audit closure.

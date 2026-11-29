@@ -17,7 +17,7 @@ export function validateRules(rows,known,allowMissing=false){
  });
 }
 export function matchesRule(p,r){
- if(!r.enabled||p.trashed)return false;
+ if(!r.enabled||p.trashed||p.archived)return false;
  const m=lower(r.match);
  switch(r.field){
  case 'name':return lower(p.name).includes(m);
