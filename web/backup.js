@@ -1,3 +1,4 @@
+import {validatePresets} from './advanced-search.js';
 import {validatePeopleGroups} from './people-groups.js';
 import {validateEvents} from './timeline.js';
 import {visualMetadata} from './visual-fingerprint.js';
@@ -16,6 +17,7 @@ const fail=msg=>{throw Error(msg)};
 export function validateManifest(m,payloadBytes){
  if(!m||m.format!==1||!list(m.albums,MAX_ROWS)||!list(m.entries,MAX_ROWS)||!integer(payloadBytes)||payloadBytes>MAX_BACKUP)fail('Unsupported or oversized backup');
  const ids=new Set(validateAlbums(m.albums).keys()),media=new Set();
+ if(m.advancedPresets!==undefined)validatePresets(m.advancedPresets);
  if(m.peopleGroups!==undefined)validatePeopleGroups(m.peopleGroups);
  if(m.events!==undefined)validateEvents(m.events);
  if(m.smartCollections!==undefined)validateSmart(m.smartCollections);
@@ -39,6 +41,7 @@ function cleanPhoto(p){
 }
 export async function encodeBackup(snapshot,progress=()=>{}){
  const manifest={format:1,albums:snapshot.albums.map(a=>({id:a.id,name:a.name,...(a.parentId?{parentId:a.parentId}:{})})),entries:[]};
+ if(snapshot.advancedPresets?.length)manifest.advancedPresets=validatePresets(snapshot.advancedPresets);
  if(snapshot.peopleGroups?.length)manifest.peopleGroups=validatePeopleGroups(snapshot.peopleGroups);
  if(snapshot.events?.length)manifest.events=validateEvents(snapshot.events);
  if(snapshot.smartCollections?.length)manifest.smartCollections=validateSmart(snapshot.smartCollections);
@@ -77,5 +80,5 @@ export async function decodeBackup(file,progress=()=>{}){
   if(e.thumbBytes){thumb=file.slice(offset,offset+e.thumbBytes,e.thumbType);offset+=e.thumbBytes;if(await sha256(thumb)!==e.thumbSha)fail('Thumbnail checksum mismatch: '+p.name)}
   items.push({photo:p,original,thumb});progress(items.length,manifest.entries.length);
  }
- return {...(manifest.peopleGroups?.length?{peopleGroups:validatePeopleGroups(manifest.peopleGroups)}:{}),...(manifest.events?.length?{events:validateEvents(manifest.events)}:{}),...(manifest.smartCollections?.length?{smartCollections:validateSmart(manifest.smartCollections)}:{}),albums:manifest.albums.map(a=>({id:a.id,name:a.name,...(a.parentId?{parentId:a.parentId}:{})})),items};
+ return {...(manifest.advancedPresets?.length?{advancedPresets:validatePresets(manifest.advancedPresets)}:{}),...(manifest.peopleGroups?.length?{peopleGroups:validatePeopleGroups(manifest.peopleGroups)}:{}),...(manifest.events?.length?{events:validateEvents(manifest.events)}:{}),...(manifest.smartCollections?.length?{smartCollections:validateSmart(manifest.smartCollections)}:{}),albums:manifest.albums.map(a=>({id:a.id,name:a.name,...(a.parentId?{parentId:a.parentId}:{})})),items};
 }
