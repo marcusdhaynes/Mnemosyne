@@ -17,3 +17,7 @@ Downloaded diagnostic artifact 15286597297 from run 46202451781. Actual AAPT2 va
 ## Round 55 — same-run split installation and upgrade candidate
 
 Previous ABI workflow 46216794755 passed all archive and signature checks; measured universal 177530956 bytes, ARM32 54447487, ARM64 70431225, x86_64 76685974. New qualification adds exact same-run hash/provenance validation, native x86_64 API 35 emulator, genuine album creation on universal APK, in-place higher-code x86_64 split upgrade, read-only database integrity and exact album preservation, second album creation, explicit universal downgrade rejection without override, and isolated fresh split installation with a new album. Reuses the actual passing main Android interaction driver. The candidate is not a release; no ARM hardware, cross-run signing compatibility, or stable upgrade policy established. Main unchanged; new runtime checks pending.
+
+## Round 59 — emulator command path correction
+
+Run 46220492982 job 141213830393 compiled and qualified the APKs, booted the x86_64 emulator, but failed before installation because android-emulator-runner executed each script line in a separate shell. The `cd mobile` did not persist to the Python command. Use a single repository-root-relative command for the driver and every input/output path. No runtime checks relaxed. Split installation remains unverified until the corrected run passes.
