@@ -1,3 +1,4 @@
+import {VAULT_KEY,createVault,unlockVault,encryptMedia,decryptMedia,mediaInfo,serializeVault,readVaultBackup,verifyVault,validateVault} from './private-vault.js';
 import {COLORS,classification} from './classification.js';
 import {personKey,validatePeopleGroups,matchesPeople} from './people-groups.js';
 import {dayKey,dayTime,monthBounds,monthGrid,validateEvents,dateMatches,suggestEvents} from './timeline.js';
@@ -17,7 +18,7 @@ import {RULES_KEY,validateRules,previewRules} from './filing-rules.js';
 import {MAX_BULK,UNDO_KEY} from './bulk-organize.js';
 import {orderedAlbums,albumPath} from './album-tree.js';
 import {encodeBackup,decodeBackup} from './backup.js';
-import {openLibrary,all,get,put,ingest,edit,addMembership,purge,backupSnapshot,restoreEmptyLibrary,changeAlbum,bulkOrganize,undoBulk,saveFilingRules,applyFilingRules,changeSmart,readCatalog,startImport,commitImportBatch,finishImport,setGroupReviewed,startVisualIndex,commitVisualIndex,stopVisualIndex,changeEvent,changePeopleGroup} from './db.js';import {isPhoto,sha256,photoMatches,choosePrimary,searchText} from './fingerprint.js';
+import {openLibrary,all,get,put,ingest,edit,addMembership,purge,backupSnapshot,restoreEmptyLibrary,changeAlbum,bulkOrganize,undoBulk,saveFilingRules,applyFilingRules,changeSmart,readCatalog,startImport,commitImportBatch,finishImport,setGroupReviewed,startVisualIndex,commitVisualIndex,stopVisualIndex,changeEvent,changePeopleGroup,savePrivateVault} from './db.js';import {isPhoto,sha256,photoMatches,choosePrimary,searchText} from './fingerprint.js';
 const $=id=>document.getElementById(id),db=await openLibrary().catch(e=>{document.getElementById('status').textContent=e.message;document.getElementById('emptyTitle').textContent=e.message;throw e});let photos=[],albums=new Map(),view='all',home=true,pageIndex=0,pageCapacity=6,selected=new Set(),current=null,previewUrl=null,urls=[],generation=0,busy=false,cancel=false,folderHandle=null,searchTimer=null,observer=null,reloadRevision=0,catalogToken=null,undoRecord=null,visibleRows=[],smartRecord={token:null,rows:[]},smartMap=new Map(),eventRecord={token:null,rows:[]},eventMap=new Map(),peopleRecord={token:null,rows:[]},peopleMap=new Map();const matchesCurrent=(p,v,q,a)=>v.startsWith('person:')||v.startsWith('people:')?matchesPeople(p,v,q,a,peopleMap):v.startsWith('date:')||v.startsWith('event:')?dateMatches(p,v,q,a,eventMap):collectionMatches(p,v,q,a,smartMap);const viewName=()=>labels[view]||(view.startsWith('rating:')?(view.slice(7)==='0'?'Unrated':view.slice(7)+'-star media'):null)||(view.startsWith('color:')?'Color: '+view.slice(6):null)||(view.startsWith('person:')?view.slice(7):null)||(view.startsWith('people:')?peopleMap.get(view.slice(7))?.name:null)||(view.startsWith('date:')?view.slice(5):null)||(view.startsWith('event:')?eventMap.get(view.slice(6))?.name:null)||smartMap.get(view.slice(6))?.name||albums.get(view.slice(6))?.name||'Media';const libraryView=new IndexedLibraryView(matchesCurrent,searchText,{schedule:task=>{if(typeof requestIdleCallback==='function')requestIdleCallback(task,{timeout:100});else setTimeout(task,0)}}),previewQueue=new PreviewQueue(4);const say=s=>$('status').textContent=s;const size=n=>n<1024?n+' B':n<1048576?(n/1024).toFixed(1)+' KB':n<1073741824?(n/1048576).toFixed(1)+' MB':(n/1073741824).toFixed(2)+' GB';const labels={all:'All media',images:'Photos',videos:'Videos',shorts:'Shorts (≤3 min)','long-videos':'Long videos','unknown-duration':'Unknown duration',favorites:'Favorites',unfiled:'Unfiled',trash:'Trash',archive:'Archive'};const worker=typeof Worker!=='undefined'?new Worker('./hash-worker.js',{type:'module'}):null;
 function hash(f){if(!worker)return sha256(f);return new Promise((resolve,reject)=>{worker.onmessage=e=>e.data.error?reject(Error(e.data.error)):resolve(e.data.id);worker.onerror=e=>reject(Error(e.message));worker.postMessage(f)})}
 async function thumbnail(f){let img;try{img=await createImageBitmap(f,{resizeWidth:320,resizeQuality:'low'});const c=document.createElement('canvas');const k=Math.min(1,320/Math.max(img.width,img.height));c.width=Math.max(1,Math.round(img.width*k));c.height=Math.max(1,Math.round(img.height*k));c.getContext('2d').drawImage(img,0,0,c.width,c.height);return await new Promise(r=>c.toBlob(r,'image/webp',.75))}catch{return null}finally{img?.close()}}
@@ -684,6 +685,114 @@ $('saveClassification').onclick=async()=>{
   const n=await bulkOrganize(db,[classificationId],{type:'classify',value},crypto.randomUUID());
   $('classificationEditor').close();await reload();say(n?'Classification saved. Undo is available.':'No changes needed.');
  }catch(e){$('classificationError').textContent=e.message}finally{busy=false;$('saveClassification').disabled=$('cancelClassification').disabled=false;selection()}
+};
+
+
+let vaultRecord=null,vaultKey=null,vaultGeneration=0,vaultTimer=null,vaultBusy=false,vaultNames=[];
+function vaultStatus(msg){$('vaultStatus').textContent=msg}
+function touchVault(){clearTimeout(vaultTimer);if(vaultKey)vaultTimer=setTimeout(()=>lockVault('Locked after 2 minutes of inactivity.'),120000)}
+function vaultControls(){
+ const unlocked=!!vaultKey;
+ $('vaultLocked').hidden=unlocked;$('vaultUnlocked').hidden=!unlocked;
+ $('vaultConfirmLabel').hidden=!!vaultRecord;$('vaultUnlock').textContent=vaultRecord?'Unlock':'Create vault';
+ $('vaultRestore').hidden=!!vaultRecord;
+ for(const id of ['vaultUnlock','vaultRestore','vaultImport','vaultExport'])$(id).disabled=vaultBusy;
+}
+function lockVault(message='Vault locked.'){
+ vaultGeneration++;vaultKey=null;vaultNames=[];clearTimeout(vaultTimer);
+ $('vaultPassword').value='';$('vaultConfirm').value='';$('vaultFiles').value='';$('vaultBackupFile').value='';
+ $('vaultList').replaceChildren();setVirtualList($('vaultList'),[],()=>node('span','',''),{});
+ $('vaultCapacity').textContent='';vaultStatus(message);vaultControls();
+}
+async function renderVault(g){
+ const record=vaultRecord,key=vaultKey;if(!key||g!==vaultGeneration)return;
+ const names=[];
+ for(const item of record.vault.items){
+  const meta=await mediaInfo(record.vault,key,item);
+  if(g!==vaultGeneration||!vaultKey)return;
+  names.push({item,meta});
+ }
+ vaultNames=names;
+ const usage=validateVault(record.vault);
+ $('vaultCapacity').textContent=usage.items+' encrypted media · '+(usage.cipherBytes/1048576).toFixed(1)+' / 32 MiB';
+ setVirtualList($('vaultList'),names.length?names:[null],entry=>{
+  if(!entry)return node('p','','No private media yet.');
+  const row=node('div','album-tree-row'),download=navButton(entry.meta.name,()=>downloadVaultEntry(entry.item.id));
+  download.setAttribute('aria-label','Download private '+entry.meta.name);
+  const remove=navButton('Remove',()=>removeVaultEntry(entry.item.id));remove.setAttribute('aria-label','Remove private '+entry.meta.name);
+  row.append(download,remove);return row;
+ },{});vaultControls();touchVault();
+}
+async function vaultWork(fn){
+ if(vaultBusy)return;vaultBusy=true;vaultControls();const g=vaultGeneration;
+ try{await fn(g)}catch(e){if(g===vaultGeneration)vaultStatus(e.message)}
+ finally{vaultBusy=false;vaultControls()}
+}
+function stillUnlocked(g){return g===vaultGeneration&&!!vaultKey&&$('vaultDialog').open}
+$('settingsVault').onclick=async()=>{
+ if(busy||vaultBusy)return;
+ $('settingsOverview').close();lockVault('');present('vaultDialog');
+ const g=vaultGeneration;
+ await vaultWork(async()=>{const r=await get(db,'settings',VAULT_KEY);if(g!==vaultGeneration)return;vaultRecord=r||null;vaultControls();vaultStatus(r?'Enter your password.':'Create a password of at least 12 characters. No password recovery.');});
+};
+$('vaultUnlock').onclick=()=>vaultWork(async g=>{
+ const password=$('vaultPassword').value,confirmation=$('vaultConfirm').value;
+ $('vaultPassword').value='';$('vaultConfirm').value='';
+ const old=await get(db,'settings',VAULT_KEY);if(g!==vaultGeneration)return;
+ if(old){const key=await unlockVault(old.vault,password);if(g!==vaultGeneration)return;vaultRecord=old;vaultKey=key}
+ else{
+  if(password!==confirmation)throw Error('Passwords do not match');
+  const {vault,key}=await createVault(password);if(g!==vaultGeneration)return;
+  const record=await savePrivateVault(db,null,vault,crypto.randomUUID());if(g!==vaultGeneration)return;vaultRecord=record;vaultKey=key;
+ }
+ vaultStatus('Vault unlocked. Locks on close, tab switch or 2 minutes of inactivity.');
+ try{await renderVault(g)}catch(e){lockVault('Vault verification failed: '+e.message)}
+});
+$('vaultLock').onclick=()=>lockVault();
+$('vaultClose').onclick=()=>{lockVault();$('vaultDialog').close()};
+$('vaultDialog').addEventListener('close',()=>lockVault());
+$('vaultDialog').addEventListener('cancel',()=>lockVault());
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&$('vaultDialog').open)lockVault('Locked when leaving the tab.')});
+window.addEventListener('pagehide',()=>lockVault());
+for(const event of ['pointerdown','keydown'])$('vaultDialog').addEventListener(event,touchVault);
+$('vaultImport').onclick=()=>{if(vaultKey&&!vaultBusy)$('vaultFiles').click()};
+$('vaultFiles').onchange=()=>{const file=$('vaultFiles').files[0];$('vaultFiles').value='';if(!file)return;vaultWork(async g=>{
+ if(!stillUnlocked(g))return;const old=vaultRecord,key=vaultKey;
+ const item=await encryptMedia(old.vault,key,file);if(!stillUnlocked(g))return;
+ const record=await savePrivateVault(db,old.token,{...old.vault,items:[...old.vault.items,item]},crypto.randomUUID());
+ if(!stillUnlocked(g))return;vaultRecord=record;await renderVault(g);vaultStatus('Encrypted media saved. Source file unchanged.');
+})};
+async function downloadVaultEntry(id){
+ await vaultWork(async g=>{
+  if(!stillUnlocked(g))return;const old=vaultRecord,item=old.vault.items.find(x=>x.id===id);if(!item)return;
+  if(!confirm('Download a decrypted copy? The downloaded file is not protected by the vault.'))return;
+  const {meta,blob}=await decryptMedia(old.vault,vaultKey,item);if(!stillUnlocked(g))return;
+  // Explicit plaintext export only. Revoke immediately after initiating download.
+  const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=meta.name;a.click();setTimeout(()=>URL.revokeObjectURL(url),0);touchVault();
+ });
+}
+async function removeVaultEntry(id){
+ await vaultWork(async g=>{
+  if(!stillUnlocked(g)||!confirm('Remove this encrypted copy? Source files are not changed.'))return;
+  const old=vaultRecord,record=await savePrivateVault(db,old.token,{...old.vault,items:old.vault.items.filter(x=>x.id!==id)},crypto.randomUUID());
+  if(!stillUnlocked(g))return;vaultRecord=record;await renderVault(g);vaultStatus('Encrypted copy removed.');
+ });
+}
+$('vaultExport').onclick=()=>vaultWork(async g=>{
+ if(!stillUnlocked(g))return;
+ const blob=new Blob([serializeVault(vaultRecord.vault)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');
+ a.href=url;a.download='mnemosyne-private.mnvault';a.click();setTimeout(()=>URL.revokeObjectURL(url),0);touchVault();vaultStatus('Encrypted backup exported. Keep the password separately.');
+});
+$('vaultRestore').onclick=()=>{if(!vaultRecord&&!vaultBusy)$('vaultBackupFile').click()};
+$('vaultBackupFile').onchange=()=>{const file=$('vaultBackupFile').files[0];$('vaultBackupFile').value='';if(!file)return;
+ vaultWork(async g=>{
+  if(vaultRecord)throw Error('Restore requires an empty private vault');
+  const password=$('vaultPassword').value;$('vaultPassword').value='';$('vaultConfirm').value='';
+  const vault=await readVaultBackup(file),key=await unlockVault(vault,password);await verifyVault(vault,key);
+  if(g!==vaultGeneration||!$('vaultDialog').open)return;
+  const record=await savePrivateVault(db,null,vault,crypto.randomUUID());if(g!==vaultGeneration)return;
+  vaultRecord=record;vaultKey=key;await renderVault(g);vaultStatus('Encrypted backup restored and authenticated.');
+ });
 };
 
 document.getElementById('buildInfo').textContent='v0.3.2 · '+(await import('./build-info.js')).build.commit.slice(0,12)+' · schema '+db.version+' · '+(await import('./build-info.js')).build.channel;

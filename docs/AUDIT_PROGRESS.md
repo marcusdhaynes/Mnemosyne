@@ -332,3 +332,7 @@ Round 76 candidate 3ea234db run 46249853797 web passed 251 JS tests and timeline
 ## Round 78 — media classification
 
 People-group candidate 9dce013e still awaiting CI at inspection. Added star ratings, named colors, archive, separate filtered collections, single and bulk editing, classification-aware undo with legacy undo compatibility, archive portability. 19 local tests executed. Browser acceptance pending. Archive is not security; private encrypted collection design remains open. No strict all-platform audit closure.
+
+## Round 79 — encrypted private media vault
+
+Round 78 web failed only at compact dashboard count visibility (2 items correct but hidden); native jobs all passed. Round 77 main web/deploy passed, Android interaction failed. Fixed classification test to assert hidden count and tile exclusion. Added separate encrypted direct-import vault, authenticated encryption, password unlocking, inactivity/visibility lock, encrypted archive and empty-destination verified restore. 14 crypto tests and Chromium acceptance authored, execution pending. No public migration, security review or native parity claim; strict audit closure unchanged.

@@ -7,7 +7,8 @@ with sync_playwright() as p:
     page.reload();page.get_by_text('Local library ready.').wait_for()
     page.get_by_role('button',name='Open photo2.png',exact=True).click()
     page.locator('#classifyPhoto').click();page.locator('#classRating').select_option('5');page.locator('#classColor').select_option('purple');page.locator('#classArchived').check();page.locator('#saveClassification').click()
-    page.locator('#count').get_by_text('2 items',exact=True).wait_for()
+    page.locator('#count').get_by_text('2 items',exact=True).wait_for(state='attached')
+    assert page.get_by_role('button',name='Open photo2.png',exact=True).count()==0
     page.locator('#smartQuick').click();page.locator('#openClassification').click();page.get_by_role('button',name='Archive · 1',exact=True).click()
     page.locator('#count').get_by_text('1 item',exact=True).wait_for()
     page.locator('#selectMatches').click();page.locator('#bulkAlbum').click();page.locator('#bulkAction').select_option('unarchive');page.locator('#bulkSave').click()

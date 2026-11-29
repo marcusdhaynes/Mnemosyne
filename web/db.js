@@ -1,3 +1,4 @@
+import {VAULT_KEY,validateVault} from './private-vault.js';
 import {classification} from './classification.js';
 import {PEOPLE_KEY,validatePeopleGroups,peopleMutation} from './people-groups.js';
 import {EVENT_KEY,validateEvents,eventMutation} from './timeline.js';
@@ -227,5 +228,15 @@ export async function changePeopleGroup(db,expected,action,token){
  try{const store=t.objectStore('settings'),old=await req(store.get(PEOPLE_KEY));
   if((old?.token??null)!==expected)throw Error('People groups changed in another window; reopen People');
   const next={token,rows:peopleMutation(old?.rows||[],action)};store.put(next,PEOPLE_KEY);await p;return next;
+ }catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}
+}
+
+export async function savePrivateVault(db,expected,vault,token){
+ validateVault(vault);
+ const t=db.transaction('settings','readwrite'),p=done(t);
+ try{
+  const store=t.objectStore('settings'),old=await req(store.get(VAULT_KEY));
+  if((old?.token??null)!==expected)throw Error('Private vault changed in another tab; lock and reopen');
+  const record={token,vault};store.put(record,VAULT_KEY);await p;return record;
  }catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}
 }
