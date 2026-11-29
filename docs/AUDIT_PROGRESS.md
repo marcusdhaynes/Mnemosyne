@@ -284,3 +284,7 @@ Combined candidate 507de79d9b4e76420eff570777da595dfc3fef2c, run 46225662872, we
 ## Round 66 — dynamic smart albums and saved searches, audit 07.04
 
 Main 507de79d workflow 46228505377 web and deploy succeeded; iOS job failed and Android still running at inspection. Implemented up to 50 dynamic smart definitions, current-search save, live membership after catalog edits, non-destructive deletion, revision-safe settings and verified archive format extension. 21 production-logic fixtures executed successfully; browser acceptance authored, not executed. Candidate extends Round 65, still unverified at inspection. No strict audit closure or native release claim.
+
+## Round 67 — indexed browser search and bounded overview lists
+
+Implemented production trigram index and revision-cached summaries, bounded virtualized paginated album/people/duplicate lists. 14 local production logic checks against 100k synthetic metadata records passed. {"passed":14,"buildMs":553,"warmMs":0,"stats":{"records":100000,"postings":2383459,"terms":1168,"overflow":0,"candidates":100,"verified":100,"builds":1},"warmStats":{"records":100000,"postings":2383459,"terms":1168,"overflow":0,"candidates":300,"verified":1,"builds":1}}. Browser 100k fixture authored, pending; no strict 08.01/12.02 closure (persistent DB index, incremental edits and real hardware benchmarks remain open). Candidate extends Round 66. Main unchanged.

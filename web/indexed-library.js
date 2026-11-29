@@ -1,0 +1,56 @@
+// In-memory substring index, bounded in postings, vocabulary and cached text.
+// A budget overflow is always searched by exact fallback, never silently omitted.
+export class IndexedLibraryView {
+ constructor(matches,text,{maxPostings=3000000,maxTerms=200000,maxText=16000000,maxRowText=4096,maxRowTerms=512}={}){
+  this.matches=matches;this.text=text;this.budget={maxPostings,maxTerms,maxText,maxRowText,maxRowTerms};this.clear();
+ }
+ clear(){this.rows=null;this.albums=null;this.postings=new Map();this.texts=[];this.overflow=[];this.cache=new Map();this.stats={records:0,postings:0,terms:0,overflow:0,candidates:0,verified:0,builds:0};}
+ ensure(rows,albums){
+  if(this.rows===rows&&this.albums===albums)return;
+  this.clear();this.rows=rows;this.albums=albums;let chars=0,links=0;
+  const {maxPostings,maxTerms,maxText,maxRowText,maxRowTerms}=this.budget;
+  for(let i=0;i<rows.length;i++){
+   const t=this.text(rows[i],albums);
+   if(t.length>maxRowText||chars+t.length>maxText){this.overflow.push(i);continue}
+   this.texts[i]=t;chars+=t.length;
+   const grams=new Set();for(let k=0;k+2<t.length&&grams.size<=maxRowTerms;k++)grams.add(t.slice(k,k+3));
+   let added=0;for(const g of grams)if(!this.postings.has(g))added++;
+   if(grams.size>maxRowTerms||links+grams.size>maxPostings||this.postings.size+added>maxTerms){this.overflow.push(i);continue}
+   for(const g of grams){let list=this.postings.get(g);if(!list){list=[];this.postings.set(g,list)}list.push(i);links++}
+  }
+  for(const [g,list] of this.postings)this.postings.set(g,Uint32Array.from(list));
+  this.stats={records:rows.length,postings:links,terms:this.postings.size,overflow:this.overflow.length,candidates:0,verified:0,builds:1};
+ }
+ result(rows,albums,view,query,sort='new'){
+  this.ensure(rows,albums);
+  const q=query.toLocaleLowerCase(),key=JSON.stringify([view,q,sort]);
+  if(this.cache.has(key)){const cached=this.cache.get(key);this.cache.delete(key);this.cache.set(key,cached);return cached}
+  let candidates=null;
+  if(q.length>=3){
+   for(let i=0;i+2<q.length;i++){
+    const list=this.postings.get(q.slice(i,i+3));
+    if(!list){candidates=[];break}
+    if(candidates===null||list.length<candidates.length)candidates=list;
+   }
+  }
+  const result=[];let verified=0,seen=0;
+  const test=i=>{
+   seen++;
+   if(q&&!(this.texts[i]??this.text(rows[i],albums)).includes(q))return;
+   verified++;
+   if(this.matches(rows[i],view,'',albums))result.push(rows[i]);
+  };
+  if(candidates===null){for(let i=0;i<rows.length;i++)test(i)}
+  else{for(const i of candidates)test(i);for(const i of this.overflow)test(i)}
+  result.sort((a,b)=>((sort==='name'?a.name.localeCompare(b.name):sort==='old'?a.date-b.date:b.date-a.date)||a.id.localeCompare(b.id)));
+  this.stats.candidates=seen;this.stats.verified=verified;
+  this.cache.set(key,result);if(this.cache.size>4)this.cache.delete(this.cache.keys().next().value);
+  return result;
+ }
+ page(rows,albums,view,query,sort,index=0,limit=120){
+  if(!Number.isSafeInteger(limit)||limit<1||limit>120)throw RangeError('Invalid page size');
+  const result=this.result(rows,albums,view,query,sort),total=result.length,pages=Math.max(1,Math.ceil(total/limit));
+  index=Math.max(0,Math.min(pages-1,Number.isSafeInteger(index)?index:0));
+  return {rows:result.slice(index*limit,(index+1)*limit),total,pages,index};
+ }
+}
