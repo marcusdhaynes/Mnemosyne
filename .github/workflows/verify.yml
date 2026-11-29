@@ -94,6 +94,7 @@ jobs:
           python tests/browser_timeline_test.py
           python tests/browser_people_groups_test.py
           python tests/browser_library_integrity_test.py
+          python tests/browser_library_recovery_test.py
   native:
     timeout-minutes: 95
     strategy:
