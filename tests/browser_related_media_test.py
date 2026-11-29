@@ -10,7 +10,7 @@ with sync_playwright() as p:
     assert 'Shared.jpg' in page.locator('#relatedResults').inner_text()
     assert 'Unrelated.jpg' not in page.locator('#relatedResults').inner_text()
     page.locator('#relatedResults button').first.click()
-    assert page.locator('#photoTitle').inner_text()=='Shared.jpg'
+    page.locator('#photoTitle').get_by_text('Shared.jpg',exact=True).wait_for()
     page.locator('#findRelated').click();page.locator('#relatedClose').click()
-    assert page.locator('#photoTitle').inner_text()=='Shared.jpg'
+    page.locator('#photoTitle').get_by_text('Shared.jpg',exact=True).wait_for()
     b.close();print('PASS related media exact people, explanations, navigation and return')
