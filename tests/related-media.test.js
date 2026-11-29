@@ -1,0 +1,15 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {kilometers,prepareAnchor,relatedScore,discoverRelated} from '../web/related-media.js';
+const fp={version:1,hash:'0'.repeat(32),mean:[100,100,100],contrast:50};
+const a={id:'a',kind:'photo',date:Date.UTC(2025,0,1),dateSource:'EXIF capture (timezone unknown)',tags:['person:Ann','trip'],albums:['one'],location:{latitude:0,longitude:179.999},visualFingerprint:fp};
+const b={...a,id:'b'};
+test('identical evidence ranked with all explanations',()=>{const r=relatedScore(prepareAnchor(a,[{from:'2025-01-01',through:'2025-01-02',name:'Trip'}]),b);assert.equal(new Set(r.reasons.map(x=>x.kind)).size,6)});
+test('exclude self and trash',()=>{assert.equal(relatedScore(prepareAnchor(a),a),null);assert.equal(relatedScore(prepareAnchor(a),{...b,trashed:true}),null)});
+test('people exact not substring',()=>{assert.equal(relatedScore(prepareAnchor(a),{...b,tags:['person:Anna']},'people'),null)});
+test('visual color guard and video exclusion',()=>{assert.equal(relatedScore(prepareAnchor(a),{...b,kind:'video'},'visual'),null);assert.equal(relatedScore(prepareAnchor(a),{...b,visualFingerprint:{...fp,mean:[250,250,250]}},'visual'),null)});
+test('GPS antimeridian and invalid coordinates',()=>{assert.ok(kilometers(a.location,{latitude:0,longitude:-179.999})<1);assert.equal(kilometers(a.location,{latitude:91,longitude:0}),Infinity)});
+test('timestamp provenance affects ranking',()=>{const strong=relatedScore(prepareAnchor(a),b,'time'),weak=relatedScore(prepareAnchor(a),{...b,dateSource:'import'},'time');assert.ok(strong.score>weak.score)});
+test('event range exclusive next day',()=>{const p=prepareAnchor(a,[{from:'2025-01-01',through:'2025-01-01',name:'Day'}]);assert.ok(relatedScore(p,b,'event'));assert.equal(relatedScore(p,{...b,date:a.date+86400000},'event'),null)});
+test('bounded deterministic ranking',async()=>{const rows=Array.from({length:300},(_,i)=>({...b,id:String(i).padStart(4,'0')}));const r=await discoverRelated(a,rows,{limit:5,yieldTask:async()=>{}});assert.equal(r.total,300);assert.deepEqual(r.matches.map(x=>x.photo.id),['0000','0001','0002','0003','0004'])});
+test('cancel scan between chunks',async()=>{let stop=false;const r=await discoverRelated(a,Array.from({length:1000},(_,i)=>({...b,id:String(i)})),{cancelled:()=>stop,yieldTask:async()=>{stop=true}});assert.equal(r.checked,256);assert.equal(r.cancelled,true)});
