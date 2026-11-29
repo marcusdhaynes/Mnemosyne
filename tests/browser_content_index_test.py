@@ -13,6 +13,7 @@ with sync_playwright() as p:
     page.reload();page.get_by_text('Local library ready.').wait_for()
     page.locator('#navSettings').click();page.locator('#settingsContent').click()
     expect(page.locator('#contentAuto')).to_be_checked()
+    page.locator('#contentIndexRefresh').click()
     expect(page.locator('#contentIndexStatus')).to_contain_text('2 analyzed · 0 pending')
     page.locator('#contentAuto').uncheck()
     page.locator('#contentBrowseLabel').select_option('bright');page.locator('#contentBrowse').click()
