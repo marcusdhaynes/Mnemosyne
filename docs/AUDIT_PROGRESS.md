@@ -308,3 +308,7 @@ Main b14c9ba deployment run 46232125740 web/deploy passed. Recoverable import ca
 ## Round 72 — visual duplicate review
 
 Round 71 candidate dbb35d04 run 46235740887 all web/native/qualification passed, 173 JS tests (15+4+154), durable import recovery and imported EXIF browser fixtures passed; fast-forward main to tested revision, deployment pending. New candidate adds versioned visual fingerprint, explicit low-detail/unsupported exclusion, 50-item backfill, threshold-based selected-photo review, verified archive preservation. Fourteen local logic checks passed; browser actual resized/recompressed fixture authored, pending. No full audit closure or automatic deletion.
+
+## Round 73 — structured visual duplicate groups
+
+Round 72 candidate 5942d3fb run 46238202987 web/native/qualification passed, 187 JS tests (15+4+168), resized/recompressed image matching and original preservation. Fast-forward main to tested revision. Round 71 deployment passed (46238019170). New candidate adds scoped complete-link grouping, aspect ratio safeguard, cooperative cancellable scan, stable review keys and persistent reviewed status. 17 local checks passed including worst-case 499,500 comparisons; actual browser UI/restart test authored. No strict all-target closure claim.

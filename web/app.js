@@ -1,3 +1,4 @@
+import {buildGroups,groupKey,GROUP_REVIEW_KEY} from './visual-groups.js';
 import {extractVisual,eligible,similarPhotos,validFingerprint,SCAN_LIMIT} from './visual-fingerprint.js';
 import {extractImageMetadata} from './image-metadata.js';
 import {IMPORT_KEY,BATCH_FILES,mustFlush,resumable} from './import-session.js';
@@ -11,7 +12,7 @@ import {RULES_KEY,validateRules,previewRules} from './filing-rules.js';
 import {MAX_BULK,UNDO_KEY} from './bulk-organize.js';
 import {orderedAlbums,albumPath} from './album-tree.js';
 import {encodeBackup,decodeBackup} from './backup.js';
-import {openLibrary,all,get,put,ingest,edit,addMembership,purge,backupSnapshot,restoreEmptyLibrary,changeAlbum,bulkOrganize,undoBulk,saveFilingRules,applyFilingRules,changeSmart,readCatalog,startImport,commitImportBatch,finishImport} from './db.js';import {isPhoto,sha256,photoMatches,choosePrimary,searchText} from './fingerprint.js';
+import {openLibrary,all,get,put,ingest,edit,addMembership,purge,backupSnapshot,restoreEmptyLibrary,changeAlbum,bulkOrganize,undoBulk,saveFilingRules,applyFilingRules,changeSmart,readCatalog,startImport,commitImportBatch,finishImport,setGroupReviewed} from './db.js';import {isPhoto,sha256,photoMatches,choosePrimary,searchText} from './fingerprint.js';
 const $=id=>document.getElementById(id),db=await openLibrary().catch(e=>{document.getElementById('status').textContent=e.message;document.getElementById('emptyTitle').textContent=e.message;throw e});let photos=[],albums=new Map(),view='all',home=true,pageIndex=0,pageCapacity=6,selected=new Set(),current=null,previewUrl=null,urls=[],generation=0,busy=false,cancel=false,folderHandle=null,searchTimer=null,observer=null,reloadRevision=0,catalogToken=null,undoRecord=null,visibleRows=[],smartRecord={token:null,rows:[]},smartMap=new Map();const matchesCurrent=(p,v,q,a)=>collectionMatches(p,v,q,a,smartMap);const viewName=()=>labels[view]||smartMap.get(view.slice(6))?.name||albums.get(view.slice(6))?.name||'Media';const libraryView=new IndexedLibraryView(matchesCurrent,searchText,{schedule:task=>{if(typeof requestIdleCallback==='function')requestIdleCallback(task,{timeout:100});else setTimeout(task,0)}}),previewQueue=new PreviewQueue(4);const say=s=>$('status').textContent=s;const size=n=>n<1024?n+' B':n<1048576?(n/1024).toFixed(1)+' KB':n<1073741824?(n/1048576).toFixed(1)+' MB':(n/1073741824).toFixed(2)+' GB';const labels={all:'All media',images:'Photos',videos:'Videos',shorts:'Shorts (≤3 min)','long-videos':'Long videos','unknown-duration':'Unknown duration',favorites:'Favorites',unfiled:'Unfiled',trash:'Trash'};const worker=typeof Worker!=='undefined'?new Worker('./hash-worker.js',{type:'module'}):null;
 function hash(f){if(!worker)return sha256(f);return new Promise((resolve,reject)=>{worker.onmessage=e=>e.data.error?reject(Error(e.data.error)):resolve(e.data.id);worker.onerror=e=>reject(Error(e.message));worker.postMessage(f)})}
 async function thumbnail(f){let img;try{img=await createImageBitmap(f,{resizeWidth:320,resizeQuality:'low'});const c=document.createElement('canvas');const k=Math.min(1,320/Math.max(img.width,img.height));c.width=Math.max(1,Math.round(img.width*k));c.height=Math.max(1,Math.round(img.height*k));c.getContext('2d').drawImage(img,0,0,c.width,c.height);return await new Promise(r=>c.toBlob(r,'image/webp',.75))}catch{return null}finally{img?.close()}}
@@ -212,6 +213,77 @@ for(const id of ['navPeople','peopleQuick'])$(id).onclick=()=>present('peopleOve
 $('smartQuick').onclick=$('smartViewAll').onclick=()=>present('smartOverview');
 
 let visualAnchor=null;
+
+let groupResults=[],groupReviewed=new Set(),groupRun=null,groupRevision=null;
+function groupButtons(running){
+ for(const id of ['runGroups','groupThreshold','closeGroups'])$(id).disabled=running;
+ $('cancelGroups').hidden=!running;$('groupProgress').hidden=!running;
+}
+function renderGroupMembers(){
+ const group=groupResults[Number($('groupSelect').value)];
+ if(!group){$('groupReview').hidden=true;return}
+ $('groupReview').hidden=false;
+ $('markGroupReviewed').textContent=groupReviewed.has(group.key)?'Mark unreviewed':'Mark reviewed';
+ $('markGroupReviewed').disabled=busy;
+ setVirtualList($('groupMembers'),group.members,(p)=>{
+  const label=p.name+(p.id===group.members[0].id?' · Reference':'')+(p.width&&p.height?' · '+p.width+' × '+p.height:'');
+  const button=navButton(label,()=>{$('visualGroupsDialog').close();openPhoto(p.id)});
+  button.title=label;return button;
+ },{});
+}
+function renderGroupChoices(keep=0){
+ $('groupSelect').replaceChildren(...groupResults.map((g,i)=>option(String(i),'Group '+(i+1)+' · '+g.members.length+' photos'+(groupReviewed.has(g.key)?' · Reviewed':''))));
+ if(groupResults.length){$('groupSelect').value=String(Math.min(keep,groupResults.length-1));renderGroupMembers()}else $('groupReview').hidden=true;
+}
+$('groupSelect').onchange=renderGroupMembers;
+$('openVisualGroups').onclick=()=>{
+ if(busy)return;
+ $('duplicatesOverview').close();groupResults=[];groupRevision=null;$('groupReview').hidden=true;$('groupStatus').textContent='Select sensitivity, then scan the current collection. Unindexed photos will be reported separately.';groupButtons(false);present('visualGroupsDialog');
+};
+$('closeGroups').onclick=()=>{if(!groupRun)$('visualGroupsDialog').close()};
+$('cancelGroups').onclick=()=>{if(groupRun)groupRun.cancel=true};
+$('visualGroupsDialog').addEventListener('cancel',e=>{if(groupRun){e.preventDefault();groupRun.cancel=true}});
+$('groupThreshold').onchange=()=>{groupResults=[];groupRevision=null;$('groupReview').hidden=true;$('groupStatus').textContent='Find groups again with this sensitivity.'};
+$('runGroups').onclick=async()=>{
+ if(busy)return;busy=true;const run={cancel:false};groupRun=run;groupButtons(true);$('groupReview').hidden=true;groupResults=[];groupRevision=null;$('groupProgress').value=0;
+ try{
+  await reload();
+  const revision=catalogToken,threshold=Number($('groupThreshold').value),rows=libraryView.result(photos,albums,view,$('search').value.trim(),$('sort').value);
+  const work=buildGroups(rows,threshold);
+  let result;
+  while(!run.cancel){
+   const start=performance.now();let state,units=0;
+   do{state=work.next();units++}while(!state.done&&units<256&&performance.now()-start<8);
+   if(state.done){result=state.value;break}
+   $('groupProgress').value=state.value.total?100*state.value.processed/state.value.total:0;
+   $('groupStatus').textContent=state.value.processed+' / '+state.value.total+' indexed photos · '+state.value.comparisons+' comparisons';
+   await new Promise(r=>setTimeout(r,0));
+  }
+  if(run.cancel){$('groupStatus').textContent='Scan cancelled. No changes made.';return}
+  if(!result)throw Error('Group scan did not finish');
+  const records=[];
+  for(const members of result.groups){if(run.cancel)break;records.push({key:await groupKey(members,threshold),members})}
+  if(run.cancel){$('groupStatus').textContent='Scan cancelled. No changes made.';return}
+  const latest=await readCatalog(db,revision);
+  if(latest.token!==revision||latest.smart?.token!==undefined&&latest.smart.token!==smartRecord.token)throw Error('Catalog changed during scan; run again.');
+  groupReviewed=new Set(await get(db,'settings',GROUP_REVIEW_KEY)||[]);groupResults=records;groupRevision=revision;
+  $('groupStatus').textContent=records.length+' groups · '+result.indexed+' indexed · '+result.pending+' awaiting indexing · '+result.excluded+' unsupported or low detail';
+  renderGroupChoices();
+ }catch(e){$('groupStatus').textContent=e.message}
+ finally{groupRun=null;busy=false;groupButtons(false);$('markGroupReviewed').disabled=false}
+};
+$('markGroupReviewed').onclick=async()=>{
+ if(busy)return;const index=Number($('groupSelect').value),group=groupResults[index];if(!group)return;
+ busy=true;$('markGroupReviewed').disabled=true;
+ try{
+  const latest=await readCatalog(db,groupRevision);
+  if(latest.token!==groupRevision)throw Error('Catalog changed. Find groups again before reviewing.');
+  groupReviewed=new Set(await setGroupReviewed(db,group.key,!groupReviewed.has(group.key)));
+  renderGroupChoices(index);
+ }catch(e){$('groupStatus').textContent=e.message}
+ finally{busy=false;$('markGroupReviewed').disabled=false}
+};
+
 function visualScanStatus(){
  const pending=photos.filter(eligible).length;
  $('visualScanStatus').textContent=pending+' photos awaiting visual indexing. Unsupported and low-detail images are excluded.';
@@ -289,7 +361,7 @@ function paginateList(list,reset=false){
   const controls=node('div','list-pager');const previous=navButton('‹ Previous',()=>{state.index--;paginateList(list)}),next=navButton('Next ›',()=>{state.index++;paginateList(list)}),label=node('span','','');controls.append(previous,label,next);list.after(controls);state={index:0,controls,previous,next,label};listPages.set(list,state);
  }
  const height=window.visualViewport?.height||innerHeight;
- const limit=list.id==='membership'?Math.max(1,Math.min(5,Math.floor((height-490)/32))):Math.max(1,Math.min(10,Math.floor((height-300)/46)));
+ const limit=list.id==='groupMembers'?Math.max(1,Math.min(5,Math.floor((height-440)/46))):list.id==='membership'?Math.max(1,Math.min(5,Math.floor((height-490)/32))):Math.max(1,Math.min(10,Math.floor((height-300)/46)));
  if(reset)state.index=0;
  const pages=Math.max(1,Math.ceil(rows.length/limit));state.index=Math.max(0,Math.min(pages-1,state.index));
  if(virtual)list.replaceChildren(...rows.slice(state.index*limit,(state.index+1)*limit).map(virtual.make));else rows.forEach((row,i)=>row.hidden=i<state.index*limit||i>=(state.index+1)*limit);

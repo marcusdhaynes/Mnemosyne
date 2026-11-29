@@ -1,3 +1,4 @@
+import {GROUP_REVIEW_KEY,reviewHistory} from './visual-groups.js';
 import {visualMetadata} from './visual-fingerprint.js';
 import {optionalMetadata} from './image-metadata.js';
 import {IMPORT_KEY,BATCH_FILES,BATCH_BYTES,beginSession,advanceSession,endSession} from './import-session.js';
@@ -170,4 +171,12 @@ export async function finishImport(db,token,state){
  const t=db.transaction('settings','readwrite'),p=done(t);
  try{const store=t.objectStore('settings'),old=await req(store.get(IMPORT_KEY)),record=endSession(old,token,state,Date.now());store.put(record,IMPORT_KEY);await p;return record}
  catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}
+}
+
+export async function setGroupReviewed(db,key,reviewed){
+ const t=db.transaction('settings','readwrite'),p=done(t);
+ try{
+  const store=t.objectStore('settings'),history=reviewHistory(await req(store.get(GROUP_REVIEW_KEY)),key,reviewed);
+  store.put(history,GROUP_REVIEW_KEY);await p;return history;
+ }catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}
 }
