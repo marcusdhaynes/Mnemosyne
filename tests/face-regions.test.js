@@ -1,0 +1,12 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {normalizeBox,validateRegions,detectRegions,MAX_FACES} from '../web/face-regions.js';
+const region={id:'a',source:'manual',box:{x:.1,y:.2,width:.3,height:.4},name:' Ann '};
+test('pixel rectangles normalize to original image proportions',()=>{const b=normalizeBox({x:20,y:10,width:40,height:30},200,100);assert.equal(b.x,.1);assert.equal(b.y,.1);assert.ok(Math.abs(b.width-.2)<1e-10)});
+test('clamp out-of-frame detector coordinates',()=>{const b=normalizeBox({x:-10,y:10,width:60,height:100},100,100);assert.equal(b.x,0);assert.equal(b.width,.5);assert.equal(b.height,.9)});
+test('reject empty or nonfinite geometry',()=>{for(const box of [{x:0,y:0,width:0,height:1},{x:NaN,y:0,width:1,height:1},{x:2,y:2,width:1,height:1}])assert.equal(normalizeBox(box),null)});
+test('names normalized and manually assigned',()=>{assert.equal(validateRegions([region])[0].name,'Ann');assert.throws(()=>validateRegions([{...region,name:'A,B'}]));assert.throws(()=>validateRegions([region,region]))});
+test('bounded region count',()=>assert.throws(()=>validateRegions(Array.from({length:MAX_FACES+1},(_,i)=>({...region,id:String(i)})))));
+test('unsupported detector returns explicit status',async()=>assert.deepEqual(await detectRegions({width:100,height:100},null),{status:'unsupported',regions:[]}));
+test('detector failure is not a zero-face result',async()=>{class Detector{async detect(){throw Error('unavailable')}}assert.equal((await detectRegions({width:100,height:100},Detector)).status,'unavailable')});
+test('detector adapter returns unnamed normalized regions',async()=>{class Detector{async detect(){return [{boundingBox:{x:10,y:20,width:40,height:50}}]}}const r=await detectRegions({width:100,height:100},Detector);assert.equal(r.status,'complete');assert.equal(r.regions.length,1);assert.equal(r.regions[0].name,'');assert.equal(r.regions[0].source,'detector')});

@@ -1,4 +1,5 @@
 from playwright.sync_api import sync_playwright, expect
+import time
 with sync_playwright() as p:
     b=p.chromium.launch();page=b.new_page(viewport={'width':390,'height':844})
     page.goto('http://127.0.0.1:8765');page.get_by_text('Local library ready.').wait_for()
@@ -9,7 +10,13 @@ with sync_playwright() as p:
     expect(page.locator('#contentAuto')).not_to_be_checked()
     page.locator('#contentAuto').check()
     page.locator('#contentClose').click()
-    page.wait_for_function("""async()=>{const {openLibrary}=await import('./db.js');const {contentInventory}=await import('./content-index.js');const db=await openLibrary(),m=await contentInventory(db);db.close();return m.size===2}""",timeout=30000)
+    deadline=time.monotonic()+30
+    while True:
+        snapshot=page.evaluate("""async()=>{const {openLibrary,all}=await import('./db.js');const {contentInventory,planContent}=await import('./content-index.js');const db=await openLibrary(),rows=await all(db,'photos'),m=await contentInventory(db);db.close();return {keys:[...m.keys()],ids:rows.map(x=>x.id),counts:planContent(rows,m).counts}}""")
+        if snapshot['counts']['analyzed']==2: break
+        assert time.monotonic()<deadline,snapshot
+        page.wait_for_timeout(250)
+    assert set(snapshot['keys'])==set(snapshot['ids']),snapshot
     page.reload();page.get_by_text('Local library ready.').wait_for()
     page.locator('#navSettings').click();page.locator('#settingsContent').click()
     expect(page.locator('#contentAuto')).to_be_checked()
