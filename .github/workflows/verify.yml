@@ -98,6 +98,7 @@ jobs:
           python tests/browser_source_reconciliation_test.py
           python tests/browser_source_sync_test.py
           python tests/browser_storage_management_test.py
+          python tests/browser_advanced_search_test.py
   native:
     timeout-minutes: 95
     strategy:
