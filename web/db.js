@@ -1,10 +1,11 @@
+import {albumMutation,removeAlbumMembership} from './album-tree.js';
 const req=r=>new Promise((resolve,reject)=>{r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)});const done=t=>new Promise((resolve,reject)=>{t.oncomplete=resolve;t.onabort=()=>reject(t.error||new Error('Transaction aborted'));t.onerror=()=>reject(t.error)});
 export async function openLibrary(){const r=indexedDB.open('iris-library-v1',1);r.onupgradeneeded=()=>{const d=r.result;d.createObjectStore('photos',{keyPath:'id'});d.createObjectStore('originals');d.createObjectStore('thumbs');d.createObjectStore('albums',{keyPath:'id'});d.createObjectStore('settings');};return req(r)}
 export async function all(db,store){return req(db.transaction(store).objectStore(store).getAll())}
 export async function get(db,store,key){return req(db.transaction(store).objectStore(store).get(key))}
 export async function put(db,store,value,key){const t=db.transaction(store,'readwrite'),p=done(t);if(key===undefined)t.objectStore(store).put(value);else t.objectStore(store).put(value,key);return p}
 export async function ingest(db,{id,file,source,thumb,date,dateSource,info}){const t=db.transaction(['photos','originals','thumbs'],'readwrite'),p=done(t);try{const s=t.objectStore('photos'),old=await req(s.get(id));if(old){const key=JSON.stringify(source);if(!old.sources.some(x=>JSON.stringify(x)===key)){old.sources.push(source);s.put(old)}await p;return false}const photo={id,name:file.name,size:file.size,type:file.type,date,dateSource,imported:Date.now(),sources:[source],albums:[],primary:null,tags:[],favorite:false,trashed:false,kind:info?.kind==='video'?'video':'photo',durationMs:info?.durationMs??null,width:info?.width??null,height:info?.height??null};s.add(photo);t.objectStore('originals').add(file,id);if(thumb)t.objectStore('thumbs').add(thumb,id);await p;return true}catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}}
-export async function edit(db,id,patch){const t=db.transaction('photos','readwrite'),p=done(t);const s=t.objectStore('photos'),v=await req(s.get(id));if(v)s.put({...v,...patch});await p;return v!==undefined}
+export async function edit(db,id,patch){const t=db.transaction(['photos','albums'],'readwrite'),p=done(t);try{const s=t.objectStore('photos'),v=await req(s.get(id));if(v){const next={...v,...patch};if('albums' in patch||'primary' in patch){const known=new Set(await req(t.objectStore('albums').getAllKeys()));if(next.albums.some(a=>!known.has(a))||(next.primary!=null&&!next.albums.includes(next.primary)))throw Error('Album changed in another window; reopen the photo')}s.put(next)}await p;return v!==undefined}catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}}
 export async function addMembership(db,ids,album){const t=db.transaction(['photos','albums'],'readwrite'),p=done(t);const a=await req(t.objectStore('albums').get(album));if(!a){t.abort();await p.catch(()=>{});throw Error('Album missing')}const s=t.objectStore('photos');for(const id of ids){const v=await req(s.get(id));if(v&&!v.trashed){v.albums=[...new Set([...v.albums,album])];v.primary??=album;s.put(v)}}await p}
 export async function purge(db,id){const t=db.transaction(['photos','originals','thumbs'],'readwrite'),p=done(t);const v=await req(t.objectStore('photos').get(id));if(v?.trashed)for(const s of ['photos','originals','thumbs'])t.objectStore(s).delete(id);await p;return !!v?.trashed}
 
@@ -35,5 +36,20 @@ export async function restoreEmptyLibrary(db,snapshot){
    if(thumb)t.objectStore('thumbs').add(thumb,photo.id);
   }
   await p;
+ }catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}
+}
+
+export async function changeAlbum(db,action){
+ const t=db.transaction(['albums','photos'],'readwrite'),p=done(t);
+ try{
+  const store=t.objectStore('albums'),rows=await req(store.getAll()),result=albumMutation(rows,action);
+  if(result.removed){
+   store.delete(result.removed);
+   const media=t.objectStore('photos');
+   await new Promise((resolve,reject)=>{const request=media.openCursor();request.onerror=()=>reject(request.error);request.onsuccess=()=>{const cursor=request.result;if(!cursor){resolve();return}const next=removeAlbumMembership(cursor.value,result.removed);if(next!==cursor.value)cursor.update(next);cursor.continue()}});
+  }
+  const old=new Map(rows.map(a=>[a.id,a]));
+  for(const a of result.albums){const before=old.get(a.id);if(!before||before.name!==a.name||(before.parentId??null)!==(a.parentId??null))store.put(a)}
+  await p;return result;
  }catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}
 }

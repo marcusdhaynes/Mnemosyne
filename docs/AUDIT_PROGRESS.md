@@ -266,3 +266,7 @@ Evidence mapping (not strict closure): 01.03 web Pages gated by web regression, 
 ## Round 62 — user-facing release blocker 11.05
 
 Implement full browser backup and atomic empty-library restore rather than further platform test scaffolding. Exact original criterion from audit page 15: new browser restores originals plus metadata from verified archive; JSON-only export not enough. See docs/WEB_BACKUP.md for format and scope. No native changes, no production library modification. Candidate tests pending; strict count unchanged until browser acceptance.
+
+## Round 63 — real web nested albums, audit 07.01
+
+Implemented create, rename, move, delete, cycle prevention, child promotion and atomic membership repair, with stable album IDs and hierarchy retained in browser backup. Sixteen pure-function fixtures executed locally against actual authored functions; browser regression authored. Feature branch extends Round 62 backup candidate, preserving main and ongoing verification. Native acceptance and browser CI pending; strict count remains 0/125.

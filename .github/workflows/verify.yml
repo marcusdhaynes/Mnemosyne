@@ -43,7 +43,7 @@ jobs:
       - run: npm test
       - run: node --test tests/walk.test.js
       - run: node --check web/app.js
-      - run: node --test tests/backup.test.js
+      - run: node --test tests/backup.test.js tests/album-tree.test.js
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -78,6 +78,7 @@ jobs:
           sleep 2
           python tests/browser_test.py
           python tests/browser_backup_test.py
+          python tests/browser_album_tree_test.py
   native:
     timeout-minutes: 95
     strategy:

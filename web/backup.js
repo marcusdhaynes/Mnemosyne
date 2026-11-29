@@ -1,3 +1,4 @@
+import {validateAlbums} from './album-tree.js';
 import {sha256} from './fingerprint.js';
 const MAGIC='MNBWEB01', HEADER=76, MAX_MANIFEST=16*1024*1024;
 export const MAX_BACKUP=512*1024*1024;
@@ -9,11 +10,7 @@ const unique=v=>new Set(v).size===v.length;
 const fail=msg=>{throw Error(msg)};
 export function validateManifest(m,payloadBytes){
  if(!m||m.format!==1||!list(m.albums,MAX_ROWS)||!list(m.entries,MAX_ROWS)||!integer(payloadBytes)||payloadBytes>MAX_BACKUP)fail('Unsupported or oversized backup');
- const ids=new Set(),names=new Set(),media=new Set();
- for(const a of m.albums){
-  if(!a||!string(a.id,128)||!a.id||!string(a.name,120)||!a.name.trim()||ids.has(a.id)||names.has(a.name.toLowerCase()))fail('Invalid or duplicate album');
-  ids.add(a.id);names.add(a.name.toLowerCase());
- }
+ const ids=new Set(validateAlbums(m.albums).keys()),media=new Set();
  let bytes=0;
  for(const e of m.entries){
   const p=e?.photo;
@@ -31,7 +28,7 @@ function cleanPhoto(p){
  return {id:p.id,name:p.name,size:p.size,type:p.type||'',date:p.date,dateSource:p.dateSource,imported:p.imported??p.date,sources:p.sources.map(s=>({label:s.label,path:s.path})),albums:[...p.albums],primary:p.primary??null,tags:[...p.tags],favorite:p.favorite,trashed:p.trashed,kind:p.kind??'photo',durationMs:p.durationMs??null,width:p.width??null,height:p.height??null};
 }
 export async function encodeBackup(snapshot,progress=()=>{}){
- const manifest={format:1,albums:snapshot.albums.map(a=>({id:a.id,name:a.name})),entries:[]};
+ const manifest={format:1,albums:snapshot.albums.map(a=>({id:a.id,name:a.name,...(a.parentId?{parentId:a.parentId}:{})})),entries:[]};
  const payload=[];let bytes=0;
  for(const item of snapshot.items){
   const {photo,original,thumb}=item,p=cleanPhoto(photo);
@@ -67,5 +64,5 @@ export async function decodeBackup(file,progress=()=>{}){
   if(e.thumbBytes){thumb=file.slice(offset,offset+e.thumbBytes,e.thumbType);offset+=e.thumbBytes;if(await sha256(thumb)!==e.thumbSha)fail('Thumbnail checksum mismatch: '+p.name)}
   items.push({photo:p,original,thumb});progress(items.length,manifest.entries.length);
  }
- return {albums:manifest.albums.map(a=>({id:a.id,name:a.name})),items};
+ return {albums:manifest.albums.map(a=>({id:a.id,name:a.name,...(a.parentId?{parentId:a.parentId}:{})})),items};
 }
