@@ -11,11 +11,16 @@ pub mod cloud;
 pub mod device;
 pub mod export;
 pub mod local;
+pub mod wpd;
 
 pub use cloud::{CloudKind, CloudStub};
-pub use device::{discover_devices, DiscoveredDevice, RemovableDeviceAdapter};
+pub use device::{
+    discover_all_devices, discover_devices, discover_everything, DeviceDiscovery, DiscoveredDevice,
+    RemovableDeviceAdapter,
+};
 pub use export::{detect_export_kind, unpack_export, ExportAdapter, UnpackReport};
 pub use local::LocalFolderAdapter;
+pub use wpd::{is_wpd_path, PortableDeviceInfo, WpdAdapter, WpdUri};
 
 pub trait SourceAdapter {
     fn kind(&self) -> SourceKind;
@@ -27,6 +32,9 @@ pub trait SourceAdapter {
 /// Auto-detect a local path: ZIP export, export folder, DCIM device, or ordinary folder.
 pub fn open_path(path: impl AsRef<Path>) -> Result<Box<dyn SourceAdapter>> {
     let path = path.as_ref();
+    if wpd::is_wpd_path(path) {
+        return Ok(Box::new(WpdAdapter::new(path)?));
+    }
     if !path.exists() {
         return Err(crate::error::Error::Message(format!(
             "path not found: {}",
@@ -98,6 +106,37 @@ pub(crate) fn walk_enumeration(
             Err(_) => skipped_other += 1,
         }
     }
+    assemble_enumeration(
+        root,
+        source_id,
+        source_kind,
+        export_kind,
+        label,
+        device_kind,
+        layout_hint,
+        media,
+        sidecars,
+        skipped_other,
+        resolver,
+    )
+}
+
+/// Attach sidecar paths, apply the layout hint, and run the format hook.
+/// Shared by the filesystem walk and the Windows portable-device walk.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn assemble_enumeration(
+    root: &Path,
+    source_id: String,
+    source_kind: SourceKind,
+    export_kind: Option<ExportKind>,
+    label: String,
+    device_kind: Option<String>,
+    layout_hint: Option<String>,
+    mut media: Vec<SourceFile>,
+    sidecars: Vec<SourceFile>,
+    skipped_other: u64,
+    resolver: &dyn FormatResolver,
+) -> Result<Enumeration> {
     let mut sidecar_index: std::collections::HashMap<(PathBuf, String), PathBuf> =
         std::collections::HashMap::with_capacity(sidecars.len());
     for side in &sidecars {

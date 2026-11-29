@@ -56,6 +56,25 @@ fn discovers_iphone_and_android_dcim_layouts() {
 }
 
 #[test]
+fn discover_labels_drives_and_portable_devices_separately() {
+    let root = common::temp_dir("discover-all");
+    write_tree(&root, "android/DCIM/Camera/IMG_1.jpg", b"jpg");
+    let all = sources::discover_everything(&[root.join("android")]).unwrap();
+    assert!(all.drives.iter().any(|d| d.device_kind == "android" && d.transport == "drive"), "{all:?}");
+    assert!(all.portable_devices.iter().all(|d| d.transport == "wpd"));
+    #[cfg(not(windows))]
+    {
+        assert!(all.portable_devices.is_empty());
+        assert_eq!(all.portable_devices_status, "portable devices are Windows-only");
+    }
+    let flat = sources::discover_all_devices(&[root.join("android")]).unwrap();
+    assert_eq!(flat.len(), all.drives.len() + all.portable_devices.len());
+    let json = serde_json::to_value(&all).unwrap();
+    assert!(json.get("drives").is_some() && json.get("portable_devices").is_some());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 fn mtp_is_a_documented_stub() {
     let err = sources::device::mtp_stub();
     let msg = err.to_string();
