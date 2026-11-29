@@ -8,7 +8,7 @@ permissions:
 jobs:
   android-abi:
     runs-on: ubuntu-latest
-    timeout-minutes: 65
+    timeout-minutes: 90
     defaults:
       run:
         working-directory: mobile
@@ -47,6 +47,27 @@ jobs:
           TOOLS="$(find "$SDK/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
           VERSION="$(sed -n 's/^version: *//p' pubspec.yaml)"
           python tool/android_abi.py --universal abi-baseline/universal.apk --splits build/app/outputs/flutter-apk --tools "$TOOLS" --output abi-evidence --commit "$GITHUB_SHA" --version "$VERSION"
+      - name: Enable KVM for isolated x86_64 emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Verify x86_64 fresh install and universal-to-split upgrade
+        uses: reactivecircus/android-emulator-runner@v2.35.0
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: cd mobile && python tool/android_abi_install.py --root abi-evidence --universal abi-baseline/universal.apk --splits build/app/outputs/flutter-apk --output abi-install-evidence --version "$(sed -n 's/^version: *//p' pubspec.yaml)"
+      - name: Preserve split installation evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-abi-install-evidence-${{ github.sha }}
+          path: mobile/abi-install-evidence/
+          if-no-files-found: ignore
       - name: Preserve raw signing and package diagnostics
         if: always()
         uses: actions/upload-artifact@v4
