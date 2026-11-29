@@ -43,7 +43,7 @@ jobs:
       - run: npm test
       - run: node --test tests/walk.test.js
       - run: node --check web/app.js
-      - run: node --test tests/backup.test.js tests/album-tree.test.js tests/bulk-organize.test.js tests/filing-rules.test.js tests/smart-collections.test.js tests/indexed-library.test.js tests/catalog-journal.test.js tests/deferred-index.test.js tests/import-session.test.js tests/image-metadata.test.js
+      - run: node --test tests/backup.test.js tests/album-tree.test.js tests/bulk-organize.test.js tests/filing-rules.test.js tests/smart-collections.test.js tests/indexed-library.test.js tests/catalog-journal.test.js tests/deferred-index.test.js tests/import-session.test.js tests/image-metadata.test.js tests/visual-fingerprint.test.js
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -87,6 +87,7 @@ jobs:
           python tests/browser_deferred_index_test.py
           python tests/browser_import_session_test.py
           python tests/browser_image_metadata_test.py
+          python tests/browser_visual_duplicates_test.py
   native:
     timeout-minutes: 95
     strategy:

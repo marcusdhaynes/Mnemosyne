@@ -105,3 +105,5 @@ dialog h2{font-size:clamp(15px,2.4vh,20px)}dialog p{margin:5px 0;font-size:12px}
 #importSessionStatus{font-size:12px;overflow-wrap:anywhere}#importDialog button{min-height:30px}@media(max-height:500px){#importDialog button{min-height:24px;padding:4px 8px}#importDialog p{margin:3px 0;font-size:11px}}
 
 #importDialog .import-location{display:flex;align-items:center;gap:6px;font-size:12px;margin:4px 0}#importLocation{width:16px;height:16px;flex:none}#photoInfo{overflow-wrap:anywhere}
+
+#similarDialog label{margin:4px 0}#similarSummary,#visualScanStatus,#similarAnchor{font-size:12px;overflow-wrap:anywhere}#similarList button{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

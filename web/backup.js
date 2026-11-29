@@ -1,3 +1,4 @@
+import {visualMetadata} from './visual-fingerprint.js';
 import {optionalMetadata} from './image-metadata.js';
 import {validateSmart} from './smart-collections.js';
 import {validateAlbums} from './album-tree.js';
@@ -20,6 +21,7 @@ export function validateManifest(m,payloadBytes){
   if(!p||!hex(p.id)||media.has(p.id)||!string(p.name,4096)||!p.name||!string(p.type,255)||!integer(p.size)||!integer(p.date)||!string(p.dateSource,256)||!integer(p.imported)||typeof p.favorite!=='boolean'||typeof p.trashed!=='boolean'||!['photo','video'].includes(p.kind))fail('Invalid or duplicate media record');
   if(!list(p.albums,MAX_ROWS)||!unique(p.albums)||p.albums.some(id=>!ids.has(id))||(p.primary!==null&&!p.albums.includes(p.primary)))fail('Invalid album membership');
   if(!list(p.tags,10000)||p.tags.some(t=>!string(t,4096))||!list(p.sources,MAX_ROWS)||!p.sources.length||p.sources.some(s=>!s||!string(s.label)||!string(s.path)))fail('Invalid media metadata');
+  for(const k of ['visualFingerprint','visualStatus'])if(p[k]!==undefined&&visualMetadata(p)[k]===undefined)fail('Invalid visual metadata');
   for(const k of ['cameraMake','cameraModel','orientation','location'])if(p[k]!==undefined&&optionalMetadata(p)[k]===undefined)fail('Invalid optional image metadata');
   for(const k of ['durationMs','width','height'])if(p[k]!=null&&(!Number.isFinite(p[k])||p[k]<0))fail('Invalid media dimensions or duration');
   if(!integer(e.thumbBytes)||e.thumbBytes>2*1024*1024||(e.thumbBytes?(!hex(e.thumbSha)||!['image/png','image/jpeg','image/webp'].includes(e.thumbType)):(e.thumbSha!==null||e.thumbType!==null)))fail('Invalid thumbnail record');
@@ -29,7 +31,7 @@ export function validateManifest(m,payloadBytes){
  return {media:media.size,albums:ids.size,bytes};
 }
 function cleanPhoto(p){
- return {id:p.id,name:p.name,size:p.size,type:p.type||'',date:p.date,dateSource:p.dateSource,imported:p.imported??p.date,sources:p.sources.map(s=>({label:s.label,path:s.path})),albums:[...p.albums],primary:p.primary??null,tags:[...p.tags],favorite:p.favorite,trashed:p.trashed,kind:p.kind??'photo',durationMs:p.durationMs??null,width:p.width??null,height:p.height??null,...optionalMetadata(p)};
+ return {id:p.id,name:p.name,size:p.size,type:p.type||'',date:p.date,dateSource:p.dateSource,imported:p.imported??p.date,sources:p.sources.map(s=>({label:s.label,path:s.path})),albums:[...p.albums],primary:p.primary??null,tags:[...p.tags],favorite:p.favorite,trashed:p.trashed,kind:p.kind??'photo',durationMs:p.durationMs??null,width:p.width??null,height:p.height??null,...optionalMetadata(p),...visualMetadata(p)};
 }
 export async function encodeBackup(snapshot,progress=()=>{}){
  const manifest={format:1,albums:snapshot.albums.map(a=>({id:a.id,name:a.name,...(a.parentId?{parentId:a.parentId}:{})})),entries:[]};

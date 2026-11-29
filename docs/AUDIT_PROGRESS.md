@@ -304,3 +304,7 @@ Implemented bounded batch transaction (8 files / 32 MiB source blob references, 
 ## Round 71 — local image metadata and import regression correction
 
 Main b14c9ba deployment run 46232125740 web/deploy passed. Recoverable import candidate run 46232098583 web failed: async import dialog reopened after file selection and blocked album click; all five native jobs passed. Corrected synchronous dialog open and guarded async refresh. Added bounded local metadata parser, EXIF date/camera/orientation, dimensions, explicit opt-in GPS, searchable camera and backup preservation. 15 local logic fixtures executed successfully; actual import test authored, pending. Strict audit closure unchanged; no native parity, old-library backfill or broad format coverage claim.
+
+## Round 72 — visual duplicate review
+
+Round 71 candidate dbb35d04 run 46235740887 all web/native/qualification passed, 173 JS tests (15+4+154), durable import recovery and imported EXIF browser fixtures passed; fast-forward main to tested revision, deployment pending. New candidate adds versioned visual fingerprint, explicit low-detail/unsupported exclusion, 50-item backfill, threshold-based selected-photo review, verified archive preservation. Fourteen local logic checks passed; browser actual resized/recompressed fixture authored, pending. No full audit closure or automatic deletion.
