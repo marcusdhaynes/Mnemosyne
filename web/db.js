@@ -1,3 +1,4 @@
+import {ADVANCED_KEY,validatePresets} from './advanced-search.js';
 import {PEOPLE_KEY,validatePeopleGroups,peopleMutation} from './people-groups.js';
 import {EVENT_KEY,validateEvents,eventMutation} from './timeline.js';
 import {VISUAL_JOB_KEY,VISUAL_BATCH,beginVisualJob,advanceVisualJob,finishVisualJob,visualBatch} from './visual-index-job.js';
@@ -39,15 +40,15 @@ export async function purge(db,id){const t=db.transaction(['photos','originals',
 export async function backupSnapshot(db){
  const t=db.transaction(['photos','albums','originals','thumbs','settings'],'readonly'),p=done(t);
  try{
-  const [photos,albums,originals,thumbs,originalKeys,thumbKeys,smart,events,people]=await Promise.all([
+  const [photos,albums,originals,thumbs,originalKeys,thumbKeys,smart,events,people,advanced]=await Promise.all([
    req(t.objectStore('photos').getAll()),req(t.objectStore('albums').getAll()),
    req(t.objectStore('originals').getAll()),req(t.objectStore('thumbs').getAll()),
-   req(t.objectStore('originals').getAllKeys()),req(t.objectStore('thumbs').getAllKeys()),req(t.objectStore('settings').get(SMART_KEY)),req(t.objectStore('settings').get(EVENT_KEY)),req(t.objectStore('settings').get(PEOPLE_KEY))
+   req(t.objectStore('originals').getAllKeys()),req(t.objectStore('thumbs').getAllKeys()),req(t.objectStore('settings').get(SMART_KEY)),req(t.objectStore('settings').get(EVENT_KEY)),req(t.objectStore('settings').get(PEOPLE_KEY)),req(t.objectStore('settings').get(ADVANCED_KEY))
   ]);
   await p;
   const originalsById=new Map(originalKeys.map((id,i)=>[id,originals[i]])),thumbsById=new Map(thumbKeys.map((id,i)=>[id,thumbs[i]])),ids=new Set(photos.map(p=>p.id));
   if(originalKeys.length!==photos.length||originalKeys.some(id=>!ids.has(id))||thumbKeys.some(id=>!ids.has(id)))throw Error('Catalog contains missing or orphaned media; backup aborted');
-  return {albums,...(people?.rows?.length?{peopleGroups:validatePeopleGroups(people.rows)}:{}),...(events?.rows?.length?{events:validateEvents(events.rows)}:{}),...(smart?.rows?.length?{smartCollections:validateSmart(smart.rows)}:{}),items:photos.map(photo=>({photo,original:originalsById.get(photo.id),thumb:thumbsById.get(photo.id)||null}))};
+  return {albums,...(advanced?.rows?.length?{advancedPresets:validatePresets(advanced.rows)}:{}),...(people?.rows?.length?{peopleGroups:validatePeopleGroups(people.rows)}:{}),...(events?.rows?.length?{events:validateEvents(events.rows)}:{}),...(smart?.rows?.length?{smartCollections:validateSmart(smart.rows)}:{}),items:photos.map(photo=>({photo,original:originalsById.get(photo.id),thumb:thumbsById.get(photo.id)||null}))};
  }catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}
 }
 // Restore only into an empty catalog; check emptiness and write in one transaction.
@@ -55,8 +56,9 @@ export async function restoreEmptyLibrary(db,snapshot){
  const names=['photos','albums','originals','thumbs'],t=db.transaction([...names,'settings'],'readwrite'),p=done(t);
  try{
   const counts=await Promise.all(names.map(name=>req(t.objectStore(name).count())));
-  const settings=t.objectStore('settings'),smart=await req(settings.get(SMART_KEY)),events=await req(settings.get(EVENT_KEY)),people=await req(settings.get(PEOPLE_KEY));
-  if(counts.some(Boolean)||smart?.rows?.length||events?.rows?.length||people?.rows?.length)throw Error('Restore requires an empty library; existing data is unchanged');
+  const settings=t.objectStore('settings'),smart=await req(settings.get(SMART_KEY)),events=await req(settings.get(EVENT_KEY)),people=await req(settings.get(PEOPLE_KEY)),advanced=await req(settings.get(ADVANCED_KEY));
+  if(counts.some(Boolean)||smart?.rows?.length||events?.rows?.length||people?.rows?.length||advanced?.rows?.length)throw Error('Restore requires an empty library; existing data is unchanged');
+  if(snapshot.advancedPresets?.length)settings.put({token:crypto.randomUUID(),rows:validatePresets(snapshot.advancedPresets)},ADVANCED_KEY);
   if(snapshot.peopleGroups?.length)settings.put({token:crypto.randomUUID(),rows:validatePeopleGroups(snapshot.peopleGroups)},PEOPLE_KEY);
   if(snapshot.events?.length)settings.put({token:crypto.randomUUID(),rows:validateEvents(snapshot.events)},EVENT_KEY);
   if(snapshot.smartCollections?.length)settings.put({token:crypto.randomUUID(),rows:validateSmart(snapshot.smartCollections)},SMART_KEY);
