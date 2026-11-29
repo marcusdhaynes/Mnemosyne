@@ -104,6 +104,7 @@ jobs:
           python tests/browser_memory_collections_test.py
           python tests/browser_media_classification_test.py
           python tests/browser_visual_content_test.py
+          python tests/browser_content_index_test.py
   native:
     timeout-minutes: 95
     strategy:
