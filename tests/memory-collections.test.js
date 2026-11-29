@@ -1,0 +1,15 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {placeCell,peoplePairs,suggestMemories} from '../web/memory-collections.js';
+const row=(id,day,extra={})=>({id,date:Date.parse(day+'T12:00:00Z'),tags:['person:Ann','person:Sam'],location:{latitude:41.81,longitude:-71.41},...extra});
+const rows=[row('a','2024-06-01'),row('b','2024-06-01'),row('c','2024-06-02'),row('d','2024-07-01',{trashed:true})];
+const run=(r,options={})=>suggestMemories(r,{now:Date.parse('2026-06-01'),yieldTask:async()=>{},...options});
+test('same UTC date previous year only',async()=>{const r=await run(rows);const g=r.collections.find(x=>x.kind==='anniversary');assert.deepEqual(g.ids,['a','b'])});
+test('event clusters adjacent recorded days and excludes trash',async()=>{const r=await run(rows);assert.deepEqual(r.collections.find(x=>x.kind==='event').ids,['a','b','c'])});
+test('place grouping is bounded coordinate grid',()=>{assert.equal(placeCell({latitude:91,longitude:0}),null);assert.equal(placeCell({latitude:41.81,longitude:-71.41}),placeCell({latitude:41.82,longitude:-71.42}))});
+test('trip requires multiple days in same month and place',async()=>{const r=await run(rows);assert.equal(r.collections.find(x=>x.kind==='trip').count,3);const single=await run(rows.map(p=>({...p,date:rows[0].date})));assert.equal(single.collections.some(x=>x.kind==='trip'),false)});
+test('recurring people pairs exact labels',async()=>{assert.deepEqual(peoplePairs({tags:['person:Sam','person:Ann','person:Ann','travel']}),[['ann','sam']]);const r=await run(rows);assert.equal(r.collections.find(x=>x.kind==='people').count,3)});
+test('people pairs require distinct recorded dates',async()=>{const r=await run(rows.map(p=>({...p,date:rows[0].date})));assert.equal(r.collections.some(x=>x.kind==='people'),false)});
+test('no invalid dates or absent GPS invent places',async()=>{const r=await run([{id:'a',date:null,tags:[]},{id:'b',date:NaN,tags:[]}]);assert.equal(r.collections.length,0)});
+test('maximum 1000 album references per suggestion',async()=>{const r=await run(Array.from({length:1200},(_,i)=>row(String(i),'2024-06-01')));const g=r.collections.find(x=>x.kind==='anniversary');assert.equal(g.count,1200);assert.equal(g.ids.length,1000)});
+test('cancelled results not offered for saving',async()=>{let stop=false;const r=await run(Array.from({length:1000},(_,i)=>row(String(i),'2024-06-01')),{cancelled:()=>stop,yieldTask:async()=>{stop=true}});assert.equal(r.checked,256);assert.equal(r.cancelled,true);assert.equal(r.collections.length,0)});
