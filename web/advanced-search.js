@@ -1,7 +1,6 @@
 import {searchText} from './fingerprint.js';
 import {mediaMatches} from './media.js';
-import {personKey} from './people-groups.js';
-import {albumPath} from './album-tree.js';
+import {personKey,personKeys} from './people-groups.js';
 export const ADVANCED_KEY='advanced-search-presets-v1',MAX_PRESETS=50;
 const lower=x=>x.trim().toLocaleLowerCase();
 const req=r=>new Promise((ok,no)=>{r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
@@ -36,7 +35,7 @@ export function expressionMatches(groups,text){return !groups.length||groups.som
 const enums={kind:['all','images','videos','shorts','long-videos','unknown-duration'],orientation:['any','landscape','portrait','square'],favorite:['any','yes','no'],tagMode:['all','any'],peopleMode:['all','any']};
 const split=(v,max=20)=>{if(typeof v!=='string'||v.length>1000)throw Error('Invalid list');const list=[...new Set(v.split(',').map(lower).filter(Boolean))];if(list.length>max||list.some(x=>x.length>120))throw Error('Maximum 20 values, 120 characters each');return list.join(', ')};
 const num=(v,label)=>{if(v===''||v===null||v===undefined)return null;if(typeof v!=='number'&&typeof v!=='string'||typeof v==='string'&&!/^\d+(\.\d+)?$/.test(v))throw Error('Invalid '+label);const n=Number(v);if(!Number.isFinite(n)||n<0||n>1e9)throw Error('Invalid '+label);return n};
-const date=v=>{if(!v)return '';if(typeof v!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(v)||!Number.isFinite(Date.parse(v+'T00:00:00Z'))||new Date(v+'T00:00:00Z').toISOString().slice(0,10)!==v)throw Error('Invalid date');return v};
+const date=v=>{if(v===''||v===null||v===undefined)return '';if(typeof v!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(v)||!Number.isFinite(Date.parse(v+'T00:00:00Z'))||new Date(v+'T00:00:00Z').toISOString().slice(0,10)!==v)throw Error('Invalid date');return v};
 export function validateFilter(input={}){
  const out={expression:input.expression??'',tags:split(input.tags??''),excludeTags:split(input.excludeTags??''),people:split(input.people??''),camera:input.camera??'',source:input.source??'',album:input.album??'',from:date(input.from),to:date(input.to)};
  parseExpression(out.expression);
@@ -58,7 +57,7 @@ export function compileFilter(raw){
  return (p,albums)=>{
   if(p.trashed||!mediaMatches(p,f.kind)||f.favorite==='yes'&&!p.favorite||f.favorite==='no'&&p.favorite)return false;
   if((from!==null||to!==null)&&(!Number.isFinite(p.date)||from!==null&&p.date<from||to!==null&&p.date>=to))return false;
-  if(!inRange(p.size/1048576,f.minMiB,f.maxMiB)||!inRange(p.width,f.minWidth,f.maxWidth)||!inRange(p.height,f.minHeight,f.maxHeight))return false;
+  if(!inRange(Number.isFinite(p.size)?p.size/1048576:NaN,f.minMiB,f.maxMiB)||!inRange(p.width,f.minWidth,f.maxWidth)||!inRange(p.height,f.minHeight,f.maxHeight))return false;
   if(f.orientation!=='any'){
    const w=p.width,h=p.height;if(!(Number.isFinite(w)&&Number.isFinite(h)&&w>0&&h>0))return false;
    if((w>h?'landscape':w<h?'portrait':'square')!==f.orientation)return false;
@@ -68,7 +67,7 @@ export function compileFilter(raw){
   if(album&&!(p.albums||[]).some(id=>lower(albums.get(id)?.name||'').includes(album)))return false;
   if(groups.length&&!expressionMatches(groups,searchText(p,albums)))return false;
   if(tags.length||excluded.length||people.length){const actual=new Set((p.tags||[]).map(lower));if(!setMatches(tags,actual,f.tagMode)||excluded.some(t=>actual.has(t)))return false;
-   const names=new Set((p.tags||[]).filter(t=>lower(t).startsWith('person:')).map(t=>personKey(t.trim().slice(7))));if(!setMatches(people,names,f.peopleMode))return false}
+   const names=personKeys(p);if(!setMatches(people,names,f.peopleMode))return false}
   return true;
  }
 }
