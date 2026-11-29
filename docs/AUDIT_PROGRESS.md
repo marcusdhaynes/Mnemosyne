@@ -328,3 +328,7 @@ Round 75 candidate 5f4cb0d run 46249381298 web passed, 235 JS tests and continuo
 ## Round 77 — people-group intersections
 
 Round 76 candidate 3ea234db run 46249853797 web passed 251 JS tests and timeline/calendar/edited trip/persistence/backup acceptance; main fast-forward to verified web revision, native/deploy pending. Added exact person labels, persistent people groups, ALL/ANY dynamic views, preview, revision-safe editing and archive portability. 17 local checks passed, browser acceptance authored. No automatic facial recognition or strict audit closure claim.
+
+## Round 78 — read-only browser original integrity
+
+Added explicit Settings → Verify library integrity: scan stored originals (including Trash) against content-addressed SHA-256 IDs, distinguish missing/invalid/size/digest/read errors, detect orphan original/thumbnail keys, bounded issue sample and JSON report. One original at a time; cancellation after current file; catalog journal and key inventory changes invalidate conclusions. No media or metadata writes; no repair, no source-drive verification or thumbnail-content integrity claim. Added 12 Node regression tests and Chromium corruption/report/non-mutation acceptance fixture; execution pending. Strict audit closure unchanged.
