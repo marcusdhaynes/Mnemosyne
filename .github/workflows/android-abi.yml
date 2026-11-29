@@ -60,7 +60,9 @@ jobs:
           arch: x86_64
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-          script: cd mobile && python tool/android_abi_install.py --root abi-evidence --universal abi-baseline/universal.apk --splits build/app/outputs/flutter-apk --output abi-install-evidence --version "$(sed -n 's/^version: *//p' pubspec.yaml)"
+          script: |
+            cd mobile
+            python tool/android_abi_install.py --root abi-evidence --universal abi-baseline/universal.apk --splits build/app/outputs/flutter-apk --output abi-install-evidence --version "$(sed -n 's/^version: *//p' pubspec.yaml)"
       - name: Preserve split installation evidence
         if: always()
         uses: actions/upload-artifact@v4
