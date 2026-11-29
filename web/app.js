@@ -1,3 +1,4 @@
+import {wireContent} from './visual-content.js';
 import {wireClassification} from './media-classification.js';
 import {wireMemories} from './memory-collections.js';
 import {wireRelated} from './related-media.js';
@@ -699,3 +700,5 @@ wireRelated({db,getAnchor:()=>current,getRows:()=>photos,getEvents:()=>eventReco
 wireMemories({db,getRows:()=>photos,getRevision:()=>catalogToken,refresh:()=>reload(true),openAlbum:id=>{$('search').value='';switchView('album:'+id,false)}});
 
 wireClassification({db,getRows:()=>photos,getRevision:()=>catalogToken,refresh:()=>reload(true),openAlbum:id=>{$('search').value='';switchView('album:'+id,false)}});
+
+wireContent({db,getRows:()=>photos,getRevision:()=>catalogToken,refresh:()=>reload(true)});

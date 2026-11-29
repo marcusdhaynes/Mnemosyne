@@ -1,0 +1,14 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {analyzePixels,eligibleContent,CONTENT_VERSION,MAX_BYTES} from '../web/visual-content.js';
+const sample=(fn,w=128,h=128)=>{const a=new Uint8ClampedArray(w*h*4);for(let y=0;y<h;y++)for(let x=0;x<w;x++)a.set(fn(x,y),(y*w+x)*4);return analyzePixels(a,w,h)};
+const labels=r=>r.labels.map(x=>x.id);
+test('white blank image is bright, smooth, not a document',()=>{const r=sample(()=>[255,255,255,255]);assert.equal(r.version,CONTENT_VERSION);assert.ok(labels(r).includes('bright'));assert.ok(labels(r).includes('smooth'));assert.ok(!labels(r).includes('document'));assert.equal(r.features.white,1)});
+test('dark and low color',()=>{const r=sample(()=>[15,15,15,255]);assert.ok(labels(r).includes('dark'));assert.ok(labels(r).includes('monochrome'))});
+test('transparent pixels composite onto white',()=>{assert.equal(sample(()=>[0,0,0,0]).features.white,1)});
+test('saturated color signal',()=>{const r=sample(()=>[255,0,0,255]);assert.ok(labels(r).includes('colorful'));assert.equal(r.features.saturation,1)});
+test('synthetic document with repeated dark bands',()=>{const r=sample((x,y)=>x>=8&&x<120&&y>=12&&y<112&&(y-12)%10<4&&(x-8)%7<4?[10,10,10,255]:[255,255,255,255]);assert.ok(labels(r).includes('text'));assert.ok(labels(r).includes('document'))});
+test('axis-aligned flat color panels are interface candidates',()=>{const r=sample((x,y)=>{const n=(Math.floor(x/8)+Math.floor(y/8))%2;return n?[20,20,20,255]:[180,180,180,255]});assert.ok(labels(r).includes('screenshot'))});
+test('fine checkerboard high detail',()=>assert.ok(labels(sample((x,y)=>(x+y)%2?[0,0,0,255]:[255,255,255,255])).includes('detailed')));
+test('sample dimensions and length constrained',()=>{for(const args of [[new Uint8Array(4),1,1],[new Uint8Array(16),129,2],[new Uint8Array(4),2,2]])assert.throws(()=>analyzePixels(...args))});
+test('eligibility rejects videos, trash, missing or excessive dimensions and size',()=>{const p={kind:'photo',size:100,width:128,height:128};assert.equal(eligibleContent(p),true);for(const x of [{kind:'video'},{trashed:true},{width:null},{width:100000,height:100000},{size:MAX_BYTES+1}])assert.equal(eligibleContent({...p,...x}),false)});
