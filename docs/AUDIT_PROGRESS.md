@@ -320,3 +320,7 @@ Round 73 run 46241644359 web/native/qualification passed, 204 JS tests, actual g
 ## Round 75 — continuous visual indexing
 
 Round 74 candidate 3519f642 run 46245685330 web/native/qualification passed, 218 JS tests, 100k synthetic fingerprint Chromium grouping 381.3 ms / 69 slices. Main fast-forward to tested revision. Round 73 main web/deploy passed, Android install interaction failed. New candidate continuous pending-library fingerprint generation, bounded 8-record commits, durable checkpoint, pause/restart recovery, stale writer fence. 17 local tests executed; browser legacy-photo recovery fixture authored. No strict all-target closure claim.
+
+## Round 76 — chronological timeline and event organization
+
+Round 75 candidate 5f4cb0d run 46249381298 web passed, 235 JS tests and continuous visual indexing recovery. Main fast-forward to tested web revision; native jobs pending. Round 74 deployment succeeded. New calendar day/month views, suggested events, persistent editable event/trip ranges, archive portability. 16 local fixtures passed. Actual browser acceptance pending. No GPS trip inference or native parity claim.

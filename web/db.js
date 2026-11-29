@@ -1,3 +1,4 @@
+import {EVENT_KEY,validateEvents,eventMutation} from './timeline.js';
 import {VISUAL_JOB_KEY,VISUAL_BATCH,beginVisualJob,advanceVisualJob,finishVisualJob,visualBatch} from './visual-index-job.js';
 import {GROUP_REVIEW_KEY,reviewHistory} from './visual-groups.js';
 import {visualMetadata} from './visual-fingerprint.js';
@@ -18,11 +19,11 @@ export async function readCatalog(db,token){
  const t=db.transaction(['photos','albums','settings'],'readonly'),p=done(t);
  try{
   const settings=t.objectStore('settings'),media=t.objectStore('photos');
-  const [record,groups,undo,smart]=await Promise.all([req(settings.get(JOURNAL_KEY)),req(t.objectStore('albums').getAll()),req(settings.get(UNDO_KEY)),req(settings.get(SMART_KEY))]);
+  const [record,groups,undo,smart,events]=await Promise.all([req(settings.get(JOURNAL_KEY)),req(t.objectStore('albums').getAll()),req(settings.get(UNDO_KEY)),req(settings.get(SMART_KEY)),req(settings.get(EVENT_KEY))]);
   const ids=changesSince(record,token);
   const rows=ids===null?await req(media.getAll()):null;
   const changes=ids===null?null:await Promise.all(ids.map(async id=>({id,photo:await req(media.get(id))||null})));
-  await p;return {token:record?.head??null,rows,changes,groups,undo,smart};
+  await p;return {token:record?.head??null,rows,changes,groups,undo,smart,events};
  }catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}
 }
 export async function all(db,store){return req(db.transaction(store).objectStore(store).getAll())}
@@ -37,15 +38,15 @@ export async function purge(db,id){const t=db.transaction(['photos','originals',
 export async function backupSnapshot(db){
  const t=db.transaction(['photos','albums','originals','thumbs','settings'],'readonly'),p=done(t);
  try{
-  const [photos,albums,originals,thumbs,originalKeys,thumbKeys,smart]=await Promise.all([
+  const [photos,albums,originals,thumbs,originalKeys,thumbKeys,smart,events]=await Promise.all([
    req(t.objectStore('photos').getAll()),req(t.objectStore('albums').getAll()),
    req(t.objectStore('originals').getAll()),req(t.objectStore('thumbs').getAll()),
-   req(t.objectStore('originals').getAllKeys()),req(t.objectStore('thumbs').getAllKeys()),req(t.objectStore('settings').get(SMART_KEY))
+   req(t.objectStore('originals').getAllKeys()),req(t.objectStore('thumbs').getAllKeys()),req(t.objectStore('settings').get(SMART_KEY)),req(t.objectStore('settings').get(EVENT_KEY))
   ]);
   await p;
   const originalsById=new Map(originalKeys.map((id,i)=>[id,originals[i]])),thumbsById=new Map(thumbKeys.map((id,i)=>[id,thumbs[i]])),ids=new Set(photos.map(p=>p.id));
   if(originalKeys.length!==photos.length||originalKeys.some(id=>!ids.has(id))||thumbKeys.some(id=>!ids.has(id)))throw Error('Catalog contains missing or orphaned media; backup aborted');
-  return {albums,...(smart?.rows?.length?{smartCollections:validateSmart(smart.rows)}:{}),items:photos.map(photo=>({photo,original:originalsById.get(photo.id),thumb:thumbsById.get(photo.id)||null}))};
+  return {albums,...(events?.rows?.length?{events:validateEvents(events.rows)}:{}),...(smart?.rows?.length?{smartCollections:validateSmart(smart.rows)}:{}),items:photos.map(photo=>({photo,original:originalsById.get(photo.id),thumb:thumbsById.get(photo.id)||null}))};
  }catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}
 }
 // Restore only into an empty catalog; check emptiness and write in one transaction.
@@ -53,8 +54,9 @@ export async function restoreEmptyLibrary(db,snapshot){
  const names=['photos','albums','originals','thumbs'],t=db.transaction([...names,'settings'],'readwrite'),p=done(t);
  try{
   const counts=await Promise.all(names.map(name=>req(t.objectStore(name).count())));
-  const settings=t.objectStore('settings'),smart=await req(settings.get(SMART_KEY));
-  if(counts.some(Boolean)||smart?.rows?.length)throw Error('Restore requires an empty library; existing data is unchanged');
+  const settings=t.objectStore('settings'),smart=await req(settings.get(SMART_KEY)),events=await req(settings.get(EVENT_KEY));
+  if(counts.some(Boolean)||smart?.rows?.length||events?.rows?.length)throw Error('Restore requires an empty library; existing data is unchanged');
+  if(snapshot.events?.length)settings.put({token:crypto.randomUUID(),rows:validateEvents(snapshot.events)},EVENT_KEY);
   if(snapshot.smartCollections?.length)settings.put({token:crypto.randomUUID(),rows:validateSmart(snapshot.smartCollections)},SMART_KEY);
   for(const a of snapshot.albums)t.objectStore('albums').add(a);
   for(const {photo,original,thumb} of snapshot.items){
@@ -205,4 +207,14 @@ export async function stopVisualIndex(db,token,state){
  const t=db.transaction('settings','readwrite'),p=done(t);
  try{const store=t.objectStore('settings'),job=await req(store.get(VISUAL_JOB_KEY)),next=finishVisualJob(job,token,state,Date.now());store.put(next,VISUAL_JOB_KEY);await p;return next}
  catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}
+}
+
+export async function changeEvent(db,expected,action,token){
+ const t=db.transaction('settings','readwrite'),p=done(t);
+ try{
+  const store=t.objectStore('settings'),old=await req(store.get(EVENT_KEY));
+  if((old?.token??null)!==expected)throw Error('Events changed in another window; reopen timeline');
+  const record={token,rows:eventMutation(old?.rows||[],action)};
+  store.put(record,EVENT_KEY);await p;return record;
+ }catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}
 }

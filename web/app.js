@@ -1,3 +1,4 @@
+import {dayKey,dayTime,monthBounds,monthGrid,validateEvents,dateMatches,suggestEvents} from './timeline.js';
 import {buildIndexedGroups,groupPage,GROUP_PAGE_SIZE} from './indexed-visual-groups.js';
 import {groupKey,GROUP_REVIEW_KEY} from './visual-groups.js';
 import {VISUAL_JOB_KEY,VISUAL_BATCH,pendingVisualIds} from './visual-index-job.js';
@@ -14,22 +15,23 @@ import {RULES_KEY,validateRules,previewRules} from './filing-rules.js';
 import {MAX_BULK,UNDO_KEY} from './bulk-organize.js';
 import {orderedAlbums,albumPath} from './album-tree.js';
 import {encodeBackup,decodeBackup} from './backup.js';
-import {openLibrary,all,get,put,ingest,edit,addMembership,purge,backupSnapshot,restoreEmptyLibrary,changeAlbum,bulkOrganize,undoBulk,saveFilingRules,applyFilingRules,changeSmart,readCatalog,startImport,commitImportBatch,finishImport,setGroupReviewed,startVisualIndex,commitVisualIndex,stopVisualIndex} from './db.js';import {isPhoto,sha256,photoMatches,choosePrimary,searchText} from './fingerprint.js';
-const $=id=>document.getElementById(id),db=await openLibrary().catch(e=>{document.getElementById('status').textContent=e.message;document.getElementById('emptyTitle').textContent=e.message;throw e});let photos=[],albums=new Map(),view='all',home=true,pageIndex=0,pageCapacity=6,selected=new Set(),current=null,previewUrl=null,urls=[],generation=0,busy=false,cancel=false,folderHandle=null,searchTimer=null,observer=null,reloadRevision=0,catalogToken=null,undoRecord=null,visibleRows=[],smartRecord={token:null,rows:[]},smartMap=new Map();const matchesCurrent=(p,v,q,a)=>collectionMatches(p,v,q,a,smartMap);const viewName=()=>labels[view]||smartMap.get(view.slice(6))?.name||albums.get(view.slice(6))?.name||'Media';const libraryView=new IndexedLibraryView(matchesCurrent,searchText,{schedule:task=>{if(typeof requestIdleCallback==='function')requestIdleCallback(task,{timeout:100});else setTimeout(task,0)}}),previewQueue=new PreviewQueue(4);const say=s=>$('status').textContent=s;const size=n=>n<1024?n+' B':n<1048576?(n/1024).toFixed(1)+' KB':n<1073741824?(n/1048576).toFixed(1)+' MB':(n/1073741824).toFixed(2)+' GB';const labels={all:'All media',images:'Photos',videos:'Videos',shorts:'Shorts (≤3 min)','long-videos':'Long videos','unknown-duration':'Unknown duration',favorites:'Favorites',unfiled:'Unfiled',trash:'Trash'};const worker=typeof Worker!=='undefined'?new Worker('./hash-worker.js',{type:'module'}):null;
+import {openLibrary,all,get,put,ingest,edit,addMembership,purge,backupSnapshot,restoreEmptyLibrary,changeAlbum,bulkOrganize,undoBulk,saveFilingRules,applyFilingRules,changeSmart,readCatalog,startImport,commitImportBatch,finishImport,setGroupReviewed,startVisualIndex,commitVisualIndex,stopVisualIndex,changeEvent} from './db.js';import {isPhoto,sha256,photoMatches,choosePrimary,searchText} from './fingerprint.js';
+const $=id=>document.getElementById(id),db=await openLibrary().catch(e=>{document.getElementById('status').textContent=e.message;document.getElementById('emptyTitle').textContent=e.message;throw e});let photos=[],albums=new Map(),view='all',home=true,pageIndex=0,pageCapacity=6,selected=new Set(),current=null,previewUrl=null,urls=[],generation=0,busy=false,cancel=false,folderHandle=null,searchTimer=null,observer=null,reloadRevision=0,catalogToken=null,undoRecord=null,visibleRows=[],smartRecord={token:null,rows:[]},smartMap=new Map(),eventRecord={token:null,rows:[]},eventMap=new Map();const matchesCurrent=(p,v,q,a)=>v.startsWith('date:')||v.startsWith('event:')?dateMatches(p,v,q,a,eventMap):collectionMatches(p,v,q,a,smartMap);const viewName=()=>labels[view]||(view.startsWith('date:')?view.slice(5):null)||(view.startsWith('event:')?eventMap.get(view.slice(6))?.name:null)||smartMap.get(view.slice(6))?.name||albums.get(view.slice(6))?.name||'Media';const libraryView=new IndexedLibraryView(matchesCurrent,searchText,{schedule:task=>{if(typeof requestIdleCallback==='function')requestIdleCallback(task,{timeout:100});else setTimeout(task,0)}}),previewQueue=new PreviewQueue(4);const say=s=>$('status').textContent=s;const size=n=>n<1024?n+' B':n<1048576?(n/1024).toFixed(1)+' KB':n<1073741824?(n/1048576).toFixed(1)+' MB':(n/1073741824).toFixed(2)+' GB';const labels={all:'All media',images:'Photos',videos:'Videos',shorts:'Shorts (≤3 min)','long-videos':'Long videos','unknown-duration':'Unknown duration',favorites:'Favorites',unfiled:'Unfiled',trash:'Trash'};const worker=typeof Worker!=='undefined'?new Worker('./hash-worker.js',{type:'module'}):null;
 function hash(f){if(!worker)return sha256(f);return new Promise((resolve,reject)=>{worker.onmessage=e=>e.data.error?reject(Error(e.data.error)):resolve(e.data.id);worker.onerror=e=>reject(Error(e.message));worker.postMessage(f)})}
 async function thumbnail(f){let img;try{img=await createImageBitmap(f,{resizeWidth:320,resizeQuality:'low'});const c=document.createElement('canvas');const k=Math.min(1,320/Math.max(img.width,img.height));c.width=Math.max(1,Math.round(img.width*k));c.height=Math.max(1,Math.round(img.height*k));c.getContext('2d').drawImage(img,0,0,c.width,c.height);return await new Promise(r=>c.toBlob(r,'image/webp',.75))}catch{return null}finally{img?.close()}}
 async function reload(force=false){
  const revision=++reloadRevision,snapshot=await readCatalog(db,force?null:catalogToken);
  if(revision!==reloadRevision)return;
- const {rows,changes,groups,undo,smart,token}=snapshot;
+ const {rows,changes,groups,undo,smart,events,token}=snapshot;
+ const eventChanged=(events?.token??null)!==eventRecord.token;if(eventChanged){eventRecord=events||{token:null,rows:[]};eventMap=new Map(validateEvents(eventRecord.rows).map(r=>[r.id,r]))}
  const sameAlbums=JSON.stringify([...albums.values()])===JSON.stringify(groups);
  if(!sameAlbums)albums=new Map(groups.map(a=>[a.id,a]));
  const smartChanged=(smart?.token??null)!==smartRecord.token;
  if(smartChanged){smartRecord=smart||{token:null,rows:[]};smartMap=new Map(validateSmart(smartRecord.rows).map(r=>[r.id,r]))}
  photos=rows??mergeChanges(photos,changes);catalogToken=token;undoRecord=undo||null;
  if(rows!==null||!sameAlbums)libraryView.clear();else if(changes.length)libraryView.update(photos,albums,changes);
- if(smartChanged)libraryView.cache.clear();
- if(view.startsWith('smart:')&&!smartMap.has(view.slice(6))){view='all';home=true;pageIndex=0;selected.clear()}
+ if(smartChanged||eventChanged)libraryView.cache.clear();
+ if((view.startsWith('smart:')&&!smartMap.has(view.slice(6)))||(view.startsWith('event:')&&!eventMap.has(view.slice(6)))){view='all';home=true;pageIndex=0;selected.clear()}
  renderNav();render()
 }
 function renderNav(){for(const b of document.querySelectorAll('[data-view]'))b.classList.toggle('selected',b.dataset.view===view);$('albums').replaceChildren();const sorted=orderedAlbums([...albums.values()]);const count=innerHeight<740||innerWidth<950?2:3;for(const a of sorted.slice(0,count)){const b=document.createElement('button');b.textContent='▱ '+a.path;b.title=a.path;b.classList.toggle('selected',view==='album:'+a.id);b.onclick=()=>switchView('album:'+a.id);$('albums').append(b)}$('moreAlbums').hidden=sorted.length<=count;$('storage').textContent=photos.length.toLocaleString()+' unique originals · '+size(dashboardSummary().bytes)}
@@ -111,7 +113,7 @@ function openAlbumEditor(id=null){
  $('albumDialog').showModal();
 }
 $('newAlbum').onclick=()=>openAlbumEditor();
-$('editCurrentAlbum').onclick=()=>view.startsWith('smart:')?editSmart(smartMap.get(view.slice(6))):openAlbumEditor(view.slice(6));
+$('editCurrentAlbum').onclick=()=>view.startsWith('event:')?editEvent(eventMap.get(view.slice(6))):view.startsWith('smart:')?editSmart(smartMap.get(view.slice(6))):openAlbumEditor(view.slice(6));
 $('saveAlbum').onclick=async()=>{
  if(busy)return;
  const id=editingAlbum||crypto.randomUUID();busy=true;$('saveAlbum').disabled=$('deleteAlbum').disabled=true;
@@ -198,7 +200,7 @@ function dashboardSummary(){
 }
 
 function renderDashboard(g,page){
- const onHome=home&&!$('search').value.trim();$('dashboardExtras').hidden=!onHome;$('viewAll').hidden=!onHome;$('mediaHeading').textContent=onHome?'Recent Photos':viewName();$('saveSearch').hidden=!$('search').value.trim()||!SMART_BASES.includes(view);$('editCurrentAlbum').hidden=!view.startsWith('album:')&&!view.startsWith('smart:');$('editCurrentAlbum').textContent=view.startsWith('smart:')?'Edit smart album':'Edit album';const hour=new Date().getHours();$('heading').textContent=onHome?(hour<12?'Good morning! 👋':hour<18?'Good afternoon! 👋':'Good evening! 👋'):$('mediaHeading').textContent;$('welcome').hidden=!onHome;document.body.classList.toggle('dashboard-home',onHome);
+ const onHome=home&&!$('search').value.trim();$('dashboardExtras').hidden=!onHome;$('viewAll').hidden=!onHome;$('mediaHeading').textContent=onHome?'Recent Photos':viewName();$('saveSearch').hidden=!$('search').value.trim()||!SMART_BASES.includes(view);$('editCurrentAlbum').hidden=!view.startsWith('album:')&&!view.startsWith('smart:')&&!view.startsWith('event:');$('editCurrentAlbum').textContent=view.startsWith('event:')?'Edit event / trip':view.startsWith('smart:')?'Edit smart album':'Edit album';const hour=new Date().getHours();$('heading').textContent=onHome?(hour<12?'Good morning! 👋':hour<18?'Good afternoon! 👋':'Good evening! 👋'):$('mediaHeading').textContent;$('welcome').hidden=!onHome;document.body.classList.toggle('dashboard-home',onHome);
  const summary=dashboardSummary(),{groups,members,duplicates}=summary;renderPeople(g,summary.people,onHome);
  const cards=$('albumCards');cards.replaceChildren();for(const a of groups.slice(0,3)){const info=members.get(a.id)||{count:0};const b=navButton('',()=>switchView('album:'+a.id),'album-card');const cover=node('div','album-cover','▱');b.append(cover,node('strong','',a.name),node('small','',info.count+' items'));cards.append(b);if(onHome)dashboardThumb(g,info.cover?.id,cover)}
  if(!groups.length)cards.append(navButton('+ Create your first album',()=>$('newAlbum').click(),'album-card empty-album'));
@@ -561,6 +563,57 @@ $('saveSmart').onclick=()=>{
  writeSmart({type:'save',id,create:!smartEditing,record:{...smartDraft(),id}});
 };
 $('deleteSmart').onclick=()=>{if(smartEditing&&confirm('Delete this smart album? No media or physical albums will be deleted.'))writeSmart({type:'delete',id:smartEditing})};
+
+
+let eventEditing=null;
+function timelineMonth(){return $('timelineMonth').value}
+function browseDate(key){for(const id of ['timelineDialog','eventsDialog','eventEditor'])if($(id).open)$(id).close();$('search').value='';$('sort').value='old';switchView(key,false)}
+function drawCalendar(){
+ try{
+  const month=timelineMonth(),result=monthGrid(photos,month);
+  const children=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map(x=>node('span','calendar-weekday',x));
+  for(let i=0;i<result.offset;i++)children.push(node('span','calendar-empty',''));
+  result.counts.forEach((count,i)=>{const day=month+'-'+String(i+1).padStart(2,'0'),button=navButton(String(i+1)+(count?' · '+count:''),()=>browseDate('date:'+day));button.setAttribute('aria-label',day+' · '+count+' items');button.disabled=!count;children.push(button)});
+  $('calendarDays').replaceChildren(...children);$('timelineStatus').textContent=result.total+' media items in this month';$('browseMonth').disabled=!result.total;
+ }catch(e){$('timelineStatus').textContent=e.message;$('browseMonth').disabled=true;$('calendarDays').replaceChildren()}
+}
+function openTimeline(){
+ for(const id of ['smartOverview','settingsOverview','eventsDialog'])if($(id).open)$(id).close();
+ if(!timelineMonth()){let latest=0;for(const p of photos)if(!p.trashed&&dayKey(p.date)&&p.date>latest)latest=p.date;$('timelineMonth').value=(dayKey(latest||Date.now())).slice(0,7)}
+ drawCalendar();present('timelineDialog');
+}
+$('openTimeline').onclick=$('settingsTimeline').onclick=$('backTimeline').onclick=openTimeline;
+$('timelineMonth').onchange=drawCalendar;$('browseMonth').onclick=()=>browseDate('date:'+timelineMonth());
+function showEvents(){
+ for(const id of ['timelineDialog','eventSuggestions','eventEditor'])if($(id).open)$(id).close();
+ const rows=eventRecord.rows.slice().sort((a,b)=>b.from.localeCompare(a.from)||a.name.localeCompare(b.name));
+ $('eventStatus').textContent=rows.length+' saved events and trips · dynamic date ranges';
+ setVirtualList($('eventList'),rows.length?rows:[null],r=>{
+  if(!r)return node('p','','No saved events or trips.');
+  const row=node('div','album-tree-row'),open=navButton(r.name+' · '+r.from+' – '+r.through,()=>browseDate('event:'+r.id)),edit=navButton('Edit',()=>editEvent(r));
+  open.setAttribute('aria-label','Open event '+r.name);edit.setAttribute('aria-label','Edit event '+r.name);row.append(open,edit);return row;
+ },{});present('eventsDialog');
+}
+$('timelineEvents').onclick=$('backEvents').onclick=showEvents;
+$('suggestEvents').onclick=()=>{
+ const rows=suggestEvents(photos,timelineMonth());
+ $('eventsDialog').close();setVirtualList($('eventSuggestionList'),rows.length?rows:[null],r=>r?navButton(r.from+' – '+r.through+' · '+r.count+' items',()=>editEvent(null,r)):node('p','','No suggestions for this month.'),{});present('eventSuggestions');
+};
+function editEvent(r=null,suggestion=null){
+ if(busy)return;
+ eventEditing=r?.id||null;const day=timelineMonth()?timelineMonth()+'-01':dayKey(Date.now());
+ $('eventEditorTitle').textContent=r?'Edit event / trip':'New event / trip';$('eventName').value=r?.name||'';$('eventKind').value=r?.kind||'event';$('eventFrom').value=r?.from||suggestion?.from||day;$('eventThrough').value=r?.through||suggestion?.through||day;$('eventError').textContent='';$('deleteEvent').hidden=!r;
+ for(const id of ['eventsDialog','eventSuggestions'])if($(id).open)$(id).close();present('eventEditor');
+}
+$('newEvent').onclick=()=>editEvent();$('cancelEvent').onclick=()=>{if(!busy)showEvents()};
+$('eventEditor').addEventListener('cancel',e=>{if(busy)e.preventDefault()});
+async function writeEvent(action){
+ if(busy)return;busy=true;$('saveEvent').disabled=$('deleteEvent').disabled=true;
+ try{await changeEvent(db,eventRecord.token,action,crypto.randomUUID());$('eventEditor').close();await reload();if(action.type==='save')browseDate('event:'+action.id);else showEvents();say('Event collection updated. Originals unchanged.')}
+ catch(e){$('eventError').textContent=e.message}finally{busy=false;$('saveEvent').disabled=$('deleteEvent').disabled=false;selection()}
+}
+$('saveEvent').onclick=()=>{const id=eventEditing||crypto.randomUUID();writeEvent({type:'save',id,create:!eventEditing,record:{id,name:$('eventName').value,kind:$('eventKind').value,from:$('eventFrom').value,through:$('eventThrough').value}})};
+$('deleteEvent').onclick=()=>{if(eventEditing&&confirm('Delete this date collection? Originals remain unchanged.'))writeEvent({type:'delete',id:eventEditing})};
 
 document.getElementById('buildInfo').textContent='v0.3.2 · '+(await import('./build-info.js')).build.commit.slice(0,12)+' · schema '+db.version+' · '+(await import('./build-info.js')).build.channel;
 folderHandle=await get(db,'settings','folder').catch(()=>null);importSession=await get(db,'settings',IMPORT_KEY);updateImportStatus();visualJob=await get(db,'settings',VISUAL_JOB_KEY);await reload();visualScanStatus();say('Local library ready.');navigator.storage?.persist?.().catch(()=>{});if('serviceWorker'in navigator)navigator.serviceWorker.register('./sw.js').catch(console.warn);
