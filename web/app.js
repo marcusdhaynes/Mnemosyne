@@ -1,3 +1,4 @@
+import {wireRecovery} from './library-recovery.js';
 import {wireIntegrity} from './library-integrity.js';
 import {personKey,validatePeopleGroups,matchesPeople} from './people-groups.js';
 import {dayKey,dayTime,monthBounds,monthGrid,validateEvents,dateMatches,suggestEvents} from './timeline.js';
@@ -661,3 +662,5 @@ $('deletePeopleGroup').onclick=()=>{if(peopleEditing&&confirm('Delete this group
 document.getElementById('buildInfo').textContent='v0.3.2 · '+(await import('./build-info.js')).build.commit.slice(0,12)+' · schema '+db.version+' · '+(await import('./build-info.js')).build.channel;
 folderHandle=await get(db,'settings','folder').catch(()=>null);importSession=await get(db,'settings',IMPORT_KEY);updateImportStatus();visualJob=await get(db,'settings',VISUAL_JOB_KEY);await reload();visualScanStatus();say('Local library ready.');navigator.storage?.persist?.().catch(()=>{});if('serviceWorker'in navigator)navigator.serviceWorker.register('./sw.js').catch(console.warn);
 wireIntegrity(db);
+
+wireRecovery(db,()=>reload(true));
