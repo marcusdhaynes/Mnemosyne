@@ -4,3 +4,6 @@ Reference: approved violet/cyan/pink glass dashboard concept. Web implementation
 
 ## Native application
 Shared lightweight static gradient, glass-style side navigation, three quick actions, compact horizontal navigation, wide photo inspector, live preview and page/album counts; existing catalog, album dialog, thumbnail paging, selection and privacy controls preserved. Settings now group automatic indexing and source controls in an explicit dialog. The native interface uses actual existing people, duplicate and smart collection tools, not fabricated cards. Native build and visual acceptance remain unverified; this is a responsive implementation of the visual direction, not a pixel-identical screenshot recreation.
+
+## Navigation verification
+Browser regression coverage now asserts nine primary destinations, three quick actions, direct People/Smart Collections/Settings routes, one-click search focus, visible wide inspector and no horizontal page overflow at 390 and 1440 px. The new assertions have not yet executed in CI. Existing browser workflow tests remain in place. Mobile primary navigation wraps into two compact rows so every main destination is directly visible. All navigation icons use inline SVG rather than OS-dependent glyphs.

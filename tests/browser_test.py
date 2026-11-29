@@ -4,6 +4,20 @@ PNG=base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42m
 with sync_playwright() as p:
  b=p.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH'),args=['--no-sandbox']); page=b.new_page(viewport={'width':390,'height':844}); errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
  page.goto('http://127.0.0.1:8765');page.get_by_text('Local library ready.').wait_for()
+ # Approved dashboard: direct routes, three quick actions, mobile layout.
+ assert page.locator('.quick-actions button').count()==3
+ assert page.locator('#views button').count()==9
+ assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+ page.locator('#navPeople').click();assert page.locator('#peopleOverview').is_visible();page.locator('#peopleOverview [data-close]').click()
+ page.locator('#smartQuick').click();assert page.locator('#smartOverview').is_visible();page.locator('#smartOverview [data-close]').click()
+ page.locator('#navSettings').click();assert page.locator('#settingsOverview').is_visible();page.locator('#settingsOverview [data-close]').click()
+ page.locator('#navSearch').click();assert page.locator('#search').evaluate('(e)=>document.activeElement===e')
+ page.locator('[data-view=all]').click()
+ page.set_viewport_size({'width':1440,'height':900})
+ assert page.locator('.inspector').is_visible()
+ assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+ page.set_viewport_size({'width':390,'height':844})
+
  page.locator('#import').click(); page.locator('#files').set_input_files([{'name':'first.png','mimeType':'image/png','buffer':PNG},{'name':'copy.png','mimeType':'image/png','buffer':PNG}]);page.get_by_text('Finished: 1 new, 1 duplicates, 0 failed.',exact=False).wait_for()
  assert page.locator('#grid article').count()==1
  for name in ['Amal','Amal and Marcus']:
