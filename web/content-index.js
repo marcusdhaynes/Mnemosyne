@@ -14,7 +14,7 @@ export function planContent(rows,cache,limit=AUTO_BATCH){
 }
 export async function contentInventory(db){
  const t=db.transaction('settings'),p=done(t),map=new Map();
- try{await new Promise((ok,no)=>{const r=t.objectStore('settings').openCursor(IDBKeyRange.bound(CONTENT_PREFIX,CONTENT_PREFIX+'\uffff'));r.onerror=()=>no(r.error);r.onsuccess=()=>{const c=r.result;if(!c){ok();return}const v=c.value,id=String(c.primaryKey??c.key).slice(CONTENT_PREFIX.length);if(v?.version===CONTENT_VERSION)map.set(id,{version:v.version,status:v.status,labels:(v.labels||[]).filter(x=>Object.hasOwn(VISUAL_LABELS,x.id)).map(x=>({id:x.id}))});c.continue()}});await p;return map}catch(e){await p.catch(()=>{});throw e}
+ try{await new Promise((ok,no)=>{const r=t.objectStore('settings').openCursor(IDBKeyRange.bound(CONTENT_PREFIX,CONTENT_PREFIX+'\uffff'));r.onerror=()=>no(r.error);r.onsuccess=()=>{const c=r.result;if(!c){ok();return}const v=c.value,key=String(c.primaryKey??c.key),id=key.slice(CONTENT_PREFIX.length);if(v?.version===CONTENT_VERSION&&/^[a-f0-9]{64}$/.test(id)&&(!v.id||v.id===id))map.set(id,{version:v.version,status:v.status,labels:(v.labels||[]).filter(x=>Object.hasOwn(VISUAL_LABELS,x.id)).map(x=>({id:x.id}))});c.continue()}});await p;return map}catch(e){await p.catch(()=>{});throw e}
 }
 export async function readAuto(db){const t=db.transaction('settings'),p=done(t);try{const r=await req(t.objectStore('settings').get(AUTO_KEY));await p;return r===true}catch(e){await p.catch(()=>{});throw e}}
 export async function writeAuto(db,value){const t=db.transaction('settings','readwrite'),p=done(t);t.objectStore('settings').put(value===true,AUTO_KEY);await p}
