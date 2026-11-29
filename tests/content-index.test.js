@@ -1,0 +1,11 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {planContent,runAutoBatch,AUTO_BATCH} from '../web/content-index.js';
+const row=id=>({id,kind:'photo',size:100,width:128,height:128});
+const cache=new Map([['a',{version:1,labels:[{id:'bright'},{id:'smooth'}]}],['b',{version:1,status:'decode-unavailable',labels:[]}],['c',{version:0,labels:[{id:'bright'}]}],['orphan',{version:1,labels:[{id:'bright'}]}]]);
+test('counts distinguish cached, unavailable, pending, excluded',()=>{const r=planContent([row('a'),row('b'),row('c'),row('d'),{...row('e'),trashed:true}],cache);assert.deepEqual(r.counts,{eligible:4,analyzed:1,unavailable:1,pending:2,ineligible:1});assert.deepEqual(r.pending.map(x=>x.id),['c','d'])});
+test('label inventory excludes stale version and orphan',()=>{const r=planContent([row('a'),row('b'),row('c')],cache);assert.deepEqual([...r.labels.get('bright')],['a']);assert.deepEqual([...r.labels.get('smooth')],['a'])});
+test('batch bounded but total pending counted',()=>{const r=planContent(Array.from({length:50},(_,i)=>row(String(i))),new Map());assert.equal(r.pending.length,AUTO_BATCH);assert.equal(r.counts.pending,50)});
+test('resume selects only pending IDs',async()=>{let seen;const r=await runAutoBatch({db:null,rows:[row('a'),row('b'),row('c')],revision:'rev',inventory:async()=>cache,scan:async(db,rows,opts)=>{seen=rows.map(x=>x.id);assert.equal(opts.revision,'rev');return {attempted:rows.length}}});assert.deepEqual(seen,['c']);assert.equal(r.attempted,1)});
+test('empty queue does not decode',async()=>{const r=await runAutoBatch({db:null,rows:[row('a'),row('b')],revision:'rev',inventory:async()=>cache,scan:async()=>{throw Error('unexpected')}});assert.equal(r.attempted,0)});
+test('cancelled queue does not decode',async()=>{const r=await runAutoBatch({db:null,rows:[row('c')],revision:'rev',inventory:async()=>cache,cancelled:()=>true,scan:async()=>{throw Error('unexpected')}});assert.equal(r.attempted,0)});
