@@ -56,10 +56,10 @@ export async function saveSourceScan(db,snapshot,source,entries,{link=false}={})
   await p;return {links,source:next};
  }catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}
 }
-export function wireSources(db,refresh=async()=>{}){
+export function wireSources(db,refresh=async()=>{},syncActions=null){
  const $=id=>document.getElementById(id),dialog=$('sourcesDialog'),status=$('sourcesStatus'),list=$('sourceResults'),picker=$('trackedSourceFolder');
  let snapshot=null,plan=null,running=false,stop=false;
- function controls(v){running=v;for(const id of ['sourceProfile','sourceName','chooseTrackedFolder','closeSources'])$(id).disabled=v;$('saveSourceScan').disabled=v||!plan;$('linkSourceScan').disabled=v||!plan;$('cancelSourceScan').disabled=!v;$('exportSourceScan').disabled=v||!plan}
+ function controls(v){running=v;for(const id of ['sourceProfile','sourceName','chooseTrackedFolder','closeSources'])$(id).disabled=v;$('saveSourceScan').disabled=v||!plan;$('linkSourceScan').disabled=v||!plan;$('cancelSourceScan').disabled=!v;$('exportSourceScan').disabled=v||!plan;$('syncSourceScan').disabled=v||!plan||!syncActions;$('sourceSyncHistory').disabled=v||!syncActions}
  function clear(){plan=null;list.replaceChildren();controls(false)}
  async function load(){snapshot=await sourceSnapshot(db);const select=$('sourceProfile');select.replaceChildren(new Option('New tracked source',''));for(const s of snapshot.record.sources)select.add(new Option(s.name+' — '+new Date(s.scannedAt).toLocaleDateString(),s.id));$('sourceName').value='';$('sourceName').readOnly=false;clear()}
  $('settingsSources').onclick=async()=>{$('settingsOverview').close();dialog.showModal();controls(true);try{await load();status.textContent='Choose a tracked source or create a new one. Last observed inventories only; unavailable folders are not presumed deleted.'}catch(e){status.textContent=e.message}finally{controls(false)}};
@@ -72,7 +72,7 @@ export function wireSources(db,refresh=async()=>{}){
   try{const previous=snapshot.record.sources.find(s=>s.id===$('sourceProfile').value),{root,rows}=folderPaths(picker.files),name=$('sourceName').value.trim();if(previous&&!confirm((previous.root!==root?'Folder name changed. ':'')+'Confirm this is the same tracked source, not another folder with a similar name.')){status.textContent='Selection cancelled.';return}
    const result=await inventoryFiles(rows,{cancelled:()=>stop,progress:r=>status.textContent=r.checked+' / '+r.total+' checked · '+r.errors+' errors'});
    if(!result.complete){status.textContent='Incomplete scan; previous inventory retained. '+result.errors+' read errors.';return}
-   const source={id:previous?.id||crypto.randomUUID(),name,root},diff=compareInventory(previous?.entries||[],result.entries,snapshot.known);plan={source,entries:result.entries,diff};
+   const source={id:previous?.id||crypto.randomUUID(),name,root},diff=compareInventory(previous?.entries||[],result.entries,snapshot.known);plan={source,entries:result.entries,diff,files:rows};
    const counts=[['New paths',diff.added.length],['No longer observed paths',diff.removed.length],['Changed content at same path',diff.changed.length],['Unchanged paths',diff.unchanged.length],['Possible moves / renames',diff.moved.length],['Ambiguous duplicate moves',diff.ambiguous.length],['Already cataloged files',diff.known],['Not yet cataloged files',diff.unknown]];
    for(const [label,n] of counts){const row=document.createElement('p');row.textContent=label+': '+n;list.append(row)}
    for(const m of diff.moved.slice(0,20)){const row=document.createElement('p');row.textContent=m.from.path+' → '+m.to.path;list.append(row)}
@@ -80,6 +80,18 @@ export function wireSources(db,refresh=async()=>{}){
   }catch(e){status.textContent='Scan failed: '+e.message}finally{picker.value='';controls(false)}
  };
  async function commit(link){if(!plan||running)return;controls(true);try{const r=await saveSourceScan(db,snapshot,plan.source,plan.entries,{link});await refresh();await load();status.textContent='Inventory saved · '+r.links+' new source links. No originals imported or deleted.'}catch(e){plan=null;status.textContent='Save failed: '+e.message}finally{controls(false)}}
+ $('syncSourceScan').onclick=async()=>{
+  if(!plan||running||!syncActions)return;
+  if(!confirm('Import newly discovered media and link exact catalog matches? No original will be removed or overwritten.'))return;
+  controls(true);stop=false;
+  try{const state=await syncActions.read(),signature=await syncActions.signature(plan.entries),resume=syncActions.canResume(state.job,plan.source,signature);
+   const replace=!!state.job&&!resume;
+   if(replace&&!confirm('Another unfinished synchronization exists. Start a new scan checkpoint? Already imported media remain safe.'))return;
+   const result=await syncActions.run(snapshot,plan,{replace,cancelled:()=>stop,progress:j=>status.textContent=j.cursor+' / '+j.total+' synchronized · '+j.added+' new · '+j.linked+' linked · '+j.unchanged+' unchanged · '+j.needsRecovery+' need recovery'});
+   await refresh();await load();status.textContent='Synchronization '+result.state+' · '+result.cursor+' / '+result.total+' processed · '+result.added+' new · '+result.linked+' linked · '+result.unchanged+' unchanged · '+result.needsRecovery+' need recovery'+(result.state==='paused'?'. Reselect the same tracked source to resume.':'');
+  }catch(e){plan=null;await refresh().catch(()=>{});await load().catch(()=>{});status.textContent='Synchronization interrupted: '+e.message+'. Reselect the source to resume.'}finally{controls(false)}
+ };
+ $('sourceSyncHistory').onclick=async()=>{if(running||!syncActions)return;clear();controls(true);try{const state=await syncActions.read();const jobs=[state.job,...state.history].filter(Boolean);for(const j of jobs){const row=document.createElement('p');row.textContent=j.name+' · '+j.state+' · '+j.cursor+'/'+j.total+' · '+j.added+' new · '+j.linked+' linked · '+j.unchanged+' unchanged · '+j.needsRecovery+' need recovery · attempt '+j.attempt+' · '+new Date(j.updated).toLocaleString();list.append(row)}status.textContent=jobs.length?jobs.length+' synchronization records':'No synchronization history.'}catch(e){status.textContent=e.message}finally{controls(false)}};
  $('saveSourceScan').onclick=()=>commit(false);$('linkSourceScan').onclick=()=>commit(true);
- $('exportSourceScan').onclick=()=>{if(!plan)return;const url=URL.createObjectURL(new Blob([JSON.stringify({version:1,...plan},null,2)],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download='mnemosyne-source-reconciliation.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};
+ $('exportSourceScan').onclick=()=>{if(!plan)return;const url=URL.createObjectURL(new Blob([JSON.stringify({version:1,source:plan.source,entries:plan.entries,diff:plan.diff},null,2)],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download='mnemosyne-source-reconciliation.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};
 }
