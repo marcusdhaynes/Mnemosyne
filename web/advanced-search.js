@@ -1,0 +1,100 @@
+import {searchText} from './fingerprint.js';
+import {mediaMatches} from './media.js';
+import {personKey} from './people-groups.js';
+import {albumPath} from './album-tree.js';
+export const ADVANCED_KEY='advanced-search-presets-v1',MAX_PRESETS=50;
+const lower=x=>x.trim().toLocaleLowerCase();
+const req=r=>new Promise((ok,no)=>{r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
+const done=t=>new Promise((ok,no)=>{t.oncomplete=ok;t.onabort=()=>no(t.error||Error('Transaction aborted'));t.onerror=()=>no(t.error||Error('Transaction failed'))});
+export function parseExpression(value){
+ if(typeof value!=='string'||value.length>500)throw Error('Search expression exceeds 500 characters');
+ const tokens=[];let i=0;
+ while(i<value.length){
+  if(/\s/.test(value[i])){i++;continue}
+  if(value[i]==='"'){const end=value.indexOf('"',i+1);if(end<0)throw Error('Unclosed quoted phrase');const text=lower(value.slice(i+1,end));if(!text)throw Error('Empty phrase');tokens.push({term:text});i=end+1}
+  else{let end=i;while(end<value.length&&!/\s|"/.test(value[end]))end++;const word=value.slice(i,end);i=end;
+   if(['AND','OR','NOT'].includes(word))tokens.push({op:word});
+   else if(word==='-'||word.startsWith('-')){tokens.push({op:'NOT'});if(word.length>1)tokens.push({term:lower(word.slice(1))})}
+   else tokens.push({term:lower(word)});
+  }
+  if(tokens.length>80)throw Error('Maximum 80 expression tokens');
+ }
+ if(!tokens.length)return [];
+ const groups=[[]];let negate=false,expect=true;
+ for(const token of tokens){
+  if(token.op==='NOT'){if(negate)throw Error('Repeated NOT');negate=true;expect=true;continue}
+  if(token.op==='AND'||token.op==='OR'){
+   if(expect||negate)throw Error('Expected search term before '+token.op);
+   if(token.op==='OR')groups.push([]);expect=true;continue;
+  }
+  groups.at(-1).push({text:token.term,negate});negate=false;expect=false;
+ }
+ if(expect||negate)throw Error('Expression must end with a search term');
+ return groups;
+}
+export function expressionMatches(groups,text){return !groups.length||groups.some(g=>g.every(t=>text.includes(t.text)!==t.negate))}
+const enums={kind:['all','images','videos','shorts','long-videos','unknown-duration'],orientation:['any','landscape','portrait','square'],favorite:['any','yes','no'],tagMode:['all','any'],peopleMode:['all','any']};
+const split=(v,max=20)=>{if(typeof v!=='string'||v.length>1000)throw Error('Invalid list');const list=[...new Set(v.split(',').map(lower).filter(Boolean))];if(list.length>max||list.some(x=>x.length>120))throw Error('Maximum 20 values, 120 characters each');return list.join(', ')};
+const num=(v,label)=>{if(v===''||v===null||v===undefined)return null;if(typeof v!=='number'&&typeof v!=='string'||typeof v==='string'&&!/^\d+(\.\d+)?$/.test(v))throw Error('Invalid '+label);const n=Number(v);if(!Number.isFinite(n)||n<0||n>1e9)throw Error('Invalid '+label);return n};
+const date=v=>{if(!v)return '';if(typeof v!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(v)||!Number.isFinite(Date.parse(v+'T00:00:00Z'))||new Date(v+'T00:00:00Z').toISOString().slice(0,10)!==v)throw Error('Invalid date');return v};
+export function validateFilter(input={}){
+ const out={expression:input.expression??'',tags:split(input.tags??''),excludeTags:split(input.excludeTags??''),people:split(input.people??''),camera:input.camera??'',source:input.source??'',album:input.album??'',from:date(input.from),to:date(input.to)};
+ parseExpression(out.expression);
+ for(const k of ['camera','source','album']){if(typeof out[k]!=='string'||out[k].length>250)throw Error('Invalid '+k);out[k]=out[k].trim()}
+ for(const [key,values] of Object.entries(enums)){out[key]=input[key]??values[0];if(!values.includes(out[key]))throw Error('Invalid '+key)}
+ for(const k of ['minMiB','maxMiB','minWidth','maxWidth','minHeight','maxHeight'])out[k]=num(input[k],k);
+ for(const k of ['Width','Height'])for(const bound of ['min','max'])if(out[bound+k]!==null&&!Number.isInteger(out[bound+k]))throw Error('Resolution must use whole pixels');
+ for(const k of ['MiB','Width','Height'])if(out['min'+k]!==null&&out['max'+k]!==null&&out['min'+k]>out['max'+k])throw Error('Minimum exceeds maximum');
+ if(out.from&&out.to&&out.from>out.to)throw Error('Start date follows end date');
+ return out;
+}
+const values=s=>s?s.split(', '):[];
+const inRange=(v,min,max)=>min===null&&max===null||Number.isFinite(v)&&v>=0&&(min===null||v>=min)&&(max===null||v<=max);
+const setMatches=(wanted,actual,mode)=>!wanted.length||(mode==='any'?wanted.some(t=>actual.has(t)):wanted.every(t=>actual.has(t)));
+export function compileFilter(raw){
+ const f=validateFilter(raw),groups=parseExpression(f.expression),tags=values(f.tags),excluded=values(f.excludeTags),people=values(f.people).map(personKey);
+ const from=f.from?Date.parse(f.from+'T00:00:00Z'):null,to=f.to?Date.parse(f.to+'T00:00:00Z')+86400000:null;
+ const camera=lower(f.camera),source=lower(f.source),album=lower(f.album);
+ return (p,albums)=>{
+  if(p.trashed||!mediaMatches(p,f.kind)||f.favorite==='yes'&&!p.favorite||f.favorite==='no'&&p.favorite)return false;
+  if((from!==null||to!==null)&&(!Number.isFinite(p.date)||from!==null&&p.date<from||to!==null&&p.date>=to))return false;
+  if(!inRange(p.size/1048576,f.minMiB,f.maxMiB)||!inRange(p.width,f.minWidth,f.maxWidth)||!inRange(p.height,f.minHeight,f.maxHeight))return false;
+  if(f.orientation!=='any'){
+   const w=p.width,h=p.height;if(!(Number.isFinite(w)&&Number.isFinite(h)&&w>0&&h>0))return false;
+   if((w>h?'landscape':w<h?'portrait':'square')!==f.orientation)return false;
+  }
+  if(camera&&!lower([p.cameraMake,p.cameraModel].filter(Boolean).join(' ')).includes(camera))return false;
+  if(source&&!(p.sources||[]).some(s=>lower(s.label+' '+s.path).includes(source)))return false;
+  if(album&&!(p.albums||[]).some(id=>lower(albums.get(id)?.name||'').includes(album)))return false;
+  if(groups.length&&!expressionMatches(groups,searchText(p,albums)))return false;
+  if(tags.length||excluded.length||people.length){const actual=new Set((p.tags||[]).map(lower));if(!setMatches(tags,actual,f.tagMode)||excluded.some(t=>actual.has(t)))return false;
+   const names=new Set((p.tags||[]).filter(t=>lower(t).startsWith('person:')).map(t=>personKey(t.trim().slice(7))));if(!setMatches(people,names,f.peopleMode))return false}
+  return true;
+ }
+}
+export function validatePresets(rows){
+ if(!Array.isArray(rows)||rows.length>MAX_PRESETS)throw Error('Maximum 50 presets');
+ const ids=new Set(),names=new Set();
+ return rows.map(r=>{if(!r||typeof r.id!=='string'||!/^[a-zA-Z0-9_-]{1,128}$/.test(r.id)||ids.has(r.id)||typeof r.name!=='string'||!r.name.trim()||r.name.trim().length>80||names.has(lower(r.name)))throw Error('Invalid or duplicate preset');ids.add(r.id);names.add(lower(r.name));return {id:r.id,name:r.name.trim(),filter:validateFilter(r.filter)}})
+}
+export async function readPresets(db){const t=db.transaction('settings'),p=done(t);try{const r=await req(t.objectStore('settings').get(ADVANCED_KEY));await p;return {token:r?.token??null,rows:validatePresets(r?.rows||[])}}catch(e){await p.catch(()=>{});throw e}}
+export async function savePresets(db,expected,rows){const clean=validatePresets(rows),t=db.transaction('settings','readwrite'),p=done(t);try{const s=t.objectStore('settings'),old=await req(s.get(ADVANCED_KEY));if((old?.token??null)!==expected)throw Error('Presets changed in another tab; reopen search');const r={token:crypto.randomUUID(),rows:clean};s.put(r,ADVANCED_KEY);await p;return r}catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}}
+export function wireAdvanced(db,{photos,albums,apply}){
+ const $=id=>document.getElementById(id),dialog=$('advancedDialog'),status=$('advancedStatus'),select=$('advancedPreset');
+ const keys=['expression','tags','excludeTags','people','camera','source','album','from','to','kind','orientation','favorite','tagMode','peopleMode','minMiB','maxMiB','minWidth','maxWidth','minHeight','maxHeight'];
+ let record={token:null,rows:[]},working=false,timer=null;
+ const field=k=>$('adv'+k[0].toUpperCase()+k.slice(1)),draft=()=>validateFilter(Object.fromEntries(keys.map(k=>[k,field(k).value])));
+ function fields(filter){const f=validateFilter(filter);for(const k of keys)field(k).value=f[k]??''}
+ function preview(){clearTimeout(timer);timer=setTimeout(()=>{try{const match=compileFilter(draft()),a=albums();let n=0;for(const p of photos())if(match(p,a))n++;status.textContent=n.toLocaleString()+' matching media items'}catch(e){status.textContent=e.message}},200)}
+ function controls(v){working=v;for(const id of ['advancedPreset','advancedApply','advancedSave','advancedDelete','advancedReset','advancedOpen','advancedClose'])$(id).disabled=v}
+ function draw(id=''){select.replaceChildren(new Option('Custom search',''));for(const r of record.rows)select.add(new Option(r.name,r.id));select.value=id;$('advancedName').value=record.rows.find(r=>r.id===id)?.name||''}
+ async function open(){if(working)return;dialog.showModal();controls(true);try{record=await readPresets(db);draw(select.value);preview()}catch(e){status.textContent=e.message}finally{controls(false)}}
+ $('advancedOpen').onclick=open;$('settingsAdvanced').onclick=()=>{$('settingsOverview').close();open()};
+ select.onchange=()=>{const r=record.rows.find(x=>x.id===select.value);$('advancedName').value=r?.name||'';fields(r?.filter||{});preview()};
+ for(const k of keys)field(k).oninput=preview;
+ $('advancedReset').onclick=()=>{draw();fields({});preview()};
+ $('advancedApply').onclick=()=>{try{const f=draft();dialog.close();apply(f,select.value?record.rows.find(x=>x.id===select.value)?.name:'Advanced search')}catch(e){status.textContent=e.message}};
+ $('advancedSave').onclick=async()=>{if(working)return;controls(true);try{const filter=draft(),id=select.value||crypto.randomUUID(),name=$('advancedName').value,rows=[...record.rows.filter(r=>r.id!==id),{id,name,filter}];record=await savePresets(db,record.token,rows);draw(id);status.textContent='Search preset saved'}catch(e){status.textContent=e.message}finally{controls(false)}};
+ $('advancedDelete').onclick=async()=>{if(working||!select.value||!confirm('Delete this search preset? Media are unchanged.'))return;controls(true);try{record=await savePresets(db,record.token,record.rows.filter(r=>r.id!==select.value));draw();status.textContent='Search preset deleted'}catch(e){status.textContent=e.message}finally{controls(false)}};
+ fields({});
+}
