@@ -99,9 +99,11 @@ export function wireRecovery(db,refresh=async()=>{}){
   }catch(e){status.textContent='Recovery interrupted: '+e.message}
   finally{controls(false)}
  };
- $('showQuarantine').onclick=async()=>{if(running)return;controls(true);list.replaceChildren();
-  try{const keys=await quarantineKeys(db);status.textContent=keys.length+' retained damaged originals. Showing up to 100; quarantine is not included in normal backup.';
-   for(const key of keys.slice(0,100)){const b=document.createElement('button');b.textContent='Download damaged copy '+key.slice(QUARANTINE.length,QUARANTINE.length+12);b.onclick=async()=>{try{const item=await quarantineItem(db,key);if(!(item?.blob instanceof Blob))throw Error('Copy unavailable');download(item.blob,'damaged-'+key.slice(QUARANTINE.length).replace(':','-')+'.bin')}catch(e){status.textContent=e.message}};list.append(b)}
+ $('showQuarantine').onclick=async()=>{if(running)return;plan=[];controls(true);list.replaceChildren();
+  try{const keys=await quarantineKeys(db);let page=0;function renderPage(){list.replaceChildren();status.textContent=keys.length+' retained damaged originals. Quarantine is not included in normal backup.';
+   for(const key of keys.slice(page*100,(page+1)*100)){const b=document.createElement('button');b.textContent='Download damaged copy '+key.slice(QUARANTINE.length,QUARANTINE.length+12);b.onclick=async()=>{try{const item=await quarantineItem(db,key);if(!(item?.blob instanceof Blob))throw Error('Copy unavailable');download(item.blob,'damaged-'+key.slice(QUARANTINE.length).replace(':','-')+'.bin')}catch(e){status.textContent=e.message}};list.append(b)}
+   for(const [label,delta] of [['Previous',-1],['Next',1]]){const b=document.createElement('button');b.textContent=label;b.disabled=page+delta<0||(page+delta)*100>=keys.length;b.onclick=()=>{page+=delta;renderPage()};if(keys.length>100)list.append(b)}
+   }renderPage();
   }catch(e){status.textContent='Quarantine unavailable: '+e.message}finally{controls(false)}
  };
 }
