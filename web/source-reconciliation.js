@@ -61,7 +61,7 @@ export function wireSources(db,refresh=async()=>{}){
  let snapshot=null,plan=null,running=false,stop=false;
  function controls(v){running=v;for(const id of ['sourceProfile','sourceName','chooseTrackedFolder','closeSources'])$(id).disabled=v;$('saveSourceScan').disabled=v||!plan;$('linkSourceScan').disabled=v||!plan;$('cancelSourceScan').disabled=!v;$('exportSourceScan').disabled=v||!plan}
  function clear(){plan=null;list.replaceChildren();controls(false)}
- async function load(){snapshot=await sourceSnapshot(db);const select=$('sourceProfile');select.replaceChildren(new Option('New tracked source',''));for(const s of snapshot.record.sources)select.add(new Option(s.name+' — '+new Date(s.scannedAt).toLocaleDateString(),s.id));$('sourceName').value='';clear()}
+ async function load(){snapshot=await sourceSnapshot(db);const select=$('sourceProfile');select.replaceChildren(new Option('New tracked source',''));for(const s of snapshot.record.sources)select.add(new Option(s.name+' — '+new Date(s.scannedAt).toLocaleDateString(),s.id));$('sourceName').value='';$('sourceName').readOnly=false;clear()}
  $('settingsSources').onclick=async()=>{$('settingsOverview').close();dialog.showModal();controls(true);try{await load();status.textContent='Choose a tracked source or create a new one. Last observed inventories only; unavailable folders are not presumed deleted.'}catch(e){status.textContent=e.message}finally{controls(false)}};
  $('sourceProfile').onchange=()=>{clear();const s=snapshot?.record.sources.find(s=>s.id===$('sourceProfile').value);$('sourceName').value=s?.name||'';$('sourceName').readOnly=!!s;status.textContent=s?'Last successful scan: '+new Date(s.scannedAt).toLocaleString()+' · '+s.entries.length+' media files. Select the same folder.':'Enter a name for the new tracked source.'};
  $('sourceName').oninput=clear;
@@ -69,7 +69,7 @@ export function wireSources(db,refresh=async()=>{}){
  $('cancelSourceScan').onclick=()=>{stop=true;$('cancelSourceScan').disabled=true};
  dialog.addEventListener('cancel',e=>{if(running){e.preventDefault();stop=true}});
  picker.onchange=async()=>{if(running||!picker.files.length)return;clear();controls(true);stop=false;
-  try{const previous=snapshot.record.sources.find(s=>s.id===$('sourceProfile').value),{root,rows}=folderPaths(picker.files),name=$('sourceName').value.trim();if(previous&&previous.root!==root&&!confirm('Folder name changed. Confirm this is the same tracked source.')){status.textContent='Selection cancelled.';return}
+  try{const previous=snapshot.record.sources.find(s=>s.id===$('sourceProfile').value),{root,rows}=folderPaths(picker.files),name=$('sourceName').value.trim();if(previous&&!confirm((previous.root!==root?'Folder name changed. ':'')+'Confirm this is the same tracked source, not another folder with a similar name.')){status.textContent='Selection cancelled.';return}
    const result=await inventoryFiles(rows,{cancelled:()=>stop,progress:r=>status.textContent=r.checked+' / '+r.total+' checked · '+r.errors+' errors'});
    if(!result.complete){status.textContent='Incomplete scan; previous inventory retained. '+result.errors+' read errors.';return}
    const source={id:previous?.id||crypto.randomUUID(),name,root},diff=compareInventory(previous?.entries||[],result.entries,snapshot.known);plan={source,entries:result.entries,diff};
