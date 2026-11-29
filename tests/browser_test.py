@@ -57,4 +57,20 @@ with sync_playwright() as p:
   page.locator('[data-view=videos]').click();page.get_by_role('button',name='Open clip.webm').wait_for()
   assert page.locator('#grid article').count()==1
   assert not errors,errors
+
+ # Populate a synthetic catalog only in this disposable browser context.
+ page.evaluate("""async()=>{const {openLibrary,put}=await import('./db.js');const db=await openLibrary();for(let i=0;i<30;i++)await put(db,'albums',{id:'viewport-album-'+i,name:'Viewport album '+String(i).padStart(2,'0')});for(let i=0;i<45;i++)await put(db,'photos',{id:'viewport-photo-'+i,name:'Viewport photo '+i+'.png',size:12,type:'image/png',date:1700000000000+i,dateSource:'fixture',sources:[{label:'fixture',path:'photo'+i}],albums:[],primary:null,tags:[],favorite:false,trashed:false,kind:'photo'});db.close()}""")
+ page.reload();page.get_by_text('Local library ready.').wait_for()
+ for width,height in [(390,844),(360,640),(768,1024),(1280,720),(1440,900)]:
+  page.set_viewport_size({'width':width,'height':height})
+  page.locator('[data-view=all]').click();page.locator('#viewAll').click()
+  page.wait_for_function("""()=>{const g=document.getElementById('grid'),r=g.getBoundingClientRect();return g.children.length>0&&[...g.children].every(t=>{const b=t.getBoundingClientRect();return b.width>0&&b.height>0&&b.bottom<=r.bottom+1&&b.right<=r.right+1})}""")
+  fit()
+  page.locator('#navAlbums').click()
+  assert page.locator('#albumsOverview').evaluate('(e)=>e.scrollHeight <= e.clientHeight+1')
+  page.locator('#albumsOverview .list-pager button').last.click()
+  assert page.locator('#albumOverviewList button:visible').count()>0
+  page.locator('#albumsOverview [data-close]').click()
+ assert not errors,errors
+ print('PASS: viewport-bound media pages and album list pagination with populated catalog')
  print('PASS: photo and video duplicate import, albums, persistence, trash, restore, deletion, Shorts, metadata and preview');b.close()
