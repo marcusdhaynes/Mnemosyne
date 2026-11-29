@@ -1,3 +1,4 @@
+import {searchText} from './fingerprint.js';
 import {compileFilter,validateFilter} from './advanced-search.js';
 import {mediaMatches} from './media.js';
 import {personKey,personKeys} from './people-groups.js';
@@ -39,7 +40,7 @@ export class AdvancedIndex {
    const o=orientation(p);if(o)add(key('orientation',o),i);
    for(const tag of new Set((p.tags||[]).map(norm))){add(key('tag',tag),i);suggest('tags',tag)}
    for(const person of personKeys(p)){add(key('person',person),i);suggest('people',person)}
-   for(const k of dimensions){const n=numeric(p,k);if(n!==null)this.ranges.get(k).push([n,i])}
+   for(const k of dimensions){const n=numeric(p,k);if(n!==null)this.ranges.get(k).push([k==='size'?n/1048576:n,i])}
    suggest('camera',[p.cameraMake,p.cameraModel].filter(Boolean).join(' '));
    for(const label of new Set((p.sources||[]).map(s=>s.label)))suggest('source',label);
    for(const id of new Set(p.albums||[]))suggest('album',this.albums.get(id)?.name);
@@ -57,7 +58,7 @@ export class AdvancedIndex {
   if(f.orientation!=='any')options.push(get('orientation',f.orientation));
   list('tag',parts(f.tags),f.tagMode);list('person',parts(f.people).map(personKey),f.peopleMode);
   const range=(k,min,max,exclusive=false)=>{if(min===null&&max===null)return;const a=this.ranges.get(k),l=min===null?0:lowerBound(a,min),r=max===null?a.length:exclusive?lowerBound(a,max):upperBound(a,max);options.push({length:Math.max(0,r-l),*[Symbol.iterator](){for(let j=l;j<r;j++)yield a[j][1]}})};
-  range('size',f.minMiB===null?null:f.minMiB*1048576,f.maxMiB===null?null:f.maxMiB*1048576);
+  range('size',f.minMiB,f.maxMiB);
   range('width',f.minWidth,f.maxWidth);range('height',f.minHeight,f.maxHeight);
   range('date',f.from?Date.parse(f.from+'T00:00:00Z'):null,f.to?Date.parse(f.to+'T00:00:00Z')+86400000:null,true);
   if(!options.length)return null;
@@ -67,7 +68,7 @@ export class AdvancedIndex {
   this.ensure(rows,albums);const f=validateFilter(raw),q=query.toLocaleLowerCase(),cacheKey=JSON.stringify([f,q,sort]);
   if(this.cache.has(cacheKey))return this.cache.get(cacheKey);
   const match=compileFilter(f),candidates=this.candidate(f),result=[];let checked=0;
-  const test=p=>{checked++;if(match(p,albums)&&(!q||[p.name,...[p.cameraMake,p.cameraModel].filter(Boolean),...p.tags,...p.albums.map(id=>albums.get(id)?.name||''),...p.sources.map(s=>s.path)].join(' ').toLocaleLowerCase().includes(q)))result.push(p)};
+  const test=p=>{checked++;if(match(p,albums)&&(!q||searchText(p,albums).includes(q)))result.push(p)};
   if(candidates===null)for(const p of rows)test(p);else for(const i of candidates)test(rows[i]);
   result.sort((a,b)=>(sort==='name'?a.name.localeCompare(b.name):sort==='old'?a.date-b.date:b.date-a.date)||a.id.localeCompare(b.id));
   this.stats.candidates=checked;this.stats.verified=result.length;
