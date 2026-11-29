@@ -13,7 +13,13 @@ with sync_playwright() as p:
  page.locator('#navSettings').click();assert page.locator('#settingsOverview').is_visible();page.locator('#settingsOverview [data-close]').click()
  page.locator('#navSearch').click();assert page.locator('#search').evaluate('(e)=>document.activeElement===e')
  page.locator('[data-view=all]').click()
- page.locator('#settingsOverview').is_hidden()
+ assert page.locator('#settingsOverview').is_hidden()
+ def fit():
+  assert page.evaluate('document.documentElement.scrollHeight <= innerHeight && document.documentElement.scrollWidth <= innerWidth')
+  assert page.locator('.app-shell').evaluate('(e)=>e.getBoundingClientRect().bottom <= innerHeight+1')
+ for width,height in [(390,844),(360,640),(768,1024),(1280,720),(1440,900)]:
+  page.set_viewport_size({'width':width,'height':height});fit()
+  page.locator('#navSettings').click();assert page.locator('#settingsOverview').evaluate('(e)=>e.scrollHeight <= e.clientHeight+1');page.locator('#settingsOverview [data-close]').click()
  page.set_viewport_size({'width':1440,'height':900})
  assert page.locator('.inspector').is_visible()
  assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
@@ -22,7 +28,7 @@ with sync_playwright() as p:
  page.locator('#import').click(); page.locator('#files').set_input_files([{'name':'first.png','mimeType':'image/png','buffer':PNG},{'name':'copy.png','mimeType':'image/png','buffer':PNG}]);page.get_by_text('Finished: 1 new, 1 duplicates, 0 failed.',exact=False).wait_for()
  assert page.locator('#grid article').count()==1
  for name in ['Amal','Amal and Marcus']:
-  page.locator('#newAlbum').click();page.locator('#albumName').fill(name);page.locator('#saveAlbum').click();page.locator('#albums button').filter(has_text=name).first.wait_for()
+  page.locator('#createAlbumQuick').click();page.locator('#albumName').fill(name);page.locator('#saveAlbum').click();page.locator('#albums button').filter(has_text=name).first.wait_for()
  page.get_by_role('button',name='Open first.png').click();page.locator('#membership input').nth(0).check();page.locator('#membership input').nth(1).check();page.locator('#savePhoto').click();page.locator('#albums button').nth(0).click();assert page.locator('#grid article').count()==1;page.locator('#albums button').nth(1).click();assert page.locator('#grid article').count()==1
  assert page.evaluate('''async()=>{const db=await new Promise((r,j)=>{const q=indexedDB.open('iris-library-v1');q.onsuccess=()=>r(q.result);q.onerror=j});return await new Promise(r=>{const q=db.transaction('originals').objectStore('originals').count();q.onsuccess=()=>r(q.result)})}''')==1
  page.reload();page.get_by_text('Local library ready.').wait_for();assert page.locator('#grid article').count()==1

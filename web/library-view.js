@@ -2,16 +2,17 @@ export const PAGE_SIZE=120;
 // Cache only the current query; keep page navigation from repeatedly sorting.
 export class LibraryView {
   constructor(matches){this.matches=matches;this.cached=null;}
-  page(rows,albums,view,query,sort,index=0){
+  page(rows,albums,view,query,sort,index=0,limit=PAGE_SIZE){
+    if(!Number.isSafeInteger(limit)||limit<1||limit>PAGE_SIZE)throw new RangeError("Invalid page size");
     const old=this.cached;
     if(!old||old.rows!==rows||old.albums!==albums||old.view!==view||old.query!==query||old.sort!==sort){
       const result=rows.filter(row=>this.matches(row,view,query,albums));
       result.sort((a,b)=>((sort==='name'?a.name.localeCompare(b.name):sort==='old'?a.date-b.date:b.date-a.date)||a.id.localeCompare(b.id)));
       this.cached={rows,albums,view,query,sort,result};
     }
-    const result=this.cached.result,total=result.length,pages=Math.max(1,Math.ceil(total/PAGE_SIZE));
+    const result=this.cached.result,total=result.length,pages=Math.max(1,Math.ceil(total/limit));
     index=Math.max(0,Math.min(pages-1,Number.isSafeInteger(index)?index:0));
-    return {rows:result.slice(index*PAGE_SIZE,(index+1)*PAGE_SIZE),total,pages,index};
+    return {rows:result.slice(index*limit,(index+1)*limit),total,pages,index};
   }
   clear(){this.cached=null;}
 }
