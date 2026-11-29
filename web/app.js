@@ -1,3 +1,4 @@
+import {wireStorage} from './storage-management.js';
 import {readSync,inventorySignature,canResume,synchronizeSource} from './source-sync.js';
 import {wireSources} from './source-reconciliation.js';
 import {wireRecovery} from './library-recovery.js';
@@ -678,3 +679,10 @@ wireSources(db,()=>reload(true),{
   },options)}finally{busy=false}
  }
 });
+
+wireStorage(db,async(file,photo)=>{
+ if(file.size>40*1024*1024)return null;
+ if(photo.kind==='video'||isVideo(file))return (await inspectVideo(file)).thumb;
+ if(Number.isFinite(photo.width)&&Number.isFinite(photo.height)&&photo.width*photo.height>32000000)return null;
+ return thumbnail(file);
+},()=>reload(true));
