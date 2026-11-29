@@ -162,27 +162,70 @@ def check_catalog(path, expected):
         return names
 
 
+def transient_adb_error(error):
+    if not isinstance(error, subprocess.CalledProcessError):
+        return False
+    detail = ' '.join(str(v or '') for v in (error.stderr, error.stdout)).lower()
+    return any(message in detail for message in (
+        'device offline', 'device still connecting', 'transport is closing',
+        'connection reset by peer', 'closed transport', 'device not found'
+    ))
+
+
+def retry_transport(operation, reconnect, attempts=3):
+    """Retry only read-only evidence acquisition on recognized transport errors."""
+    for attempt in range(attempts):
+        try:
+            return operation(attempt)
+        except subprocess.CalledProcessError as error:
+            if not transient_adb_error(error) or attempt+1==attempts:
+                raise
+            reconnect()
+
+
+def wait_root_transport(adb, seconds=45):
+    deadline=time.monotonic()+seconds
+    while time.monotonic()<deadline:
+        try:
+            if (command(*adb,'get-state',timeout=5)=='device'
+                and command(*adb,'shell','id','-u',timeout=5)=='0'
+                and command(*adb,'shell','getprop','sys.boot_completed',timeout=5)=='1'):
+                return
+        except (subprocess.CalledProcessError,subprocess.TimeoutExpired) as error:
+            if isinstance(error,subprocess.CalledProcessError) and not transient_adb_error(error):
+                raise
+        time.sleep(1)
+    raise RuntimeError('Dedicated emulator root transport did not stabilize')
+
+
 def snapshot_catalog(adb, output, phase, expected):
     # Root is restricted to the disposable emulator after stopping the app.
-    # Preserve SQLite WAL alongside the database if present.
+    # Each retry takes a complete fresh snapshot, never mixes SQLite sidecars.
     if command(*adb, 'shell', 'id', '-u') != '0':
         command(*adb, 'root')
-        command(*adb, 'wait-for-device', timeout=60)
-    if command(*adb, 'shell', 'id', '-u') != '0':
-        raise RuntimeError('Dedicated emulator does not support read-only catalog inspection')
-    pid = subprocess.run([*adb, 'shell', 'pidof', PACKAGE], capture_output=True, text=True, timeout=30)
-    if pid.stdout.strip() or pid.returncode not in (0, 1):
-        raise RuntimeError('Cannot establish stopped application')
     root = '/data/user/0/' + PACKAGE + '/files/Iris/'
-    dest = output / f'catalog-{phase}'
-    dest.mkdir()
-    for filename in ('catalog.db', 'catalog.db-wal', 'catalog.db-shm'):
-        exists = command(*adb, 'shell', 'if', 'test', '-f', root + filename, ';', 'then', 'echo', 'yes', ';', 'fi')
-        if exists == 'yes':
-            command(*adb, 'pull', root + filename, dest / filename)
-        elif filename == 'catalog.db':
-            raise RuntimeError('Catalog database not found')
-    return check_catalog((dest / 'catalog.db').resolve(), expected)
+    def acquire(attempt):
+        wait_root_transport(adb)
+        pid = subprocess.run([*adb, 'shell', 'pidof', PACKAGE], capture_output=True, text=True, timeout=30)
+        if pid.returncode not in (0,1) or pid.stderr.strip():
+            pid.check_returncode()
+            raise RuntimeError('Unexpected process inspection error: '+pid.stderr)
+        if pid.stdout.strip():
+            raise RuntimeError('Cannot establish stopped application')
+        dest = output / f'catalog-{phase}-attempt-{attempt+1}'
+        dest.mkdir()
+        for filename in ('catalog.db', 'catalog.db-wal', 'catalog.db-shm'):
+            exists = command(*adb, 'shell', 'if', 'test', '-f', root + filename, ';', 'then', 'echo', 'yes', ';', 'fi')
+            if exists == 'yes':
+                command(*adb, 'pull', root + filename, dest / filename)
+            elif filename == 'catalog.db':
+                raise RuntimeError('Catalog database not found')
+        # Validate the complete snapshot once; integrity errors are never retried.
+        return check_catalog((dest / 'catalog.db').resolve(), expected)
+    def reconnect():
+        command(*adb,'wait-for-device',timeout=60)
+        wait_root_transport(adb)
+    return retry_transport(acquire,reconnect)
 
 
 def run(qualified, output):

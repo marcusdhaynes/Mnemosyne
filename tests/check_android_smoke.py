@@ -73,3 +73,29 @@ assert album_edit_bounds(dialog.replace('text="Create"','text="Other"')) is None
 assert album_edit_bounds(dialog.replace('android.widget.EditText','android.widget.TextView')) is None
 reject('ambiguous album editors',lambda:album_edit_bounds(dialog.replace('</hierarchy>','<node package="app.iris.iris" enabled="true" class="android.widget.EditText" bounds="[10,90][100,110]"/></hierarchy>')))
 print('PASS 6 album editor fixtures')
+
+
+from android_smoke import retry_transport, transient_adb_error
+import subprocess
+offline=subprocess.CalledProcessError(1,['adb','pull'],stderr='error: device offline')
+denied=subprocess.CalledProcessError(1,['adb','pull'],stderr='Permission denied')
+assert transient_adb_error(offline)
+assert not transient_adb_error(denied)
+calls=[]
+def flaky(attempt):
+    calls.append(attempt)
+    if attempt==0: raise offline
+    return ['original album']
+assert retry_transport(flaky,lambda:calls.append('reconnect'))==['original album']
+assert calls==[0,'reconnect',1]
+for error,expected_calls in [(offline,3),(denied,1),(ValueError('bad catalog'),1)]:
+    seen=[]
+    def broken(attempt):
+        seen.append(attempt)
+        raise error
+    try: retry_transport(broken,lambda:None)
+    except (subprocess.CalledProcessError,ValueError) as actual:
+        assert actual is error
+    else: raise AssertionError('Unexpected pass')
+    assert len(seen)==expected_calls
+print('PASS transport retry, bounded exhaustion, permission and integrity failures')
