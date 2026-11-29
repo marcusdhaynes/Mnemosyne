@@ -1,0 +1,15 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {canonicalEntries,inventorySignature,canResume,nextCheckpoint} from '../web/source-sync.js';
+const h=s=>createHash('sha256').update(s).digest('hex'),r=(path,content)=>({path,id:h(content),size:content.length});
+test('canonical order independent of picker enumeration',()=>assert.deepEqual(canonicalEntries([r('z.png','z'),r('a.png','a')]).map(x=>x.path),['a.png','z.png']));
+test('signature order independent',async()=>assert.equal(await inventorySignature([r('z','z'),r('a','a')]),await inventorySignature([r('a','a'),r('z','z')])));
+test('changed bytes and renamed path invalidate signature',async()=>{const a=await inventorySignature([r('a','x')]);assert.notEqual(a,await inventorySignature([r('a','y')]));assert.notEqual(a,await inventorySignature([r('b','x')]))});
+test('invalid duplicate and traversal paths rejected',()=>{for(const rows of [[r('a','x'),r('a','y')],[r('../a','x')],[r('/a','x')],[r('a//b','x')]])assert.throws(()=>canonicalEntries(rows))});
+test('bad digest and size rejected',()=>{assert.throws(()=>canonicalEntries([{...r('a','x'),id:'invalid'}]));assert.throws(()=>canonicalEntries([{...r('a','x'),size:-1}]))});
+test('inventory ceiling enforced',()=>assert.throws(()=>canonicalEntries(Array(10001).fill(r('a','x')))));
+const base={state:'running',sourceId:'s',signature:'hash',cursor:0,total:4,added:0,linked:0,unchanged:0,needsRecovery:0};
+test('resume requires matching identity and exact inventory',()=>{for(const state of ['running','paused','interrupted','issues'])assert.equal(canResume({...base,state},{id:'s'},'hash'),true);assert.equal(canResume(base,{id:'other'},'hash'),false);assert.equal(canResume(base,{id:'s'},'changed'),false);assert.equal(canResume({...base,state:'finished'},{id:'s'},'hash'),false)});
+test('each checkpoint advances exactly one count and cursor',()=>{let j=base;for(const status of ['added','linked','unchanged','needsRecovery'])j=nextCheckpoint(j,status,1);assert.equal(j.cursor,4);assert.equal(j.added+j.linked+j.unchanged+j.needsRecovery,4);assert.equal(base.cursor,0)});
+test('closed, overflow and invalid outcomes rejected',()=>{assert.throws(()=>nextCheckpoint({...base,state:'paused'},'added',1));assert.throws(()=>nextCheckpoint({...base,cursor:4},'added',1));assert.throws(()=>nextCheckpoint(base,'unknown',1))});

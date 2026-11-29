@@ -1,3 +1,4 @@
+import {readSync,inventorySignature,canResume,synchronizeSource} from './source-sync.js';
 import {wireSources} from './source-reconciliation.js';
 import {wireRecovery} from './library-recovery.js';
 import {wireIntegrity} from './library-integrity.js';
@@ -666,4 +667,14 @@ wireIntegrity(db);
 
 wireRecovery(db,()=>reload(true));
 
-wireSources(db,()=>reload(true));
+wireSources(db,()=>reload(true),{
+ read:()=>readSync(db),signature:inventorySignature,canResume,
+ run:async(snapshot,plan,options)=>{
+  if(busy)throw Error('Another library operation is running');busy=true;
+  try{return await synchronizeSource(db,snapshot,plan,async f=>{
+   const movie=isVideo(f),metadata=movie?{}:await extractImageMetadata(f,{includeLocation:false});
+   const media=movie?await inspectVideo(f):{thumb:await thumbnail(f),info:{kind:'photo',...metadata,...await extractVisual(f)}};
+   return {thumb:media.thumb,info:media.info,date:metadata.date??(f.lastModified||Date.now()),dateSource:metadata.dateSource??(f.lastModified?'file modified':'import')};
+  },options)}finally{busy=false}
+ }
+});
