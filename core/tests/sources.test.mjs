@@ -73,3 +73,37 @@ test('cloud connectors throw documented stubs and make no requests',()=>{
     assert.throws(()=>connectCloud(id),/not connected|no public/i);
   }
 });
+
+test('mixed folder: only the Takeout subfolder is labeled Takeout',async()=>{
+  const {detectExportRegions}=await import('../../web/source-adapters.js');
+  const paths=[
+    'Phone backup/Takeout/Google Photos/Photos from 2024/IMG_1.jpg',
+    'Phone backup/Takeout/Google Photos/Photos from 2024/IMG_1.jpg.supplemental-metadata.json',
+    'Phone backup/DCIM/Camera/IMG_2.jpg',
+    'Phone backup/Vacation/IMG_3.jpg',
+    'Phone backup/Vacation/IMG_3.jpg.json',
+    'Phone backup/ig/your_instagram_activity/media/posts/202401/IMG_ig.jpg',
+    'Phone backup/ig/your_instagram_activity/media/posts_1.json'
+  ];
+  assert.equal(detectExportKind(paths),null);
+  const regions=detectExportRegions(paths);
+  assert.deepEqual(regions.map(r=>[r.prefix,r.kind]).sort(),[['Phone backup/Takeout','takeout'],['Phone backup/ig','instagram']]);
+  const files=paths.filter(p=>!p.endsWith('.json')).map(p=>({name:p.split('/').pop(),virtualPath:p,size:1,type:''}));
+  const sidecars=paths.filter(p=>p.endsWith('.json')).map(p=>({name:p.split('/').pop(),virtualPath:p,size:1,type:''}));
+  const records=enumerateImportFiles(files,{sidecars});
+  const kind=name=>records.find(r=>r.name===name).exportKind;
+  assert.equal(kind('IMG_1.jpg'),'takeout');
+  assert.equal(kind('IMG_ig.jpg'),'instagram');
+  assert.equal(kind('IMG_2.jpg'),null);
+  assert.equal(kind('IMG_3.jpg'),null);
+  assert.equal(kind('IMG_1.jpg.supplemental-metadata.json'),'takeout');
+});
+
+test('Takeout label needs real Takeout signals',()=>{
+  assert.equal(detectExportKind(['Takeout/IMG_1.jpg','Memories/IMG_2.jpg']),null);
+  assert.equal(detectExportKind(['Google Photos/IMG_1.jpg']),null);
+  assert.equal(detectExportKind(['Google Photos/IMG_1.jpg','Google Photos/IMG_1.jpg.supplemental-metada.json']),'takeout');
+  assert.equal(detectExportKind(['Photos from 2019/IMG_9.jpg','Photos from 2019/IMG_9.jpg.supplemental-metadata.json']),'takeout');
+  // An unpacked zip whose only top folder is Takeout/ is still a whole Takeout.
+  assert.equal(detectExportKind(['Takeout/Google Photos/IMG_1.jpg','Takeout/Google Photos/IMG_1.jpg.json']),'takeout');
+});
