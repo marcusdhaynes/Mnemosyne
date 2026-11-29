@@ -45,6 +45,13 @@ fn wide(s: &str) -> Vec<u16> {
 }
 
 fn werr(ctx: &str, e: windows::core::Error) -> Error {
+    // REGDB_E_CLASSNOTREG: WPD is not installed (Windows N/KN without the Media
+    // Feature Pack, Windows Server, or Wine).
+    if e.code().0 as u32 == 0x8004_0154 {
+        return Error::Message(format!(
+            "portable device: {ctx}: Windows Portable Devices is not available on this system (0x80040154; on Windows N install the Media Feature Pack)"
+        ));
+    }
     Error::Message(format!("portable device: {ctx}: {e}"))
 }
 

@@ -77,6 +77,7 @@ fn dispatch(cmd: &str, args: &[String]) -> photo_sources::Result<()> {
                 "source_kind": enumeration.source_kind,
                 "export_kind": enumeration.export_kind,
                 "device_kind": enumeration.device_kind,
+                "export_regions": enumeration.export_regions,
                 "label": enumeration.label,
                 "media_count": enumeration.media_count,
                 "sidecar_count": enumeration.sidecar_count,
