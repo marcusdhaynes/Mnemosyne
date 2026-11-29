@@ -12,12 +12,13 @@ function cipherSize(s){
  if(typeof s!=='string'||!s.length||s.length%4||!/^[A-Za-z0-9+/]+={0,2}$/.test(s))throw Error('Invalid encrypted data');
  return s.length/4*3-(s.endsWith('==')?2:s.endsWith('=')?1:0);
 }
+const exactKeys=(v,keys)=>!!v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
 export function validateVault(v){
- if(!v||v.version!==1||v.iterations!==ITERATIONS||!idOk(v.id)||!hexOk(v.salt,16)||!v.check||!hexOk(v.check.iv,12)||!Array.isArray(v.items)||v.items.length>MAX_ITEMS)throw Error('Invalid vault header');
+ if(!exactKeys(v,['version','iterations','id','salt','check','items'])||v.version!==1||v.iterations!==ITERATIONS||!idOk(v.id)||!hexOk(v.salt,16)||!exactKeys(v.check,['iv','data'])||!hexOk(v.check.iv,12)||!Array.isArray(v.items)||v.items.length>MAX_ITEMS)throw Error('Invalid vault header');
  if(cipherSize(v.check.data)!==32)throw Error('Invalid vault verifier');
  const ids=new Set(),ivs=new Set([v.check.iv]);let total=0;
  for(const x of v.items){
-  if(!x||!idOk(x.id)||ids.has(x.id)||!hexOk(x.iv,12)||ivs.has(x.iv))throw Error('Invalid or duplicate encrypted entry');
+  if(!exactKeys(x,['id','iv','data'])||!idOk(x.id)||ids.has(x.id)||!hexOk(x.iv,12)||ivs.has(x.iv))throw Error('Invalid or duplicate encrypted entry');
   const n=cipherSize(x.data);
   if(n<20||n>MAX_FILE+8192+20)throw Error('Invalid encrypted entry size');
   total+=n;if(total>MAX_CIPHER)throw Error('Vault capacity exceeded');

@@ -17,3 +17,5 @@ test('duplicate ID rejected',()=>assert.throws(()=>validateVault({...saved,items
 test('backup round trip and all entry verification',async()=>{const v=await readVaultBackup(new Blob([serializeVault(saved)])),k=await unlockVault(v,password);await verifyVault(v,k);assert.equal(await (await decryptMedia(v,k,v.items[0])).blob.text(),await file.text())});
 test('oversized file rejected before reading',async()=>assert.rejects(encryptMedia(vault,key,{size:MAX_FILE+1,name:'x.png',type:'image/png'})));
 test('invalid type rejected',async()=>assert.rejects(encryptMedia(vault,key,new File(['x'],'x.html',{type:'text/html'}))));
+
+test('unexpected plaintext fields rejected',()=>{assert.throws(()=>validateVault({...saved,filename:'secret'}));assert.throws(()=>validateVault({...saved,items:[{...item,name:'secret'}]}));assert.throws(()=>validateVault({...saved,check:{...saved.check,extra:'secret'}}))});

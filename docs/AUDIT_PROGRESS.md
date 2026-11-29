@@ -336,3 +336,5 @@ People-group candidate 9dce013e still awaiting CI at inspection. Added star rati
 ## Round 79 — encrypted private media vault
 
 Round 78 web failed only at compact dashboard count visibility (2 items correct but hidden); native jobs all passed. Round 77 main web/deploy passed, Android interaction failed. Fixed classification test to assert hidden count and tile exclusion. Added separate encrypted direct-import vault, authenticated encryption, password unlocking, inactivity/visibility lock, encrypted archive and empty-destination verified restore. 14 crypto tests and Chromium acceptance authored, execution pending. No public migration, security review or native parity claim; strict audit closure unchanged.
+
+Round 79 follow-up: initial candidate Node test step passed, including 14 actual Web Crypto tests. Strict vault record shape rejects extra unencrypted fields, 15th test authored. Browser and final candidate validation pending.
