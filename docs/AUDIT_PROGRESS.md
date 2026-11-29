@@ -292,3 +292,7 @@ Implemented production trigram index and revision-cached summaries, bounded virt
 ## Round 68 — verified indexed search and incremental catalog refresh
 
 Run 46229971000 web job 141243364895 passed 122 JS tests (15+4+103), 100k browser search 297.5 ms including debounce, bounded duplicate DOM. Fast-forward main to exact tested 2752c186; deployment pending. New candidate uses schema 2 atomic bounded metadata change journal and exact index delta overlay. 11 local fixtures passed, real IndexedDB test authored. Startup/full invalidation still loads metadata, native parity and strict audit closure outstanding.
+
+## Round 69 — deferred cooperative search index warmup
+
+Earlier incremental candidate bd0e19b9, run 46231230611 web job 141247256015 passed 133 JS tests (15+4+114), 100k browser search, atomic catalog change feed, targeted refresh, bulk undo, purge and album invalidation. Latest v1 migration candidate 51f62ee5 still pending; no promotion of unverified migration. Implement deferred cooperative index warmup and exact fallback during construction, cancellation on metadata change, 8 ms target/512 work unit slice, schema 2 visible build metadata. Ten local checks passed; actual Chromium fixture authored. Full metadata startup and summary costs remain, no strict audit closure.

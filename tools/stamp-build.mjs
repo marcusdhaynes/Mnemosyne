@@ -4,7 +4,7 @@ const channel=process.env.BUILD_CHANNEL||'development';
 if(!/^[0-9a-f]{40}$/.test(sha||''))throw Error('Valid build commit required');
 if(!['development','beta','stable'].includes(channel))throw Error('Invalid release channel');
 const version=JSON.parse(readFileSync('package.json','utf8')).version;
-writeFileSync('web/build-info.js','export const build = '+JSON.stringify({version,commit:sha,channel,schema:1})+';\n');
+writeFileSync('web/build-info.js','export const build = '+JSON.stringify({version,commit:sha,channel,schema:2})+';\n');
 const sw=readFileSync('web/sw.js','utf8');
 const marker=/iris-shell-v\d+-local-development/;
 if(!marker.test(sw))throw Error('Missing shell cache stamp');
