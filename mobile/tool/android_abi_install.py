@@ -31,7 +31,7 @@ def version_code(adb):
 
 def require_install(adb, apk, code, replace=False):
     result=command(*adb,'install',*(['-r'] if replace else []),apk,timeout=180)
-    if result.strip()!='Success' or version_code(adb)!=code:
+    if result.splitlines()[-1:]!=['Success'] or version_code(adb)!=code:
         raise RuntimeError('APK installation or installed version mismatch')
 
 
