@@ -199,3 +199,43 @@ fn album_only_rejects_file_moves() {
     assert!(dry.conflicts.iter().any(|c| c.message.contains("album_only")));
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn portable_device_sources_can_only_be_copied_never_moved_or_written() {
+    let root = common::temp_dir("wpd-commit");
+    let phone = std::path::PathBuf::from("wpd://dev1/Internal shared storage/DCIM/Camera/IMG_1.jpg");
+    let local = root.join("IMG_local.jpg");
+    fs::write(&local, b"photo").unwrap();
+    let journal = root.join("journal.json");
+
+    // Move, rename, mkdir on the device, and writing to the device are refused in dry run and apply.
+    for (mode, op) in [
+        (CommitMode::Move, PlanOp::Move { from: phone.clone(), to: root.join("a.jpg") }),
+        (CommitMode::RenameOnly, PlanOp::Rename { from: phone.clone(), to: phone.with_file_name("b.jpg") }),
+        (CommitMode::Copy, PlanOp::Mkdir { path: std::path::PathBuf::from("wpd://dev1/Internal shared storage/New") }),
+        (CommitMode::Copy, PlanOp::Copy { from: local.clone(), to: std::path::PathBuf::from("wpd://dev1/x.jpg") }),
+    ] {
+        let p = plan(mode, true, vec![op.clone()], None);
+        let dry = commit::dry_run(&p).unwrap();
+        assert!(!dry.ok, "{op:?} must be refused: {dry:?}");
+        assert!(
+            dry.conflicts.iter().any(|c| c.message.contains("read-only")),
+            "{op:?}: {dry:?}"
+        );
+        assert!(commit::apply(&p, &journal).is_err());
+    }
+    assert!(local.exists());
+    assert!(!root.join("a.jpg").exists());
+
+    // A copy from the device is allowed by policy; on non-Windows it reports why it cannot run.
+    let p = plan(CommitMode::Copy, true, vec![PlanOp::Copy { from: phone.clone(), to: root.join("IMG_1.jpg") }], None);
+    let dry = commit::dry_run(&p).unwrap();
+    assert!(dry.conflicts.iter().all(|c| !c.message.contains("read-only")), "{dry:?}");
+    #[cfg(not(windows))]
+    {
+        assert!(!dry.ok);
+        assert!(dry.conflicts.iter().any(|c| c.message.contains("Windows-only")), "{dry:?}");
+        assert!(!root.join("IMG_1.jpg").exists());
+    }
+    let _ = fs::remove_dir_all(&root);
+}

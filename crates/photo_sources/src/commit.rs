@@ -14,6 +14,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{self, Error, Result};
+use crate::sources::wpd;
+
+const WPD_READ_ONLY: &str = "portable devices are read-only";
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -169,10 +172,73 @@ pub fn dry_run(plan: &CommitPlan) -> Result<DryRunReport> {
         match op {
             PlanOp::Mkdir { path } => {
                 mkdir_count += 1;
+                if wpd::is_wpd_path(path) {
+                    conflicts.push(Conflict {
+                        message: format!("{WPD_READ_ONLY}: cannot create {}", path.display()),
+                        path: Some(path.clone()),
+                    });
+                    continue;
+                }
                 dest_roots.push(path.clone());
             }
             PlanOp::Copy { from, to } | PlanOp::Move { from, to } | PlanOp::Rename { from, to } => {
                 file_ops += 1;
+                if wpd::is_wpd_path(to) {
+                    conflicts.push(Conflict {
+                        message: format!("{WPD_READ_ONLY}: cannot write {}", to.display()),
+                        path: Some(to.clone()),
+                    });
+                    continue;
+                }
+                if wpd::is_wpd_path(from) {
+                    if !matches!(op, PlanOp::Copy { .. }) {
+                        conflicts.push(Conflict {
+                            message: format!(
+                                "{WPD_READ_ONLY}: wpd:// files can only be copied, never moved, renamed or removed: {}",
+                                from.display()
+                            ),
+                            path: Some(from.clone()),
+                        });
+                        continue;
+                    }
+                    if matches!(plan.mode, CommitMode::RenameOnly) {
+                        conflicts.push(Conflict {
+                            message: "rename_only plans may not copy or move across folders".into(),
+                            path: Some(to.clone()),
+                        });
+                        continue;
+                    }
+                    let size = wpd::WpdUri::parse(&from.to_string_lossy()).and_then(|u| wpd::stat(&u));
+                    match size {
+                        Ok(size) => {
+                            let size = size.unwrap_or(0);
+                            bytes_to_copy += size;
+                            if to.exists() {
+                                let len = fs::metadata(to).map(|m| m.len()).unwrap_or(u64::MAX);
+                                if len != size {
+                                    conflicts.push(Conflict {
+                                        message: format!("destination exists: {}", to.display()),
+                                        path: Some(to.clone()),
+                                    });
+                                }
+                                // Same size: apply compares blake3 and skips it if identical.
+                            }
+                        }
+                        Err(e) => conflicts.push(Conflict {
+                            message: e.to_string(),
+                            path: Some(from.clone()),
+                        }),
+                    }
+                    if !dests.insert(to.clone()) {
+                        conflicts.push(Conflict {
+                            message: format!("two operations write to {}", to.display()),
+                            path: Some(to.clone()),
+                        });
+                    }
+                    same_volume = false;
+                    dest_roots.push(to.parent().unwrap_or(to).to_path_buf());
+                    continue;
+                }
                 if !from.is_file() {
                     conflicts.push(Conflict {
                         message: format!("source missing: {}", from.display()),
@@ -312,16 +378,27 @@ pub fn apply(plan: &CommitPlan, journal_path: &Path) -> Result<Journal> {
 fn apply_one(slot: &mut JournalOp, album_store: Option<&Path>) -> Result<()> {
     match &slot.op {
         PlanOp::Mkdir { path } => {
+            if wpd::is_wpd_path(path) {
+                return Err(Error::Message(format!("{WPD_READ_ONLY}: cannot create {}", path.display())));
+            }
             let created = !path.exists();
             fs::create_dir_all(path).map_err(|e| error::io_at(path, e))?;
             slot.created = Some(created);
             slot.done = true;
         }
         PlanOp::Copy { from, to } => {
+            if wpd::is_wpd_path(to) {
+                return Err(Error::Message(format!("{WPD_READ_ONLY}: cannot write {}", to.display())));
+            }
             if let Some(parent) = to.parent() {
                 fs::create_dir_all(parent).map_err(|e| error::io_at(parent, e))?;
             }
-            let (hash, bytes, created) = copy_verify(from, to)?;
+            let (hash, bytes, created) = if wpd::is_wpd_path(from) {
+                let report = wpd::copy_out(&wpd::WpdUri::parse(&from.to_string_lossy())?, to)?;
+                (report.blake3, report.bytes, report.created)
+            } else {
+                copy_verify(from, to)?
+            };
             slot.hash = Some(hash);
             slot.bytes = Some(bytes);
             slot.created = Some(created);
@@ -329,6 +406,12 @@ fn apply_one(slot: &mut JournalOp, album_store: Option<&Path>) -> Result<()> {
             slot.done = true;
         }
         PlanOp::Move { from, to } | PlanOp::Rename { from, to } => {
+            // Defense in depth: dry_run already refuses these.
+            if wpd::is_wpd_path(from) || wpd::is_wpd_path(to) {
+                return Err(Error::Message(format!(
+                    "{WPD_READ_ONLY}: wpd:// files can only be copied, never moved, renamed or removed"
+                )));
+            }
             if let Some(parent) = to.parent() {
                 fs::create_dir_all(parent).map_err(|e| error::io_at(parent, e))?;
             }
@@ -469,7 +552,7 @@ fn copy_verify(from: &Path, to: &Path) -> Result<(String, u64, bool)> {
     Ok((hash, bytes, created))
 }
 
-fn tmp_beside(to: &Path) -> PathBuf {
+pub(crate) fn tmp_beside(to: &Path) -> PathBuf {
     let name = to
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())

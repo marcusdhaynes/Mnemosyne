@@ -17,11 +17,12 @@ pub use commit::{
     apply, dry_run, undo, AlbumStore, CommitMode, CommitPlan, DryRunReport, Journal, PlanOp,
 };
 pub use error::{Error, Result};
-pub use file::{Enumeration, ExportKind, FileRole, SourceFile, SourceKind};
+pub use file::{Enumeration, ExportKind, FileRole, SourceFile, SourceKind, WpdObjectInfo};
 pub use formats::{resolve_formats, FormatResolver, PassThroughResolver};
 pub use sources::{
-    discover_devices, enumerate_path, enumerate_path_default, open_path, unpack_export, CloudKind,
-    CloudStub, DiscoveredDevice, SourceAdapter,
+    discover_all_devices, discover_devices, discover_everything, enumerate_path,
+    enumerate_path_default, open_path, unpack_export, CloudKind, CloudStub, DeviceDiscovery,
+    DiscoveredDevice, SourceAdapter,
 };
 
 /// Default commit mode for the product: create albums, leave files where they are.

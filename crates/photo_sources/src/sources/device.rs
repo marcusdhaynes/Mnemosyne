@@ -1,20 +1,82 @@
 //! Removable drives and phones mounted as a filesystem (Windows-first).
-//! Direct MTP via Windows WPD / libmtp is a documented stub — see [`mtp_stub`].
+//! Phones that Windows shows as a portable device (MTP/PTP) are read through
+//! [`crate::sources::wpd`]; [`discover_all_devices`] lists both kinds.
 
 use std::path::{Path, PathBuf};
 
 use crate::error::Result;
 use crate::file::{source_id_for, Enumeration, SourceKind};
 use crate::formats::FormatResolver;
-use crate::sources::{walk_enumeration, SourceAdapter};
+use crate::sources::{walk_enumeration, ExportRegion, SourceAdapter};
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct DiscoveredDevice {
+    /// A folder or drive root, or `wpd://<device-id>` for a portable device.
     pub path: PathBuf,
     pub label: String,
     pub device_kind: String,
     pub drive_kind: String,
     pub layout_hint: String,
+    /// "drive" (a drive letter or mounted folder) or "wpd" (a Windows portable device).
+    #[serde(default = "default_transport")]
+    pub transport: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manufacturer: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+fn default_transport() -> String {
+    "drive".into()
+}
+
+/// Everything `discover` can see, with drive letters and portable devices kept apart.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct DeviceDiscovery {
+    pub drives: Vec<DiscoveredDevice>,
+    pub portable_devices: Vec<DiscoveredDevice>,
+    /// "ok", or why portable devices could not be listed
+    /// (on non-Windows builds: "portable devices are Windows-only").
+    pub portable_devices_status: String,
+}
+
+/// Drive-letter / mounted devices plus Windows portable devices (phones over MTP/PTP).
+pub fn discover_everything(extra_roots: &[PathBuf]) -> Result<DeviceDiscovery> {
+    let drives = discover_devices(extra_roots)?;
+    let (portable_devices, portable_devices_status) = match crate::sources::wpd::discover() {
+        Ok(found) => (found.into_iter().map(from_portable).collect(), "ok".to_string()),
+        Err(_) if cfg!(not(windows)) => (Vec::new(), crate::sources::wpd::WINDOWS_ONLY.to_string()),
+        Err(e) => (Vec::new(), e.to_string()),
+    };
+    Ok(DeviceDiscovery {
+        drives,
+        portable_devices,
+        portable_devices_status,
+    })
+}
+
+/// One flat list for the app: drives first, then portable devices (`transport: "wpd"`).
+pub fn discover_all_devices(extra_roots: &[PathBuf]) -> Result<Vec<DiscoveredDevice>> {
+    let all = discover_everything(extra_roots)?;
+    let mut out = all.drives;
+    out.extend(all.portable_devices);
+    Ok(out)
+}
+
+fn from_portable(p: crate::sources::wpd::PortableDeviceInfo) -> DiscoveredDevice {
+    DiscoveredDevice {
+        path: PathBuf::from(&p.uri),
+        label: p.friendly_name,
+        layout_hint: format!("wpd_{}", p.device_kind),
+        device_kind: p.device_kind,
+        drive_kind: "portable_device".into(),
+        transport: "wpd".into(),
+        manufacturer: p.manufacturer,
+        model: p.model,
+        note: p.note,
+    }
 }
 
 pub struct RemovableDeviceAdapter {
@@ -22,6 +84,7 @@ pub struct RemovableDeviceAdapter {
     label: String,
     device_kind: String,
     layout_hint: String,
+    export_regions: Vec<ExportRegion>,
 }
 
 impl RemovableDeviceAdapter {
@@ -34,7 +97,14 @@ impl RemovableDeviceAdapter {
             label,
             device_kind: hint.device_kind,
             layout_hint: hint.layout_hint,
+            export_regions: Vec::new(),
         }
+    }
+
+    /// Label the parts of this device that are exports (for example a copied `Takeout/`).
+    pub fn with_export_regions(mut self, regions: Vec<ExportRegion>) -> Self {
+        self.export_regions = regions;
+        self
     }
 }
 
@@ -58,6 +128,7 @@ impl SourceAdapter for RemovableDeviceAdapter {
             self.label.clone(),
             Some(self.device_kind.clone()),
             Some(self.layout_hint.clone()),
+            &self.export_regions,
             resolver,
         )
     }
@@ -209,6 +280,10 @@ pub fn discover_devices(extra_roots: &[PathBuf]) -> Result<Vec<DiscoveredDevice>
             device_kind: hint.device_kind,
             drive_kind,
             layout_hint: hint.layout_hint,
+            transport: default_transport(),
+            manufacturer: None,
+            model: None,
+            note: None,
         });
     }
     Ok(out)
@@ -266,13 +341,13 @@ fn platform_drive_kind(_path: &Path) -> String {
     "mounted".into()
 }
 
-/// Direct MTP (a phone that did not appear as a drive letter) is not implemented.
-/// On Windows the route is WPD; on other platforms, libmtp. Prefer "File transfer"
-/// / PTP so the phone mounts as a drive, then use [`discover_devices`].
+/// Direct MTP outside Windows (libmtp on Linux/macOS) is not implemented.
+/// On Windows, phones that show up as a portable device are read through WPD
+/// ([`crate::sources::wpd`]). Elsewhere, mount the phone as a drive (PTP or File transfer).
 pub fn mtp_stub() -> crate::error::Error {
     crate::error::Error::Stub {
-        feature: "MTP / Windows WPD",
-        route: "Phones should be imported over USB as a drive letter (File transfer or PTP) so DCIM is a normal folder. Direct MTP via Windows Portable Devices (WPD) or libmtp is not implemented in this build and makes no device calls.",
+        feature: "MTP outside Windows",
+        route: "On Windows, phones that appear as a portable device are read through Windows Portable Devices (WPD), read-only. On other platforms (libmtp) this is not implemented and makes no device calls; mount the phone as a drive instead.",
     }
 }
 

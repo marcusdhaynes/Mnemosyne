@@ -77,6 +77,7 @@ impl SourceAdapter for ExportAdapter {
             self.label.clone(),
             None,
             Some(self.kind.as_str().to_string()),
+            &[],
             resolver,
         )
     }
@@ -181,90 +182,258 @@ fn is_export_manifest(path: &Path) -> bool {
     ) || name.contains("memories_history")
 }
 
-/// Inspect a folder tree (and common filenames) to see which export it is.
-/// Looks at names and locations only; does not parse JSON bodies.
-pub fn detect_export_kind(root: &Path) -> Option<ExportKind> {
-    let mut scores = [
-        (ExportKind::Takeout, 0u32),
-        (ExportKind::Instagram, 0),
-        (ExportKind::Facebook, 0),
-        (ExportKind::Snapchat, 0),
-        (ExportKind::Tiktok, 0),
-    ];
-    let bump = |scores: &mut [(ExportKind, u32); 5], kind: ExportKind, n: u32| {
-        if let Some((_, s)) = scores.iter_mut().find(|(k, _)| *k == kind) {
-            *s += n;
-        }
-    };
+/// One part of a folder tree that is a specific export, for example the `Takeout`
+/// subfolder of a folder that also holds ordinary camera folders.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ExportRegion {
+    /// Relative to the scanned root; empty when the root itself is the export.
+    pub rel: PathBuf,
+    pub kind: ExportKind,
+}
 
-    // Top-level and shallow markers.
+const REGION_DEPTH: usize = 6;
+const GOOGLE_PHOTOS_NAMES: &[&str] = &["google photos", "google fotos", "google foto"];
+
+/// Takeout's per-file sidecar, including the truncated forms Takeout writes when
+/// the name is long (`.supplemental-metadata.json`, `.supplemental-metada.json`, `.suppl.json`).
+pub fn is_supplemental_metadata_name(lower_name: &str) -> bool {
+    lower_name.ends_with(".json") && lower_name.contains(".suppl")
+}
+
+/// Older Takeout sidecars are `<media name>.json`, for example `IMG_0001.jpg.json`.
+fn is_media_json_name(lower_name: &str) -> bool {
+    let Some(stem) = lower_name.strip_suffix(".json") else {
+        return false;
+    };
+    classify::role_of(Path::new(stem)) == classify::Role::Media
+}
+
+#[derive(Default)]
+struct Candidate {
+    kind: Option<ExportKind>,
+    confirmed: bool,
+}
+
+/// Find every export inside `root`, each anchored at the folder where it starts.
+/// Looks at names and locations only; does not parse JSON bodies.
+///
+/// A Takeout needs real Takeout signals: a `Takeout` folder only counts when it
+/// holds `Google Photos` (or its localized name), `archive_browser.html`, or
+/// Takeout JSON sidecars; a `Google Photos` folder only counts with sidecars or
+/// album `metadata.json`; loose supplemental-metadata JSON marks its own folder.
+/// Outer regions win over regions nested inside them.
+pub fn detect_export_regions(root: &Path) -> Vec<ExportRegion> {
+    let entries = shallow_entries(root);
+    regions_from_entries(&entries)
+}
+
+/// (lower-cased components relative to root, is_dir)
+fn shallow_entries(root: &Path) -> Vec<(Vec<String>, bool)> {
+    let mut out = Vec::new();
     for entry in WalkDir::new(root)
         .follow_links(false)
-        .max_depth(4)
+        .min_depth(1)
+        .max_depth(REGION_DEPTH)
         .into_iter()
         .flatten()
     {
-        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-        let rel = entry
-            .path()
-            .strip_prefix(root)
-            .unwrap_or(entry.path())
-            .to_string_lossy()
-            .replace('\\', "/")
-            .to_ascii_lowercase();
+        let Ok(rel) = entry.path().strip_prefix(root) else {
+            continue;
+        };
+        let comps: Vec<String> = rel
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy().to_lowercase())
+            .collect();
+        out.push((comps, entry.file_type().is_dir()));
+    }
+    out
+}
 
-        if name == "takeout" || rel.starts_with("takeout/") || rel.contains("google photos/") {
-            bump(&mut scores, ExportKind::Takeout, 5);
+fn regions_from_entries(entries: &[(Vec<String>, bool)]) -> Vec<ExportRegion> {
+    use std::collections::BTreeMap;
+    // anchor (lower-cased components) -> candidate
+    let mut cands: BTreeMap<Vec<String>, Candidate> = BTreeMap::new();
+    let mut mark = |anchor: &[String], kind: ExportKind, strong: bool| {
+        let c = cands.entry(anchor.to_vec()).or_default();
+        match c.kind {
+            None => c.kind = Some(kind),
+            Some(k) if k != kind => {
+                // Two kinds anchored at the same folder: keep the confirmed one.
+                if c.confirmed || !strong {
+                    return;
+                }
+                c.kind = Some(kind);
+            }
+            _ => {}
         }
-        if name.ends_with(".supplemental-metadata.json") || name.ends_with(".supplemental-meta.json")
-        {
-            bump(&mut scores, ExportKind::Takeout, 8);
+        c.confirmed |= strong;
+    };
+
+    for (comps, is_dir) in entries {
+        let n = comps.len();
+        let name = comps[n - 1].as_str();
+        let dir_upto = if *is_dir { n } else { n - 1 };
+
+        // --- Google Takeout ---
+        for i in 0..dir_upto {
+            let c = comps[i].as_str();
+            if c == "takeout" {
+                let next = comps.get(i + 1).map(String::as_str);
+                let signal = matches!(next, Some(x) if GOOGLE_PHOTOS_NAMES.contains(&x))
+                    || (!is_dir && i + 2 == n && name == "archive_browser.html")
+                    || (!is_dir && (is_supplemental_metadata_name(name) || is_media_json_name(name)));
+                mark(&comps[..=i], ExportKind::Takeout, signal);
+            } else if GOOGLE_PHOTOS_NAMES.contains(&c) && (i == 0 || comps[i - 1] != "takeout") {
+                let signal = !is_dir
+                    && (is_supplemental_metadata_name(name) || is_media_json_name(name) || name == "metadata.json");
+                mark(&comps[..=i], ExportKind::Takeout, signal);
+            }
         }
-        if name.ends_with(".jpg.json")
-            || name.ends_with(".jpeg.json")
-            || name.ends_with(".heic.json")
-            || name.ends_with(".mp4.json")
-        {
-            bump(&mut scores, ExportKind::Takeout, 4);
-        }
-        if name == "metadata.json" && rel.contains("google") {
-            bump(&mut scores, ExportKind::Takeout, 3);
+        if !is_dir && is_supplemental_metadata_name(name) {
+            // Loose Takeout sidecars (a user who extracted only the photo folders).
+            mark(&comps[..n - 1], ExportKind::Takeout, true);
         }
 
-        if name.contains("instagram")
-            || rel.contains("your_instagram_activity")
-            || name == "posts_1.json"
-            || name == "media.json"
-            || rel.contains("/content/posts")
-            || rel.contains("/media/posts")
-        {
-            bump(&mut scores, ExportKind::Instagram, 5);
+        // --- Instagram ---
+        for i in 0..dir_upto {
+            let c = comps[i].as_str();
+            if c == "your_instagram_activity" {
+                mark(&comps[..i], ExportKind::Instagram, true);
+            } else if c.contains("instagram") {
+                mark(&comps[..=i], ExportKind::Instagram, true);
+            } else if c == "posts" && i > 0 && comps[i - 1] == "media" {
+                mark(&comps[..i - 1], ExportKind::Instagram, false);
+            }
         }
-        if name.contains("facebook")
-            || rel.contains("your_facebook_activity")
-            || rel.contains("photos_and_videos")
-            || name == "your_posts.json"
-            || rel.contains("/your_photos")
-        {
-            bump(&mut scores, ExportKind::Facebook, 5);
+        if !is_dir && (name == "posts_1.json" || name == "media.json") && n >= 2 {
+            let parent = comps[n - 2].as_str();
+            if parent == "media" || parent == "content" {
+                mark(&comps[..n - 2], ExportKind::Instagram, true);
+            }
         }
-        if name.contains("snapchat")
-            || name.contains("memories_history")
-            || rel.contains("/memories/")
-        {
-            bump(&mut scores, ExportKind::Snapchat, 5);
+
+        // --- Facebook ---
+        for i in 0..dir_upto {
+            let c = comps[i].as_str();
+            if c == "your_facebook_activity" || c == "photos_and_videos" {
+                mark(&comps[..i], ExportKind::Facebook, true);
+            } else if c.contains("facebook") {
+                mark(&comps[..=i], ExportKind::Facebook, true);
+            }
         }
-        if name.contains("tiktok") || name == "user_data.json" || rel.contains("tiktok") {
-            bump(&mut scores, ExportKind::Tiktok, 5);
+        if !is_dir && name == "your_posts.json" {
+            let anchor = if n >= 2 && comps[n - 2] == "posts" { n - 2 } else { n - 1 };
+            mark(&comps[..anchor], ExportKind::Facebook, true);
+        }
+
+        // --- Snapchat ---
+        for i in 0..dir_upto {
+            let c = comps[i].as_str();
+            if c.contains("snapchat") {
+                mark(&comps[..=i], ExportKind::Snapchat, true);
+            } else if c == "memories" {
+                // Weak on its own: plenty of people have a "Memories" folder.
+                mark(&comps[..i], ExportKind::Snapchat, false);
+            }
+        }
+        if !is_dir && name.starts_with("memories_history") {
+            let anchor = if n >= 2 && (comps[n - 2] == "json" || comps[n - 2] == "html") { n - 2 } else { n - 1 };
+            mark(&comps[..anchor], ExportKind::Snapchat, true);
+        }
+
+        // --- TikTok ---
+        for i in 0..dir_upto {
+            if comps[i].contains("tiktok") {
+                mark(&comps[..=i], ExportKind::Tiktok, true);
+            }
+        }
+        if !is_dir && name.starts_with("user_data") && name.ends_with(".json") {
+            mark(&comps[..n - 1], ExportKind::Tiktok, true);
         }
     }
 
-    scores.sort_by_key(|(_, s)| std::cmp::Reverse(*s));
-    let (kind, score) = scores[0];
-    if score >= 4 {
-        Some(kind)
-    } else {
+    // Confirmed anchors, outermost first; drop anything nested inside a kept region.
+    let mut confirmed: Vec<(Vec<String>, ExportKind)> = cands
+        .into_iter()
+        .filter_map(|(a, c)| if c.confirmed { c.kind.map(|k| (a, k)) } else { None })
+        .collect();
+    confirmed.sort_by_key(|(a, _)| a.len());
+    let mut kept: Vec<(Vec<String>, ExportKind)> = Vec::new();
+    for (anchor, kind) in confirmed {
+        if kept.iter().any(|(k, _)| anchor.starts_with(k)) {
+            continue;
+        }
+        kept.push((anchor, kind));
+    }
+    // Map lower-cased anchors back to the on-disk spelling.
+    kept.into_iter()
+        .map(|(anchor, kind)| ExportRegion {
+            rel: anchor.iter().collect(),
+            kind,
+        })
+        .collect()
+}
+
+/// The single export kind for the whole folder, if there is one: either the
+/// folder itself is an export, or every media/sidecar file in it sits inside
+/// exports of the same kind (for example an unpacked zip whose only top folder
+/// is `Takeout/`). Mixed folders return `None`; use [`detect_export_regions`]
+/// to label their parts.
+pub fn detect_export_kind(root: &Path) -> Option<ExportKind> {
+    let entries = shallow_entries(root);
+    let regions = regions_from_entries(&entries);
+    whole_kind(&entries, &regions)
+}
+
+fn whole_kind(entries: &[(Vec<String>, bool)], regions: &[ExportRegion]) -> Option<ExportKind> {
+    let first = regions.first()?;
+    if let Some(r) = regions.iter().find(|r| r.rel.as_os_str().is_empty()) {
+        return Some(r.kind);
+    }
+    if regions.iter().any(|r| r.kind != first.kind) {
+        return None;
+    }
+    let anchors: Vec<Vec<String>> = regions
+        .iter()
+        .map(|r| r.rel.components().map(|c| c.as_os_str().to_string_lossy().to_lowercase()).collect())
+        .collect();
+    let outside = entries.iter().any(|(comps, is_dir)| {
+        !is_dir
+            && classify::role_of(Path::new(comps.last().unwrap())) != classify::Role::Other
+            && !anchors.iter().any(|a| comps.starts_with(a))
+    });
+    if outside {
         None
+    } else {
+        Some(first.kind)
     }
 }
 
+/// Fix the on-disk spelling of region paths (detection lower-cases names).
+pub(crate) fn resolve_region_paths(root: &Path, regions: Vec<ExportRegion>) -> Vec<ExportRegion> {
+    regions
+        .into_iter()
+        .map(|r| {
+            let mut actual = PathBuf::new();
+            for comp in r.rel.components() {
+                let want = comp.as_os_str().to_string_lossy().to_lowercase();
+                let dir = root.join(&actual);
+                let found = fs::read_dir(&dir).ok().and_then(|rd| {
+                    rd.flatten()
+                        .map(|e| e.file_name())
+                        .find(|n| n.to_string_lossy().to_lowercase() == want)
+                });
+                actual.push(found.unwrap_or_else(|| comp.as_os_str().to_os_string()));
+            }
+            ExportRegion { rel: actual, kind: r.kind }
+        })
+        .collect()
+}
+
+/// Regions with on-disk spelling, plus the whole-folder kind if there is one.
+pub fn analyze_exports(root: &Path) -> (Option<ExportKind>, Vec<ExportRegion>) {
+    let entries = shallow_entries(root);
+    let regions = regions_from_entries(&entries);
+    let whole = whole_kind(&entries, &regions);
+    (whole, resolve_region_paths(root, regions))
+}

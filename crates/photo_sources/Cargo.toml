@@ -16,6 +16,19 @@ zip = { version = "0.6", default-features = false, features = ["deflate"] }
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# Windows Portable Devices (MTP/PTP phones). Microsoft's official bindings, MIT/Apache-2.0.
+# Pinned; only the features the read-only WPD reader needs.
+[target.'cfg(windows)'.dependencies.windows]
+version = "=0.58.0"
+features = [
+    "Win32_Foundation",
+    "Win32_Devices_PortableDevices",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
+    "Win32_UI_Shell_PropertiesSystem",
+]
+
 [[bin]]
 name = "photo_sources"
 path = "src/bin/photo_sources.rs"

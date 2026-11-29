@@ -31,6 +31,22 @@ pub struct SourceFile {
     /// Reserved for Spin: capture date, pairing, bursts, etc. Pass-through leaves this empty.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub format: Option<serde_json::Value>,
+    /// Set only for files on a Windows portable device (`wpd://` paths).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wpd: Option<WpdObjectInfo>,
+}
+
+/// Where a `wpd://` file lives on the device, plus the dates the device reports.
+/// WPD dates come from the phone's MTP/PTP driver and are often the copy time,
+/// not the capture time; Spin's resolver still owns the real capture date.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct WpdObjectInfo {
+    pub device_id: String,
+    pub object_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub date_created_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub date_modified_ms: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -83,6 +99,10 @@ pub struct Enumeration {
     pub export_kind: Option<ExportKind>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub device_kind: Option<String>,
+    /// Exports found inside a mixed folder (for example its `Takeout/` subfolder).
+    /// Files inside a region carry that region's `export_kind`; others carry none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub export_regions: Vec<crate::sources::export::ExportRegion>,
     pub files: Vec<SourceFile>,
     pub media_count: usize,
     pub sidecar_count: usize,
@@ -154,6 +174,7 @@ pub fn from_path(
             virtual_path,
             layout_hint: None,
             format: None,
+            wpd: None,
         },
     )))
 }

@@ -5,7 +5,7 @@ mod catalog;
 use std::path::PathBuf;
 use tauri::Manager;
 use photo_sources::{
-    apply as apply_source_commit, discover_devices, dry_run, enumerate_path_default, unpack_export,
+    apply as apply_source_commit, discover_all_devices, dry_run, enumerate_path_default, unpack_export,
     undo as undo_source_commit, CloudKind, CommitPlan,
 };
 use photo_sources::sources::cloud;
@@ -37,15 +37,15 @@ async fn catalog_page(path: String, offset: u64, limit: u32, app: tauri::AppHand
     .await.map_err(|e|e.to_string())?
 }
 
-/// Windows drive-letter / DCIM discovery. Extra roots are useful on Linux and in tests.
+/// Drive-letter / DCIM discovery plus Windows portable devices (`transport: "wpd"`, `wpd://` paths).
 #[tauri::command]
 async fn discover_removable_sources(extra_roots: Option<Vec<String>>) -> Result<Vec<photo_sources::DiscoveredDevice>, String> {
   let roots: Vec<PathBuf> = extra_roots.unwrap_or_default().into_iter().map(PathBuf::from).collect();
-  tauri::async_runtime::spawn_blocking(move || discover_devices(&roots).map_err(|e| e.to_string()))
+  tauri::async_runtime::spawn_blocking(move || discover_all_devices(&roots).map_err(|e| e.to_string()))
     .await.map_err(|e| e.to_string())?
 }
 
-/// Unpack and/or walk a folder, zip export, or mounted device. Applies the pass-through format hook.
+/// Unpack and/or walk a folder, zip export, mounted device, or `wpd://` portable device.
 #[tauri::command]
 async fn enumerate_source(path: String) -> Result<photo_sources::Enumeration, String> {
   tauri::async_runtime::spawn_blocking(move || enumerate_path_default(&path).map_err(|e| e.to_string()))

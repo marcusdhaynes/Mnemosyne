@@ -14,7 +14,11 @@ fn usage() -> ! {
         "photo_sources — Mnemosyne sources and commit
 Usage:
   photo_sources discover [ROOT...]
-  photo_sources enumerate <PATH> [--ndjson FILE] [--json FILE]
+      Lists drive-letter / mounted devices (\"drives\") and Windows portable
+      devices such as phones over MTP/PTP (\"portable_devices\", wpd://...).
+  photo_sources enumerate <PATH | wpd://DEVICE[/STORAGE/FOLDER...]> [--ndjson FILE] [--json FILE]
+  photo_sources copy-out <wpd://DEVICE/.../FILE> <DEST_FILE>
+      Copies one file off a portable device and verifies size and blake3. Read-only on the device.
   photo_sources unpack <ZIP> <DEST>
   photo_sources cloud
   photo_sources commit-dry <PLAN.json>
@@ -53,7 +57,7 @@ fn dispatch(cmd: &str, args: &[String]) -> photo_sources::Result<()> {
     match cmd {
         "discover" => {
             let roots: Vec<PathBuf> = args.iter().map(PathBuf::from).collect();
-            let found = sources::discover_devices(&roots)?;
+            let found = sources::discover_everything(&roots)?;
             println!("{}", serde_json::to_string_pretty(&found)?);
         }
         "enumerate" => {
@@ -73,6 +77,7 @@ fn dispatch(cmd: &str, args: &[String]) -> photo_sources::Result<()> {
                 "source_kind": enumeration.source_kind,
                 "export_kind": enumeration.export_kind,
                 "device_kind": enumeration.device_kind,
+                "export_regions": enumeration.export_regions,
                 "label": enumeration.label,
                 "media_count": enumeration.media_count,
                 "sidecar_count": enumeration.sidecar_count,
@@ -84,6 +89,17 @@ fn dispatch(cmd: &str, args: &[String]) -> photo_sources::Result<()> {
                     .map_err(|e| photo_sources::error::io_at(&out, e))?;
             }
             println!("{}", serde_json::to_string_pretty(&summary)?);
+        }
+        "copy-out" => {
+            let from = args.first().ok_or_else(|| {
+                photo_sources::Error::Message("copy-out requires a wpd:// file and a destination".into())
+            })?;
+            let dest = args.get(1).map(PathBuf::from).ok_or_else(|| {
+                photo_sources::Error::Message("copy-out requires a destination file".into())
+            })?;
+            let uri = sources::WpdUri::parse(from)?;
+            let report = sources::wpd::copy_out(&uri, &dest)?;
+            println!("{}", serde_json::to_string_pretty(&report)?);
         }
         "unpack" => {
             let zip = args.first().map(PathBuf::from).ok_or_else(|| {

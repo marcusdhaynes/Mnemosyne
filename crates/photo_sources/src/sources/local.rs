@@ -3,11 +3,12 @@ use std::path::{Path, PathBuf};
 use crate::error::Result;
 use crate::file::{source_id_for, Enumeration, SourceKind};
 use crate::formats::FormatResolver;
-use crate::sources::{walk_enumeration, SourceAdapter};
+use crate::sources::{walk_enumeration, ExportRegion, SourceAdapter};
 
 pub struct LocalFolderAdapter {
     root: PathBuf,
     label: String,
+    export_regions: Vec<ExportRegion>,
 }
 
 impl LocalFolderAdapter {
@@ -17,7 +18,17 @@ impl LocalFolderAdapter {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| root.to_string_lossy().into_owned());
-        Self { root, label }
+        Self {
+            root,
+            label,
+            export_regions: Vec::new(),
+        }
+    }
+
+    /// Label the parts of this folder that are exports (see `detect_export_regions`).
+    pub fn with_export_regions(mut self, regions: Vec<ExportRegion>) -> Self {
+        self.export_regions = regions;
+        self
     }
 }
 
@@ -43,6 +54,7 @@ impl SourceAdapter for LocalFolderAdapter {
             self.label.clone(),
             None,
             None,
+            &self.export_regions,
             resolver,
         )
     }
