@@ -1,3 +1,4 @@
+import {checkedIds,normalizeAction,applyAction,undoPatch,UNDO_KEY} from './bulk-organize.js';
 import {albumMutation,removeAlbumMembership} from './album-tree.js';
 const req=r=>new Promise((resolve,reject)=>{r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)});const done=t=>new Promise((resolve,reject)=>{t.oncomplete=resolve;t.onabort=()=>reject(t.error||new Error('Transaction aborted'));t.onerror=()=>reject(t.error)});
 export async function openLibrary(){const r=indexedDB.open('iris-library-v1',1);r.onupgradeneeded=()=>{const d=r.result;d.createObjectStore('photos',{keyPath:'id'});d.createObjectStore('originals');d.createObjectStore('thumbs');d.createObjectStore('albums',{keyPath:'id'});d.createObjectStore('settings');};return req(r)}
@@ -51,5 +52,35 @@ export async function changeAlbum(db,action){
   const old=new Map(rows.map(a=>[a.id,a]));
   for(const a of result.albums){const before=old.get(a.id);if(!before||before.name!==a.name||(before.parentId??null)!==(a.parentId??null))store.put(a)}
   await p;return result;
+ }catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}
+}
+
+export async function bulkOrganize(db,ids,rawAction,token,progress=()=>{}){
+ checkedIds(ids);
+ const t=db.transaction(['photos','albums','settings'],'readwrite'),p=done(t);
+ try{
+  const store=t.objectStore('photos'),settings=t.objectStore('settings');
+  const known=new Set(await req(t.objectStore('albums').getAllKeys())),action=normalizeAction(rawAction,known),entries=[];
+  for(let i=0;i<ids.length;i++){
+   const photo=await req(store.get(ids[i])),entry=applyAction(photo,action);
+   if(entry){store.put({...photo,...entry.after});entries.push(entry)}
+   progress(i+1,ids.length);
+  }
+  if(entries.length)settings.put({token,entries,type:action.type},UNDO_KEY);
+  await p;return entries.length;
+ }catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}
+}
+export async function undoBulk(db,token,progress=()=>{}){
+ const t=db.transaction(['photos','albums','settings'],'readwrite'),p=done(t);
+ try{
+  const settings=t.objectStore('settings'),store=t.objectStore('photos'),record=await req(settings.get(UNDO_KEY));
+  if(!record||record.token!==token)throw Error('The latest bulk operation changed; refresh before undoing');
+  checkedIds(record.entries.map(e=>e.id));
+  const known=new Set(await req(t.objectStore('albums').getAllKeys()));
+  for(let i=0;i<record.entries.length;i++){
+   const entry=record.entries[i],photo=await req(store.get(entry.id));
+   store.put(undoPatch(photo,entry,known));progress(i+1,record.entries.length);
+  }
+  settings.delete(UNDO_KEY);await p;return record.entries.length;
  }catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}
 }

@@ -270,3 +270,7 @@ Implement full browser backup and atomic empty-library restore rather than furth
 ## Round 63 — real web nested albums, audit 07.01
 
 Implemented create, rename, move, delete, cycle prevention, child promotion and atomic membership repair, with stable album IDs and hierarchy retained in browser backup. Sixteen pure-function fixtures executed locally against actual authored functions; browser regression authored. Feature branch extends Round 62 backup candidate, preserving main and ongoing verification. Native acceptance and browser CI pending; strict count remains 0/125.
+
+## Round 64 — bulk organization (web), audit 07.02
+
+Implemented select page/results up to 1,000, add/remove tags and albums, primary album, favorite/unfavorite, trash/restore, transactional persistent one-level undo and conflict-safe reversal. No original media writes. Twenty pure-function checks executed against production logic; actual mobile-sized browser 1,000-item acceptance authored, not run. Prior backup/nested-album feature branches remain pending; combined candidate not deployed. Native mobile acceptance and strict audit closure remain outstanding.
