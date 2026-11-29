@@ -1,3 +1,4 @@
+import {SMART_KEY,validateSmart,smartMutation} from './smart-collections.js';
 import {RULES_KEY,validateRules,confirmEntry} from './filing-rules.js';
 import {checkedIds,normalizeAction,applyAction,undoPatch,UNDO_KEY} from './bulk-organize.js';
 import {albumMutation,removeAlbumMembership} from './album-tree.js';
@@ -13,25 +14,27 @@ export async function purge(db,id){const t=db.transaction(['photos','originals',
 
 // One readonly transaction gives a consistent cross-store snapshot, including concurrent tabs.
 export async function backupSnapshot(db){
- const t=db.transaction(['photos','albums','originals','thumbs'],'readonly'),p=done(t);
+ const t=db.transaction(['photos','albums','originals','thumbs','settings'],'readonly'),p=done(t);
  try{
-  const [photos,albums,originals,thumbs,originalKeys,thumbKeys]=await Promise.all([
+  const [photos,albums,originals,thumbs,originalKeys,thumbKeys,smart]=await Promise.all([
    req(t.objectStore('photos').getAll()),req(t.objectStore('albums').getAll()),
    req(t.objectStore('originals').getAll()),req(t.objectStore('thumbs').getAll()),
-   req(t.objectStore('originals').getAllKeys()),req(t.objectStore('thumbs').getAllKeys())
+   req(t.objectStore('originals').getAllKeys()),req(t.objectStore('thumbs').getAllKeys()),req(t.objectStore('settings').get(SMART_KEY))
   ]);
   await p;
   const originalsById=new Map(originalKeys.map((id,i)=>[id,originals[i]])),thumbsById=new Map(thumbKeys.map((id,i)=>[id,thumbs[i]])),ids=new Set(photos.map(p=>p.id));
   if(originalKeys.length!==photos.length||originalKeys.some(id=>!ids.has(id))||thumbKeys.some(id=>!ids.has(id)))throw Error('Catalog contains missing or orphaned media; backup aborted');
-  return {albums,items:photos.map(photo=>({photo,original:originalsById.get(photo.id),thumb:thumbsById.get(photo.id)||null}))};
+  return {albums,...(smart?.rows?.length?{smartCollections:validateSmart(smart.rows)}:{}),items:photos.map(photo=>({photo,original:originalsById.get(photo.id),thumb:thumbsById.get(photo.id)||null}))};
  }catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}
 }
 // Restore only into an empty catalog; check emptiness and write in one transaction.
 export async function restoreEmptyLibrary(db,snapshot){
- const names=['photos','albums','originals','thumbs'],t=db.transaction(names,'readwrite'),p=done(t);
+ const names=['photos','albums','originals','thumbs'],t=db.transaction([...names,'settings'],'readwrite'),p=done(t);
  try{
   const counts=await Promise.all(names.map(name=>req(t.objectStore(name).count())));
-  if(counts.some(Boolean))throw Error('Restore requires an empty library; existing data is unchanged');
+  const settings=t.objectStore('settings'),smart=await req(settings.get(SMART_KEY));
+  if(counts.some(Boolean)||smart?.rows?.length)throw Error('Restore requires an empty library; existing data is unchanged');
+  if(snapshot.smartCollections?.length)settings.put({token:crypto.randomUUID(),rows:validateSmart(snapshot.smartCollections)},SMART_KEY);
   for(const a of snapshot.albums)t.objectStore('albums').add(a);
   for(const {photo,original,thumb} of snapshot.items){
    t.objectStore('photos').add(photo);t.objectStore('originals').add(original,photo.id);
@@ -109,5 +112,15 @@ export async function applyFilingRules(db,token,entries,undoToken,progress=()=>{
   }
   settings.put({token:undoToken,entries:changes,type:'filing-rules'},UNDO_KEY);
   await p;return changes.length;
+ }catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}
+}
+
+export async function changeSmart(db,token,action,newToken){
+ const t=db.transaction('settings','readwrite'),p=done(t);
+ try{
+  const store=t.objectStore('settings'),current=await req(store.get(SMART_KEY));
+  if((current?.token??null)!==token)throw Error('Collections changed in another window; reopen');
+  const record={token:newToken,rows:smartMutation(current?.rows||[],action)};
+  store.put(record,SMART_KEY);await p;return record;
  }catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}
 }

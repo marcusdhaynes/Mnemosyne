@@ -1,3 +1,4 @@
+import {validateSmart} from './smart-collections.js';
 import {validateAlbums} from './album-tree.js';
 import {sha256} from './fingerprint.js';
 const MAGIC='MNBWEB01', HEADER=76, MAX_MANIFEST=16*1024*1024;
@@ -11,6 +12,7 @@ const fail=msg=>{throw Error(msg)};
 export function validateManifest(m,payloadBytes){
  if(!m||m.format!==1||!list(m.albums,MAX_ROWS)||!list(m.entries,MAX_ROWS)||!integer(payloadBytes)||payloadBytes>MAX_BACKUP)fail('Unsupported or oversized backup');
  const ids=new Set(validateAlbums(m.albums).keys()),media=new Set();
+ if(m.smartCollections!==undefined)validateSmart(m.smartCollections);
  let bytes=0;
  for(const e of m.entries){
   const p=e?.photo;
@@ -29,6 +31,7 @@ function cleanPhoto(p){
 }
 export async function encodeBackup(snapshot,progress=()=>{}){
  const manifest={format:1,albums:snapshot.albums.map(a=>({id:a.id,name:a.name,...(a.parentId?{parentId:a.parentId}:{})})),entries:[]};
+ if(snapshot.smartCollections?.length)manifest.smartCollections=validateSmart(snapshot.smartCollections);
  const payload=[];let bytes=0;
  for(const item of snapshot.items){
   const {photo,original,thumb}=item,p=cleanPhoto(photo);
@@ -64,5 +67,5 @@ export async function decodeBackup(file,progress=()=>{}){
   if(e.thumbBytes){thumb=file.slice(offset,offset+e.thumbBytes,e.thumbType);offset+=e.thumbBytes;if(await sha256(thumb)!==e.thumbSha)fail('Thumbnail checksum mismatch: '+p.name)}
   items.push({photo:p,original,thumb});progress(items.length,manifest.entries.length);
  }
- return {albums:manifest.albums.map(a=>({id:a.id,name:a.name,...(a.parentId?{parentId:a.parentId}:{})})),items};
+ return {...(manifest.smartCollections?.length?{smartCollections:validateSmart(manifest.smartCollections)}:{}),albums:manifest.albums.map(a=>({id:a.id,name:a.name,...(a.parentId?{parentId:a.parentId}:{})})),items};
 }
