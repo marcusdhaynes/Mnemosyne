@@ -9,3 +9,7 @@ Synthetic fixtures cover one universal and three split archives plus wrong ABI, 
 ## Round 50 — observed signature format correction
 
 Run 46192066698 job 141124899701 compiled universal and split APKs but failed certificate output parsing. Downloaded main Android smoke artifact 15272996471: verified status, one signer and V2 Signer: certificate SHA-256 digest, Android Debug certificate. Updated parser accepts legacy and scheme-qualified labels, requires exactly one verified signer, full digest, consistent scheme digests. Raw badging/signature output preserved on failure. Eleven additional fixture checks authored. Same-run signing consistency does not imply production signing or cross-run update compatibility. Actual size reduction and split install acceptance pending. Main and existing release unchanged.
+
+## Round 53 — actual Flutter split version-code correction
+
+Downloaded diagnostic artifact 15286597297 from run 46202451781. Actual AAPT2 values for build 30: universal 30, armeabi-v7a 1030, arm64-v8a 2030, x86_64 4030. The old x86_64 slot 3 was incorrect. Updated to exact observed slot 4 and require each split's actual distinct code, not the universal code. Fixture covers observed mapping; subsequent CI qualification and installed split testing pending. Do not distribute these splits as upgrades until version-code strategy and persistent signing are qualified; a lower-code universal package cannot normally replace a higher-code split. Main and published beta unaffected.

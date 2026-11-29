@@ -9,7 +9,8 @@ import tempfile
 import zipfile
 
 ABIS = ('armeabi-v7a', 'arm64-v8a', 'x86_64')
-ABI_CODES = dict(zip(ABIS, (1, 2, 3)))
+# Flutter reserves ABI slot 3 for x86; x86_64 occupies slot 4.
+ABI_CODES = {'armeabi-v7a': 1, 'arm64-v8a': 2, 'x86_64': 4}
 
 
 def inspect_archive(path, expected):
@@ -86,8 +87,9 @@ def qualify(universal, splits, tools, output, commit, version):
         ident = identity(apk, tools, output)
         if (ident['package'], ident['version_name'], ident['certificates']) != (base_identity['package'], name, base_identity['certificates']):
             raise ValueError(f'Package/version/signing mismatch: {abi}')
-        if ident['version_code'] not in (code, ABI_CODES[abi] * 1000 + code):
-            raise ValueError(f'Unexpected version code: {abi}')
+        expected_code = ABI_CODES[abi] * 1000 + code
+        if ident['version_code'] != expected_code:
+            raise ValueError(f'Unexpected version code: {abi}: {ident["version_code"]}, expected {expected_code}')
         if result['bytes'] >= baseline['bytes']:
             raise ValueError(f'No size reduction for {abi}')
         result['identity'] = ident
@@ -138,6 +140,8 @@ def self_test():
         except ValueError: continue
         raise AssertionError('Invalid certificate fixture accepted')
     print('PASS: 11 signing-output compatibility and rejection fixtures')
+    assert {abi: ABI_CODES[abi] * 1000 + 30 for abi in ABIS} == {'armeabi-v7a': 1030, 'arm64-v8a': 2030, 'x86_64': 4030}
+    print('PASS: exact observed Flutter split APK version-code mapping')
 
 
 if __name__ == '__main__':
