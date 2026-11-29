@@ -53,12 +53,37 @@ func key(_ code: CGKeyCode, flags: CGEventFlags = [], text: String? = nil) {
 }
 switch args[1] {
 case "activate": activate()
-case "new": key(45, flags: .maskCommand)
+case "new":
+    // Flutter HardwareKeyboard tracks actual modifier transitions, not just
+    // the flags on an unrelated key event. Post Command down and up explicitly.
+    requireForeground()
+    guard let down = CGEvent(keyboardEventSource: nil, virtualKey: 55, keyDown: true),
+          let up = CGEvent(keyboardEventSource: nil, virtualKey: 55, keyDown: false) else {
+        fail("Cannot construct Command key events")
+    }
+    down.flags = .maskCommand
+    up.flags = []
+    down.post(tap: .cghidEventTap)
+    Thread.sleep(forTimeInterval: 0.12)
+    key(45, flags: .maskCommand)
+    Thread.sleep(forTimeInterval: 0.12)
+    up.post(tap: .cghidEventTap)
 case "type":
     guard args.count == 4, args[3].allSatisfy({ $0.isASCII && ($0.isLetter || $0 == " ") }) else {
         fail("Unexpected fixture text")
     }
-    for character in args[3] { key(0, text: String(character)) }
+    // Use actual US ANSI letter key codes for the lowercase fixture; no
+    // Unicode event with an unrelated physical key identity.
+    let codes: [Character: CGKeyCode] = [
+        "a":0,"s":1,"d":2,"f":3,"h":4,"g":5,"z":6,"x":7,"c":8,"v":9,
+        "b":11,"q":12,"w":13,"e":14,"r":15,"y":16,"t":17,"o":31,"u":32,
+        "i":34,"p":35,"l":37,"j":38,"k":40,"n":45,"m":46," ":49
+    ]
+    for character in args[3] {
+        guard let code = codes[character] else { fail("Unsupported fixture character") }
+        key(code)
+        Thread.sleep(forTimeInterval: 0.04)
+    }
 case "submit": key(36)
 case "quit":
     requireForeground()

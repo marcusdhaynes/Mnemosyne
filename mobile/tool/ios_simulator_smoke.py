@@ -15,8 +15,10 @@ import time
 
 
 def command(*args, timeout=90):
-    return subprocess.run([str(a) for a in args], check=True, capture_output=True,
-                          text=True, timeout=timeout).stdout.strip()
+    result=subprocess.run([str(a) for a in args],capture_output=True,text=True,timeout=timeout)
+    if result.returncode:
+        raise RuntimeError(f'{args[0]} {args[1:]} failed ({result.returncode}): {result.stderr.strip()} {result.stdout.strip()}')
+    return result.stdout.strip()
 
 
 def choose_device(types, runtimes):
@@ -111,13 +113,17 @@ def run(output, qualified, version, commit):
             shutil.copytree('build/ios/iphonesimulator/Runner.app',normal,symlinks=True)
             bid=bundle_identity(normal,version)
             report['bundle_id']=bid
-            # Integration test runs on the newly created simulator, not on the host.
-            logged(['flutter','test','integration_test/ios_library_test.dart','-d',udid,
-                    '--reporter','expanded',*defines],output/'integration-test.log',1200)
+            # Use the integration_test host driver; keep the application installed/running
+            # until host-side persistence evidence is collected. Never reconstruct a catalog.
+            logged(['flutter','drive','--driver=test_driver/ios_integration_driver.dart',
+                    '--target=integration_test/ios_library_test.dart','--keep-app-running',
+                    '-d',udid,*defines],output/'integration-test.log',1200)
+            (output/'installed-apps-after-test.txt').write_text(command('xcrun','simctl','listapps',udid))
             report['checks'].append('simulator_widget_interaction_passed')
             container=Path(command('xcrun','simctl','get_app_container',udid,bid,'data'))
-            # Flutter may already have stopped the integration-test process.
-            subprocess.run(['xcrun','simctl','terminate',udid,bid],capture_output=True,timeout=30)
+            # The integration driver explicitly keeps the process running for this proof.
+            command('xcrun','simctl','io',udid,'screenshot',output/'integration-finished.png')
+            command('xcrun','simctl','terminate',udid,bid)
             names=['ios first album','ios second album']
             report['checks'].append({'persisted_after_test':verify_catalog(container,names)})
             # Install normal app over the test build, preserving its sandbox.
@@ -139,6 +145,7 @@ def run(output, qualified, version, commit):
         if udid:
             try:
                 command('xcrun','simctl','io',udid,'screenshot',output/'failure.png')
+                (output/'installed-apps-on-failure.txt').write_text(command('xcrun','simctl','listapps',udid))
             except Exception as capture:
                 report['capture_error']=str(capture)
         raise

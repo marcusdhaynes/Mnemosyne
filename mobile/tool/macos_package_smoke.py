@@ -153,6 +153,8 @@ def run(qualified, output, helper, commit, run_id, attempt, version):
                         time.sleep(.3)
                         screen(output,f'{phase}-typed')
                         command(driver,'submit',process.pid)
+                        time.sleep(.5)
+                        screen(output,f'{phase}-submitted')
                         expected.append(album)
                         wait_for(lambda:album in inventory(db),'album creation through UI',process)
                         inventory(db,expected,integrity=True)
