@@ -78,7 +78,7 @@ func tree() -> [AXUIElement] {
     return result
 }
 func labels(_ e: AXUIElement) -> [String] {
-    return [kAXTitleAttribute,kAXDescriptionAttribute,kAXHelpAttribute,kAXValueAttribute,kAXIdentifierAttribute].map { stringAttr(e,$0) }
+    return [kAXTitleAttribute,kAXDescriptionAttribute,kAXHelpAttribute,kAXValueAttribute,kAXIdentifierAttribute,"AXLabel","AXPlaceholderValue"].map { stringAttr(e,$0) }
 }
 func matches(_ e: AXUIElement, _ label: String, _ roles: [String]) -> Bool {
     if !roles.contains(stringAttr(e,kAXRoleAttribute)) { return false }
@@ -123,6 +123,36 @@ func editField() -> AXUIElement {
     _ = locate("New album",["AXStaticText","AXHeading","AXGroup","AXDialog"])
     return locate("Album name",["AXTextField","AXTextArea"])
 }
+func enableBridge() {
+    requireForeground()
+    guard AXIsProcessTrusted() else { fail("Accessibility permission required") }
+    let root = AXUIElementCreateApplication(pid)
+    let attribute = "AXEnhancedUserInterface" as CFString
+    var writable: DarwinBoolean = false
+    let status = AXUIElementIsAttributeSettable(root, attribute, &writable)
+    guard status == .success && writable.boolValue else {
+        fail("Enhanced accessibility attribute unavailable: \(status.rawValue)")
+    }
+    let result = AXUIElementSetAttributeValue(root,attribute,kCFBooleanTrue)
+    guard result == .success else {
+        fail("Enhanced accessibility request rejected: \(result.rawValue)")
+    }
+    for _ in 0..<40 {
+        let nodes=tree()
+        if nodes.contains(where: {
+            let role=stringAttr($0,kAXRoleAttribute)
+            return role == "AXTextField" || role == "AXTextArea"
+        }) && nodes.contains(where: {
+            labels($0).contains("Library tools") || labels($0).contains("New album")
+        }) {
+            print("Flutter accessibility controls exposed")
+            return
+        }
+        RunLoop.current.run(until:Date(timeIntervalSinceNow:0.25))
+    }
+    dumpTree()
+    fail("Enhanced accessibility requested but Flutter controls unavailable")
+}
 func dumpTree() {
     for e in tree() {
         print(stringAttr(e,kAXRoleAttribute) + " | " + labels(e).joined(separator:" | "))
@@ -131,6 +161,7 @@ func dumpTree() {
 
 switch args[1] {
 case "activate": activate()
+case "enable-bridge": enableBridge()
 case "tree": dumpTree()
 case "new":
     let direct = tree().filter { matches($0,"New album",["AXButton"]) }
