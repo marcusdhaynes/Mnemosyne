@@ -1,0 +1,12 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {planFaces,runFaceBatch,BATCH_LIMIT} from '../web/face-batch.js';
+const p=id=>({id,name:id,kind:'photo',size:100,width:128,height:128});
+const region={id:'r',source:'detector',name:'',box:{x:.1,y:.1,width:.3,height:.3}};
+const records=new Map([['a',{version:1,regions:[region]}],['b',{version:1,regions:[]}],['c',{version:1,regions:[{...region,name:'Ann'}]}]]);
+test('review only unnamed regions, no-face record counted processed',()=>{const plan=planFaces(['a','b','c','d'].map(p),records);assert.deepEqual(plan.counts,{eligible:4,pending:1,processed:3,unavailable:0,excluded:0,unassigned:1,reviewPhotos:1});assert.deepEqual(plan.review,[{id:'a',name:'a',count:1}])});
+test('bounded pending queue, trash excluded',()=>{const plan=planFaces([...Array.from({length:100},(_,i)=>p(String(i))),{...p('trash'),trashed:true}],new Map());assert.equal(plan.pending.length,BATCH_LIMIT);assert.equal(plan.counts.pending,100);assert.equal(plan.counts.excluded,1)});
+test('unsupported environment does not read or process photographs',async()=>{const r=await runFaceBatch({supported:false,inventory:async()=>{throw Error('unexpected')}});assert.equal(r.status,'unsupported')});
+test('resumes unprocessed only, including zero-region completion',async()=>{const seen=[];const r=await runFaceBatch({supported:true,rows:['a','b','d'].map(p),revision:'rev',inventory:async()=>({records,reset:'reset'}),detect:async()=>({status:'complete',regions:[]}),commit:async(db,v)=>{seen.push(v);return true}});assert.equal(r.saved,1);assert.deepEqual(seen,[{id:'d',revision:'rev',reset:'reset',regions:[],status:'complete'}])});
+test('failed detector does not record false no-face result',async()=>{const r=await runFaceBatch({supported:true,rows:[p('d')],inventory:async()=>({records,reset:null}),detect:async()=>({status:'unavailable',regions:[]}),commit:async()=>{throw Error('must not save')}});assert.equal(r.status,'unavailable');assert.equal(r.saved,0)});
+test('pause before commit discards unfinished result',async()=>{let stop=false;const r=await runFaceBatch({supported:true,rows:[p('d')],inventory:async()=>({records,reset:null}),cancelled:()=>stop,detect:async()=>{stop=true;return {status:'complete',regions:[region]}},commit:async()=>{throw Error('must not save')}});assert.equal(r.status,'paused');assert.equal(r.saved,0)});

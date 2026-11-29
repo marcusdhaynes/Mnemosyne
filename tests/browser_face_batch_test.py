@@ -1,0 +1,22 @@
+from playwright.sync_api import sync_playwright, expect
+with sync_playwright() as p:
+    b=p.chromium.launch();page=b.new_page(viewport={'width':390,'height':844})
+    page.add_init_script("""window.FaceDetector=class{async detect(){return [{boundingBox:{x:15,y:15,width:40,height:40}}]}}""")
+    page.goto('http://127.0.0.1:8765');page.get_by_text('Local library ready.').wait_for()
+    page.evaluate("""async()=>{const {openLibrary,ingest}=await import('./db.js');const {sha256}=await import('./fingerprint.js');const db=await openLibrary();for(const color of ['white','black']){const c=document.createElement('canvas');c.width=c.height=128;const ctx=c.getContext('2d');ctx.fillStyle=color;ctx.fillRect(0,0,128,128);const f=new File([await new Promise(r=>c.toBlob(r,'image/png'))],color+'.png',{type:'image/png'}),id=await sha256(f);await ingest(db,{id,file:f,source:{label:'Fixture',path:f.name},date:1,dateSource:'fixture',info:{kind:'photo',width:128,height:128}})}db.close()}""")
+    page.reload();page.get_by_text('Local library ready.').wait_for()
+    page.locator('#navPeople').click();page.locator('#faceBatchOpen').click()
+    expect(page.locator('#faceBatchStatus')).to_contain_text('2 pending')
+    page.once('dialog',lambda d:d.accept());page.locator('#faceBatchScan').click()
+    expect(page.locator('#faceBatchStatus')).to_contain_text('2 processed · 0 pending · 2 unnamed regions')
+    page.reload();page.get_by_text('Local library ready.').wait_for()
+    page.locator('#navPeople').click();page.locator('#faceBatchOpen').click()
+    expect(page.locator('#faceBatchStatus')).to_contain_text('2 processed · 0 pending')
+    expect(page.locator('#faceBatchReview button')).to_have_count(2)
+    page.locator('#faceBatchReview button').first.click()
+    expect(page.locator('#facesDialog')).to_be_visible()
+    expect(page.locator('#faceRegions input')).to_have_count(1)
+    expect(page.locator('#faceRegions input')).to_have_value('')
+    r=page.evaluate("""async()=>{const {openLibrary,all}=await import('./db.js');const db=await openLibrary(),rows=await all(db,'photos'),originals=await all(db,'originals');db.close();return rows.every(x=>x.tags.length===0)&&originals.length===2}""")
+    assert r
+    b.close();print('PASS mocked detector batch, restart recovery, unnamed review, no automatic identity labels')

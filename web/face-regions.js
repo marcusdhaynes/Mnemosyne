@@ -32,7 +32,7 @@ export async function saveFaces(db,{id,revision,expected,regions,applyNames=fals
  }catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}
 }
 export async function clearFaceRegions(db){
- const t=db.transaction('settings','readwrite'),p=done(t);let count=0;
+ const t=db.transaction('settings','readwrite'),p=done(t);let count=0;t.objectStore('settings').put(crypto.randomUUID(),'face-regions-reset-v1');
  try{await new Promise((ok,no)=>{const r=t.objectStore('settings').openCursor(IDBKeyRange.bound(FACE_PREFIX,FACE_PREFIX+'\uffff'));r.onerror=()=>no(r.error);r.onsuccess=()=>{const c=r.result;if(!c){ok();return}c.delete();count++;c.continue()}});await p;return count}catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}
 }
 export async function faceInventory(db,rows){

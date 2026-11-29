@@ -1,3 +1,4 @@
+import {wireFaceBatch} from './face-batch.js';
 import {wireFaces} from './face-regions.js';
 import {eligibleContent} from './visual-content.js';
 import {wireContentIndex} from './content-index.js';
@@ -710,3 +711,5 @@ wireContent({db,getRows:()=>photos,getRevision:()=>catalogToken,refresh:()=>relo
 wireContentIndex({db,getRows:()=>photos,getRevision:()=>catalogToken,isBusy:()=>busy,browse:(label,ids)=>{visualMatches=ids;libraryView.cache.clear();$('search').value='';switchView('visual:'+label,false)}});
 
 wireFaces({db,getAnchor:()=>current,getRows:()=>photos,getRevision:()=>catalogToken,closeDetail,openPhoto,refresh:()=>reload(true),browse:ids=>{unknownFaceMatches=ids;libraryView.cache.clear();$('search').value='';switchView('unassigned-faces',false)}});
+
+wireFaceBatch({db,getRows:()=>photos,getRevision:()=>catalogToken,openPhoto});
