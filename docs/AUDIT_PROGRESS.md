@@ -324,3 +324,7 @@ Round 74 candidate 3519f642 run 46245685330 web/native/qualification passed, 218
 ## Round 76 — chronological timeline and event organization
 
 Round 75 candidate 5f4cb0d run 46249381298 web passed, 235 JS tests and continuous visual indexing recovery. Main fast-forward to tested web revision; native jobs pending. Round 74 deployment succeeded. New calendar day/month views, suggested events, persistent editable event/trip ranges, archive portability. 16 local fixtures passed. Actual browser acceptance pending. No GPS trip inference or native parity claim.
+
+## Round 77 — people-group intersections
+
+Round 76 candidate 3ea234db run 46249853797 web passed 251 JS tests and timeline/calendar/edited trip/persistence/backup acceptance; main fast-forward to verified web revision, native/deploy pending. Added exact person labels, persistent people groups, ALL/ANY dynamic views, preview, revision-safe editing and archive portability. 17 local checks passed, browser acceptance authored. No automatic facial recognition or strict audit closure claim.

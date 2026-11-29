@@ -1,0 +1,3 @@
+# People organization — web
+
+Manual person:Name tags now use exact case-insensitive NFC-normalized names, not substring identity matches. Saved people groups use ALL (intersection) or ANY (union) of 2–20 distinct names; maximum 100 definitions. Live membership, search narrowing, editable groups, non-destructive deletion, preview counts, CAS settings and backup/restore portability. One original may appear in multiple person/group views. No biometric inference, automatic face recognition, identity merging or relationship inference implemented. Names are user-defined labels. 17 local logic tests passed; Chromium UI test authored, pending. Native parity and strict audit closure outstanding.

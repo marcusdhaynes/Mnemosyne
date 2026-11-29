@@ -1,3 +1,4 @@
+import {personKey,validatePeopleGroups,matchesPeople} from './people-groups.js';
 import {dayKey,dayTime,monthBounds,monthGrid,validateEvents,dateMatches,suggestEvents} from './timeline.js';
 import {buildIndexedGroups,groupPage,GROUP_PAGE_SIZE} from './indexed-visual-groups.js';
 import {groupKey,GROUP_REVIEW_KEY} from './visual-groups.js';
@@ -15,14 +16,15 @@ import {RULES_KEY,validateRules,previewRules} from './filing-rules.js';
 import {MAX_BULK,UNDO_KEY} from './bulk-organize.js';
 import {orderedAlbums,albumPath} from './album-tree.js';
 import {encodeBackup,decodeBackup} from './backup.js';
-import {openLibrary,all,get,put,ingest,edit,addMembership,purge,backupSnapshot,restoreEmptyLibrary,changeAlbum,bulkOrganize,undoBulk,saveFilingRules,applyFilingRules,changeSmart,readCatalog,startImport,commitImportBatch,finishImport,setGroupReviewed,startVisualIndex,commitVisualIndex,stopVisualIndex,changeEvent} from './db.js';import {isPhoto,sha256,photoMatches,choosePrimary,searchText} from './fingerprint.js';
-const $=id=>document.getElementById(id),db=await openLibrary().catch(e=>{document.getElementById('status').textContent=e.message;document.getElementById('emptyTitle').textContent=e.message;throw e});let photos=[],albums=new Map(),view='all',home=true,pageIndex=0,pageCapacity=6,selected=new Set(),current=null,previewUrl=null,urls=[],generation=0,busy=false,cancel=false,folderHandle=null,searchTimer=null,observer=null,reloadRevision=0,catalogToken=null,undoRecord=null,visibleRows=[],smartRecord={token:null,rows:[]},smartMap=new Map(),eventRecord={token:null,rows:[]},eventMap=new Map();const matchesCurrent=(p,v,q,a)=>v.startsWith('date:')||v.startsWith('event:')?dateMatches(p,v,q,a,eventMap):collectionMatches(p,v,q,a,smartMap);const viewName=()=>labels[view]||(view.startsWith('date:')?view.slice(5):null)||(view.startsWith('event:')?eventMap.get(view.slice(6))?.name:null)||smartMap.get(view.slice(6))?.name||albums.get(view.slice(6))?.name||'Media';const libraryView=new IndexedLibraryView(matchesCurrent,searchText,{schedule:task=>{if(typeof requestIdleCallback==='function')requestIdleCallback(task,{timeout:100});else setTimeout(task,0)}}),previewQueue=new PreviewQueue(4);const say=s=>$('status').textContent=s;const size=n=>n<1024?n+' B':n<1048576?(n/1024).toFixed(1)+' KB':n<1073741824?(n/1048576).toFixed(1)+' MB':(n/1073741824).toFixed(2)+' GB';const labels={all:'All media',images:'Photos',videos:'Videos',shorts:'Shorts (≤3 min)','long-videos':'Long videos','unknown-duration':'Unknown duration',favorites:'Favorites',unfiled:'Unfiled',trash:'Trash'};const worker=typeof Worker!=='undefined'?new Worker('./hash-worker.js',{type:'module'}):null;
+import {openLibrary,all,get,put,ingest,edit,addMembership,purge,backupSnapshot,restoreEmptyLibrary,changeAlbum,bulkOrganize,undoBulk,saveFilingRules,applyFilingRules,changeSmart,readCatalog,startImport,commitImportBatch,finishImport,setGroupReviewed,startVisualIndex,commitVisualIndex,stopVisualIndex,changeEvent,changePeopleGroup} from './db.js';import {isPhoto,sha256,photoMatches,choosePrimary,searchText} from './fingerprint.js';
+const $=id=>document.getElementById(id),db=await openLibrary().catch(e=>{document.getElementById('status').textContent=e.message;document.getElementById('emptyTitle').textContent=e.message;throw e});let photos=[],albums=new Map(),view='all',home=true,pageIndex=0,pageCapacity=6,selected=new Set(),current=null,previewUrl=null,urls=[],generation=0,busy=false,cancel=false,folderHandle=null,searchTimer=null,observer=null,reloadRevision=0,catalogToken=null,undoRecord=null,visibleRows=[],smartRecord={token:null,rows:[]},smartMap=new Map(),eventRecord={token:null,rows:[]},eventMap=new Map(),peopleRecord={token:null,rows:[]},peopleMap=new Map();const matchesCurrent=(p,v,q,a)=>v.startsWith('person:')||v.startsWith('people:')?matchesPeople(p,v,q,a,peopleMap):v.startsWith('date:')||v.startsWith('event:')?dateMatches(p,v,q,a,eventMap):collectionMatches(p,v,q,a,smartMap);const viewName=()=>labels[view]||(view.startsWith('person:')?view.slice(7):null)||(view.startsWith('people:')?peopleMap.get(view.slice(7))?.name:null)||(view.startsWith('date:')?view.slice(5):null)||(view.startsWith('event:')?eventMap.get(view.slice(6))?.name:null)||smartMap.get(view.slice(6))?.name||albums.get(view.slice(6))?.name||'Media';const libraryView=new IndexedLibraryView(matchesCurrent,searchText,{schedule:task=>{if(typeof requestIdleCallback==='function')requestIdleCallback(task,{timeout:100});else setTimeout(task,0)}}),previewQueue=new PreviewQueue(4);const say=s=>$('status').textContent=s;const size=n=>n<1024?n+' B':n<1048576?(n/1024).toFixed(1)+' KB':n<1073741824?(n/1048576).toFixed(1)+' MB':(n/1073741824).toFixed(2)+' GB';const labels={all:'All media',images:'Photos',videos:'Videos',shorts:'Shorts (≤3 min)','long-videos':'Long videos','unknown-duration':'Unknown duration',favorites:'Favorites',unfiled:'Unfiled',trash:'Trash'};const worker=typeof Worker!=='undefined'?new Worker('./hash-worker.js',{type:'module'}):null;
 function hash(f){if(!worker)return sha256(f);return new Promise((resolve,reject)=>{worker.onmessage=e=>e.data.error?reject(Error(e.data.error)):resolve(e.data.id);worker.onerror=e=>reject(Error(e.message));worker.postMessage(f)})}
 async function thumbnail(f){let img;try{img=await createImageBitmap(f,{resizeWidth:320,resizeQuality:'low'});const c=document.createElement('canvas');const k=Math.min(1,320/Math.max(img.width,img.height));c.width=Math.max(1,Math.round(img.width*k));c.height=Math.max(1,Math.round(img.height*k));c.getContext('2d').drawImage(img,0,0,c.width,c.height);return await new Promise(r=>c.toBlob(r,'image/webp',.75))}catch{return null}finally{img?.close()}}
 async function reload(force=false){
  const revision=++reloadRevision,snapshot=await readCatalog(db,force?null:catalogToken);
  if(revision!==reloadRevision)return;
- const {rows,changes,groups,undo,smart,events,token}=snapshot;
+ const {rows,changes,groups,undo,smart,events,people,token}=snapshot;
+ const peopleChanged=(people?.token??null)!==peopleRecord.token;if(peopleChanged){peopleRecord=people||{token:null,rows:[]};peopleMap=new Map(validatePeopleGroups(peopleRecord.rows).map(r=>[r.id,r]))}
  const eventChanged=(events?.token??null)!==eventRecord.token;if(eventChanged){eventRecord=events||{token:null,rows:[]};eventMap=new Map(validateEvents(eventRecord.rows).map(r=>[r.id,r]))}
  const sameAlbums=JSON.stringify([...albums.values()])===JSON.stringify(groups);
  if(!sameAlbums)albums=new Map(groups.map(a=>[a.id,a]));
@@ -30,8 +32,8 @@ async function reload(force=false){
  if(smartChanged){smartRecord=smart||{token:null,rows:[]};smartMap=new Map(validateSmart(smartRecord.rows).map(r=>[r.id,r]))}
  photos=rows??mergeChanges(photos,changes);catalogToken=token;undoRecord=undo||null;
  if(rows!==null||!sameAlbums)libraryView.clear();else if(changes.length)libraryView.update(photos,albums,changes);
- if(smartChanged||eventChanged)libraryView.cache.clear();
- if((view.startsWith('smart:')&&!smartMap.has(view.slice(6)))||(view.startsWith('event:')&&!eventMap.has(view.slice(6)))){view='all';home=true;pageIndex=0;selected.clear()}
+ if(smartChanged||eventChanged||peopleChanged)libraryView.cache.clear();
+ if((view.startsWith('smart:')&&!smartMap.has(view.slice(6)))||(view.startsWith('event:')&&!eventMap.has(view.slice(6)))||(view.startsWith('people:')&&!peopleMap.has(view.slice(7)))){view='all';home=true;pageIndex=0;selected.clear()}
  renderNav();render()
 }
 function renderNav(){for(const b of document.querySelectorAll('[data-view]'))b.classList.toggle('selected',b.dataset.view===view);$('albums').replaceChildren();const sorted=orderedAlbums([...albums.values()]);const count=innerHeight<740||innerWidth<950?2:3;for(const a of sorted.slice(0,count)){const b=document.createElement('button');b.textContent='▱ '+a.path;b.title=a.path;b.classList.toggle('selected',view==='album:'+a.id);b.onclick=()=>switchView('album:'+a.id);$('albums').append(b)}$('moreAlbums').hidden=sorted.length<=count;$('storage').textContent=photos.length.toLocaleString()+' unique originals · '+size(dashboardSummary().bytes)}
@@ -113,7 +115,7 @@ function openAlbumEditor(id=null){
  $('albumDialog').showModal();
 }
 $('newAlbum').onclick=()=>openAlbumEditor();
-$('editCurrentAlbum').onclick=()=>view.startsWith('event:')?editEvent(eventMap.get(view.slice(6))):view.startsWith('smart:')?editSmart(smartMap.get(view.slice(6))):openAlbumEditor(view.slice(6));
+$('editCurrentAlbum').onclick=()=>view.startsWith('people:')?editPeopleGroup(peopleMap.get(view.slice(7))):view.startsWith('event:')?editEvent(eventMap.get(view.slice(6))):view.startsWith('smart:')?editSmart(smartMap.get(view.slice(6))):openAlbumEditor(view.slice(6));
 $('saveAlbum').onclick=async()=>{
  if(busy)return;
  const id=editingAlbum||crypto.randomUUID();busy=true;$('saveAlbum').disabled=$('deleteAlbum').disabled=true;
@@ -190,7 +192,7 @@ function dashboardSummary(){
  for(const p of photos){
   bytes+=p.size;if(p.trashed)continue;active.push(p);
   for(const id of p.albums||[]){const a=members.get(id)||{count:0,cover:null};a.count++;if(!a.cover||p.date>a.cover.date)a.cover=p;members.set(id,a)}
-  for(const tag of p.tags||[]){if(!/^person:/i.test(tag))continue;const name=tag.slice(7).trim();if(!name)continue;const key=name.toLowerCase(),item=people.get(key)||{name,photos:new Set(),cover:p};item.photos.add(p.id);people.set(key,item)}
+  for(const tag of p.tags||[]){if(!/^person:/i.test(tag))continue;const name=tag.slice(7).trim();if(!name)continue;const key=personKey(name),item=people.get(key)||{name,photos:new Set(),cover:p};item.photos.add(p.id);people.set(key,item)}
   for(const [v] of smartViews)if(photoMatches(p,v,'',albums))counts[v]++;
   if(p.sources.length>1){duplicates.push(p);duplicateCount+=p.sources.length-1}
  }
@@ -200,7 +202,7 @@ function dashboardSummary(){
 }
 
 function renderDashboard(g,page){
- const onHome=home&&!$('search').value.trim();$('dashboardExtras').hidden=!onHome;$('viewAll').hidden=!onHome;$('mediaHeading').textContent=onHome?'Recent Photos':viewName();$('saveSearch').hidden=!$('search').value.trim()||!SMART_BASES.includes(view);$('editCurrentAlbum').hidden=!view.startsWith('album:')&&!view.startsWith('smart:')&&!view.startsWith('event:');$('editCurrentAlbum').textContent=view.startsWith('event:')?'Edit event / trip':view.startsWith('smart:')?'Edit smart album':'Edit album';const hour=new Date().getHours();$('heading').textContent=onHome?(hour<12?'Good morning! 👋':hour<18?'Good afternoon! 👋':'Good evening! 👋'):$('mediaHeading').textContent;$('welcome').hidden=!onHome;document.body.classList.toggle('dashboard-home',onHome);
+ const onHome=home&&!$('search').value.trim();$('dashboardExtras').hidden=!onHome;$('viewAll').hidden=!onHome;$('mediaHeading').textContent=onHome?'Recent Photos':viewName();$('saveSearch').hidden=!$('search').value.trim()||!SMART_BASES.includes(view);$('editCurrentAlbum').hidden=!view.startsWith('album:')&&!view.startsWith('smart:')&&!view.startsWith('event:')&&!view.startsWith('people:');$('editCurrentAlbum').textContent=view.startsWith('people:')?'Edit people group':view.startsWith('event:')?'Edit event / trip':view.startsWith('smart:')?'Edit smart album':'Edit album';const hour=new Date().getHours();$('heading').textContent=onHome?(hour<12?'Good morning! 👋':hour<18?'Good afternoon! 👋':'Good evening! 👋'):$('mediaHeading').textContent;$('welcome').hidden=!onHome;document.body.classList.toggle('dashboard-home',onHome);
  const summary=dashboardSummary(),{groups,members,duplicates}=summary;renderPeople(g,summary.people,onHome);
  const cards=$('albumCards');cards.replaceChildren();for(const a of groups.slice(0,3)){const info=members.get(a.id)||{count:0};const b=navButton('',()=>switchView('album:'+a.id),'album-card');const cover=node('div','album-cover','▱');b.append(cover,node('strong','',a.name),node('small','',info.count+' items'));cards.append(b);if(onHome)dashboardThumb(g,info.cover?.id,cover)}
  if(!groups.length)cards.append(navButton('+ Create your first album',()=>$('newAlbum').click(),'album-card empty-album'));
@@ -376,7 +378,7 @@ navigator.storage?.estimate?.().then(({usage,quota})=>{if(quota){$('storageFill'
 
 function renderPeople(g,entries,onHome){
  const cards=$('peopleCards'),list=$('peopleOverviewList');cards.replaceChildren();
- function openPerson(item){if($('peopleOverview').open)$('peopleOverview').close();$('search').value='person:'+item.name;switchView('all',false)}
+ function openPerson(item){if($('peopleOverview').open)$('peopleOverview').close();$('search').value='';switchView('person:'+item.name,false)}
  for(const item of entries.slice(0,4)){const b=navButton('',()=>openPerson(item),'person-card'),face=node('div','person-face',item.name.slice(0,1).toUpperCase());b.append(face,node('strong','',item.name),node('small','',item.photos.size+' photos'));cards.append(b);if(onHome)dashboardThumb(g,item.cover.id,face)}
  setVirtualList(list,entries.length?entries:[null],item=>item?navButton(item.name+' · '+item.photos.size+' photos',()=>openPerson(item)):node('p','','No named people yet.'),dashboardSummary());
  const add=navButton('',()=>present('peopleOverview'),'person-card');add.append(node('div','person-face add-person','+'),node('strong','','Add Person'));cards.append(add);
@@ -614,6 +616,46 @@ async function writeEvent(action){
 }
 $('saveEvent').onclick=()=>{const id=eventEditing||crypto.randomUUID();writeEvent({type:'save',id,create:!eventEditing,record:{id,name:$('eventName').value,kind:$('eventKind').value,from:$('eventFrom').value,through:$('eventThrough').value}})};
 $('deleteEvent').onclick=()=>{if(eventEditing&&confirm('Delete this date collection? Originals remain unchanged.'))writeEvent({type:'delete',id:eventEditing})};
+
+
+let peopleEditing=null;
+function openPeopleGroupView(id){for(const name of ['peopleGroupsDialog','peopleGroupEditor'])if($(name).open)$(name).close();$('search').value='';switchView('people:'+id,false)}
+function showPeopleGroups(){
+ for(const id of ['peopleOverview','peopleGroupEditor'])if($(id).open)$(id).close();
+ const groups=peopleRecord.rows.slice().sort((a,b)=>a.name.localeCompare(b.name));
+ setVirtualList($('peopleGroupList'),groups.length?groups:[null],r=>{
+  if(!r)return node('p','','No saved people groups.');
+  const row=node('div','album-tree-row'),open=navButton(r.name+' · '+r.members.length+' people · '+(r.mode==='all'?'Everyone':'Anyone'),()=>openPeopleGroupView(r.id)),edit=navButton('Edit',()=>editPeopleGroup(r));
+  open.setAttribute('aria-label','Open people group '+r.name);edit.setAttribute('aria-label','Edit people group '+r.name);row.append(open,edit);return row;
+ },{});present('peopleGroupsDialog');
+}
+function peopleDraft(){return {id:peopleEditing||'draft',name:$('peopleGroupName').value.trim()||'Untitled',mode:$('peopleGroupMode').value,members:$('peopleGroupMembers').value.split(',').map(x=>x.trim()).filter(Boolean)}}
+let peoplePreviewTimer=null;
+function previewPeopleGroup(){
+ clearTimeout(peoplePreviewTimer);
+ peoplePreviewTimer=setTimeout(()=>{
+  if(!$('peopleGroupEditor').open)return;
+  try{const [r]=validatePeopleGroups([peopleDraft()]),map=new Map([[r.id,r]]);
+   $('peopleGroupPreview').textContent=photos.filter(p=>matchesPeople(p,'people:'+r.id,'',albums,map)).length+' matching media items';$('peopleGroupError').textContent=''
+  }catch(e){$('peopleGroupPreview').textContent='';$('peopleGroupError').textContent=e.message}
+ },150);
+}
+function editPeopleGroup(r=null){
+ if(busy)return;peopleEditing=r?.id||null;
+ $('peopleGroupTitle').textContent=r?'Edit people group':'New people group';$('peopleGroupName').value=r?.name||'';$('peopleGroupMembers').value=r?.members.join(', ')||'';$('peopleGroupMode').value=r?.mode||'all';$('deletePeopleGroup').hidden=!r;$('peopleGroupError').textContent='';$('peopleGroupPreview').textContent='';
+ if($('peopleGroupsDialog').open)$('peopleGroupsDialog').close();present('peopleGroupEditor');previewPeopleGroup();
+}
+$('openPeopleGroups').onclick=showPeopleGroups;$('backPeople').onclick=()=>{$('peopleGroupsDialog').close();present('peopleOverview')};
+$('newPeopleGroup').onclick=()=>editPeopleGroup();$('cancelPeopleGroup').onclick=()=>{if(!busy)showPeopleGroups()};
+for(const id of ['peopleGroupName','peopleGroupMembers','peopleGroupMode'])$(id).oninput=previewPeopleGroup;
+$('peopleGroupEditor').addEventListener('cancel',e=>{if(busy)e.preventDefault()});
+async function writePeopleGroup(action){
+ if(busy)return;busy=true;clearTimeout(peoplePreviewTimer);$('savePeopleGroup').disabled=$('deletePeopleGroup').disabled=true;
+ try{await changePeopleGroup(db,peopleRecord.token,action,crypto.randomUUID());$('peopleGroupEditor').close();await reload();if(action.type==='save')openPeopleGroupView(action.id);else showPeopleGroups();say('People group updated. Original media and tags unchanged.')}
+ catch(e){$('peopleGroupError').textContent=e.message}finally{busy=false;$('savePeopleGroup').disabled=$('deletePeopleGroup').disabled=false;selection()}
+}
+$('savePeopleGroup').onclick=()=>{if(!$('peopleGroupName').value.trim()){$('peopleGroupError').textContent='Enter a group name';return}const id=peopleEditing||crypto.randomUUID();writePeopleGroup({type:'save',id,create:!peopleEditing,record:{...peopleDraft(),id}})};
+$('deletePeopleGroup').onclick=()=>{if(peopleEditing&&confirm('Delete this group? Original media and person tags will remain.'))writePeopleGroup({type:'delete',id:peopleEditing})};
 
 document.getElementById('buildInfo').textContent='v0.3.2 · '+(await import('./build-info.js')).build.commit.slice(0,12)+' · schema '+db.version+' · '+(await import('./build-info.js')).build.channel;
 folderHandle=await get(db,'settings','folder').catch(()=>null);importSession=await get(db,'settings',IMPORT_KEY);updateImportStatus();visualJob=await get(db,'settings',VISUAL_JOB_KEY);await reload();visualScanStatus();say('Local library ready.');navigator.storage?.persist?.().catch(()=>{});if('serviceWorker'in navigator)navigator.serviceWorker.register('./sw.js').catch(console.warn);
