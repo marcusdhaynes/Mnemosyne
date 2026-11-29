@@ -274,3 +274,9 @@ Implemented create, rename, move, delete, cycle prevention, child promotion and 
 ## Round 64 — bulk organization (web), audit 07.02
 
 Implemented select page/results up to 1,000, add/remove tags and albums, primary album, favorite/unfavorite, trash/restore, transactional persistent one-level undo and conflict-safe reversal. No original media writes. Twenty pure-function checks executed against production logic; actual mobile-sized browser 1,000-item acceptance authored, not run. Prior backup/nested-album feature branches remain pending; combined candidate not deployed. Native mobile acceptance and strict audit closure remain outstanding.
+
+## Round 65 — verified feature consolidation and filing rules
+
+Combined candidate 507de79d9b4e76420eff570777da595dfc3fef2c, run 46225662872, web job 141230028230 passed 65 JavaScript tests (15+4+46), fresh-browser archive restore, nested album UI, mobile viewport 1,000-item persistent undo, and populated viewport tests. Five native jobs and release qualification passed. Main fast-forwarded to exact tested revision, deployment pending. 11.05 explicit fresh-browser criterion demonstrated on Chromium (512 MiB ceiling); Safari/Firefox and larger archives unverified. 07.01 and 07.02 web acceptance demonstrated; native acceptance outstanding. One explicit web criterion demonstrated; strict all-target count remains 0/125.
+
+07.03 candidate adds persistent ordered filing rules, enable/disable, current collection/search preview, deterministic additive tag dependencies, atomic apply and persistent one-level undo. Name/path/tag/kind/catalog UTC date and existing camera metadata predicates; camera extraction absent in browser. Explicit user-initiated run only, auto-on-import and rule archive portability outstanding. 22 production-logic fixtures passed locally; browser acceptance authored, pending.

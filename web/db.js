@@ -1,3 +1,4 @@
+import {RULES_KEY,validateRules,confirmEntry} from './filing-rules.js';
 import {checkedIds,normalizeAction,applyAction,undoPatch,UNDO_KEY} from './bulk-organize.js';
 import {albumMutation,removeAlbumMembership} from './album-tree.js';
 const req=r=>new Promise((resolve,reject)=>{r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)});const done=t=>new Promise((resolve,reject)=>{t.oncomplete=resolve;t.onabort=()=>reject(t.error||new Error('Transaction aborted'));t.onerror=()=>reject(t.error)});
@@ -82,5 +83,31 @@ export async function undoBulk(db,token,progress=()=>{}){
    store.put(undoPatch(photo,entry,known));progress(i+1,record.entries.length);
   }
   settings.delete(UNDO_KEY);await p;return record.entries.length;
+ }catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}
+}
+
+export async function saveFilingRules(db,expected,rules,token){
+ const t=db.transaction(['albums','settings'],'readwrite'),p=done(t);
+ try{
+  const settings=t.objectStore('settings'),old=await req(settings.get(RULES_KEY));
+  if((old?.token??null)!==expected)throw Error('Rules changed in another window; reopen');
+  const known=new Set(await req(t.objectStore('albums').getAllKeys())),record={token,rules:validateRules(rules,known,true)};
+  settings.put(record,RULES_KEY);await p;return record;
+ }catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}
+}
+export async function applyFilingRules(db,token,entries,undoToken,progress=()=>{}){
+ checkedIds(entries.map(e=>e.id));
+ const t=db.transaction(['photos','albums','settings'],'readwrite'),p=done(t);
+ try{
+  const settings=t.objectStore('settings'),store=t.objectStore('photos'),record=await req(settings.get(RULES_KEY));
+  if(!record||record.token!==token)throw Error('Rules changed since preview');
+  const known=new Set(await req(t.objectStore('albums').getAllKeys())),rules=validateRules(record.rules,known,true).filter(r=>r.enabled),changes=[];
+  for(const r of rules)normalizeAction({type:r.action,value:r.value},known);
+  for(let i=0;i<entries.length;i++){
+   const photo=await req(store.get(entries[i].id)),actual=confirmEntry(photo,entries[i],rules,known);
+   store.put({...photo,...actual.after});changes.push(actual);progress(i+1,entries.length);
+  }
+  settings.put({token:undoToken,entries:changes,type:'filing-rules'},UNDO_KEY);
+  await p;return changes.length;
  }catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}
 }

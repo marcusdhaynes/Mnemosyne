@@ -1,0 +1,3 @@
+# Audit 07.03 — filing rules
+
+Settings → Filing rules. Create, edit, enable/disable, reorder or delete up to 50 rules. Filename, source path/label, tag, kind, UTC catalog date and existing camera metadata conditions; camera extraction not yet available in browser. Add album, primary album, tags or favorite; no original writes. Ordered primary assignment and additive tag closure make repeat runs idempotent. Preview current search/collection, paginate results, limit to 1,000 changed items per run. Atomic apply revalidates rule token and matching photo metadata; conflict aborts entire transaction. Persistent latest bulk undo. Explicit run only; import-triggered execution and backup of rule settings remain open. Native and browser acceptance pending.

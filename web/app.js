@@ -1,10 +1,11 @@
 import {LibraryView,PreviewQueue} from './library-view.js';
 import {isVideo,inspectVideo,durationLabel} from './media.js';
 import {walkDirectory} from './walk.js';
+import {RULES_KEY,validateRules,previewRules} from './filing-rules.js';
 import {MAX_BULK,UNDO_KEY} from './bulk-organize.js';
 import {orderedAlbums,albumPath} from './album-tree.js';
 import {encodeBackup,decodeBackup} from './backup.js';
-import {openLibrary,all,get,put,ingest,edit,addMembership,purge,backupSnapshot,restoreEmptyLibrary,changeAlbum,bulkOrganize,undoBulk} from './db.js';import {isPhoto,sha256,photoMatches,choosePrimary} from './fingerprint.js';
+import {openLibrary,all,get,put,ingest,edit,addMembership,purge,backupSnapshot,restoreEmptyLibrary,changeAlbum,bulkOrganize,undoBulk,saveFilingRules,applyFilingRules} from './db.js';import {isPhoto,sha256,photoMatches,choosePrimary} from './fingerprint.js';
 const $=id=>document.getElementById(id),db=await openLibrary();let photos=[],albums=new Map(),view='all',home=true,pageIndex=0,pageCapacity=6,selected=new Set(),current=null,previewUrl=null,urls=[],generation=0,busy=false,cancel=false,folderHandle=null,searchTimer=null,observer=null,reloadRevision=0,undoRecord=null,visibleRows=[];const libraryView=new LibraryView(photoMatches),previewQueue=new PreviewQueue(4);const say=s=>$('status').textContent=s;const size=n=>n<1024?n+' B':n<1048576?(n/1024).toFixed(1)+' KB':n<1073741824?(n/1048576).toFixed(1)+' MB':(n/1073741824).toFixed(2)+' GB';const labels={all:'All media',images:'Photos',videos:'Videos',shorts:'Shorts (≤3 min)','long-videos':'Long videos','unknown-duration':'Unknown duration',favorites:'Favorites',unfiled:'Unfiled',trash:'Trash'};const worker=typeof Worker!=='undefined'?new Worker('./hash-worker.js',{type:'module'}):null;
 function hash(f){if(!worker)return sha256(f);return new Promise((resolve,reject)=>{worker.onmessage=e=>e.data.error?reject(Error(e.data.error)):resolve(e.data.id);worker.onerror=e=>reject(Error(e.message));worker.postMessage(f)})}
 async function thumbnail(f){let img;try{img=await createImageBitmap(f,{resizeWidth:320,resizeQuality:'low'});const c=document.createElement('canvas');const k=Math.min(1,320/Math.max(img.width,img.height));c.width=Math.max(1,Math.round(img.width*k));c.height=Math.max(1,Math.round(img.height*k));c.getContext('2d').drawImage(img,0,0,c.width,c.height);return await new Promise(r=>c.toBlob(r,'image/webp',.75))}catch{return null}finally{img?.close()}}
@@ -223,6 +224,65 @@ $('backupFile').onchange=async()=>{
   selected.clear();view='all';home=true;pageIndex=0;$('search').value='';await reload();
   $('backupStatus').textContent='Restored '+snapshot.items.length+' originals and '+snapshot.albums.length+' albums.';
  }catch(e){$('backupStatus').textContent='Restore failed: '+e.message}finally{backupBusy(false);$('backupFile').value=''}
+};
+
+
+let filing={token:null,rules:[]},editingRule=null,filingPlan=null;
+function refreshRuleList(id=$('ruleList').value){
+ $('ruleList').replaceChildren(...filing.rules.map((r,i)=>option(r.id,(i+1)+'. '+(r.enabled?'':'[Off] ')+r.name)));
+ if(filing.rules.some(r=>r.id===id))$('ruleList').value=id;
+ const i=filing.rules.findIndex(r=>r.id===$('ruleList').value);
+ for(const k of ['editRule','toggleRule','deleteRule'])$(k).disabled=i<0||busy;
+ $('upRule').disabled=i<=0||busy;$('downRule').disabled=i<0||i>=filing.rules.length-1||busy;$('newRule').disabled=filing.rules.length>=50||busy;$('previewRules').disabled=busy||!filing.rules.some(r=>r.enabled);
+}
+$('ruleList').onchange=()=>refreshRuleList();
+$('settingsRules').onclick=async()=>{if(busy)return;try{filing=(await get(db,'settings',RULES_KEY))||{token:null,rules:[]};$('settingsOverview').close();$('rulesStatus').textContent='';refreshRuleList();present('rulesDialog')}catch(e){say(e.message)}};
+function ruleFields(){const type=$('ruleAction').value;$('ruleAlbumField').hidden=!['add-album','primary'].includes(type);$('ruleTagsField').hidden=type!=='add-tags';$('ruleMatch').placeholder=$('ruleField').value.startsWith('date-')?'YYYY-MM-DD':'Match value'}
+$('ruleAction').onchange=$('ruleField').onchange=ruleFields;
+function editFiling(r=null){
+ editingRule=r?.id||null;$('ruleName').value=r?.name||'';$('ruleField').value=r?.field||'path';$('ruleMatch').value=r?.match||'';$('ruleAction').value=r?.action||(albums.size?'add-album':'add-tags');$('ruleTags').value=r?.action==='add-tags'?r.value:'';
+ $('ruleAlbum').replaceChildren(...orderedAlbums([...albums.values()]).map(a=>option(a.id,a.path)));
+ if(r&&['primary','add-album'].includes(r.action))$('ruleAlbum').value=r.value;
+ $('ruleError').textContent='';ruleFields();$('rulesDialog').close();present('ruleEditor');
+}
+$('newRule').onclick=()=>editFiling();$('editRule').onclick=()=>editFiling(filing.rules.find(r=>r.id===$('ruleList').value));$('cancelRule').onclick=()=>{if(!busy){$('ruleEditor').close();present('rulesDialog')}};
+async function persistFiling(rows,id,err){
+ if(busy)return false;busy=true;$('saveRule').disabled=true;
+ try{filing=await saveFilingRules(db,filing.token,rows,crypto.randomUUID());return true}catch(e){$(err).textContent=e.message;return false}finally{busy=false;$('saveRule').disabled=false;refreshRuleList(id)}
+}
+$('saveRule').onclick=async()=>{
+ if(busy)return;
+ try{
+  const existing=filing.rules.find(r=>r.id===editingRule),action=$('ruleAction').value;
+  const [r]=validateRules([{id:editingRule||crypto.randomUUID(),name:$('ruleName').value,enabled:existing?.enabled??true,field:$('ruleField').value,match:$('ruleMatch').value,action,value:action==='add-tags'?$('ruleTags').value:$('ruleAlbum').value}],new Set(albums.keys()));
+  if(await persistFiling(existing?filing.rules.map(x=>x.id===r.id?r:x):[...filing.rules,r],r.id,'ruleError')){$('ruleEditor').close();present('rulesDialog')}
+ }catch(e){$('ruleError').textContent=e.message}
+};
+async function modifyFiling(kind){
+ if(busy)return;const id=$('ruleList').value,i=filing.rules.findIndex(r=>r.id===id),rows=filing.rules.slice();if(i<0)return;
+ if(kind==='delete'){if(!confirm('Delete rule? Existing media organization stays unchanged.'))return;rows.splice(i,1)}
+ else if(kind==='toggle')rows[i]={...rows[i],enabled:!rows[i].enabled};
+ else{const k=i+(kind==='up'?-1:1);if(k<0||k>=rows.length)return;[rows[i],rows[k]]=[rows[k],rows[i]]}
+ await persistFiling(rows,id,'rulesStatus');
+}
+$('toggleRule').onclick=()=>modifyFiling('toggle');$('upRule').onclick=()=>modifyFiling('up');$('downRule').onclick=()=>modifyFiling('down');$('deleteRule').onclick=()=>modifyFiling('delete');
+$('previewRules').onclick=async()=>{
+ if(busy)return;
+ try{
+  await reload();const rows=photos.filter(p=>photoMatches(p,view,$('search').value.trim(),albums));
+  filingPlan={...previewRules(rows,filing.rules,new Set(albums.keys())),token:filing.token};
+  $('ruleSummary').textContent=filingPlan.matched+' matched · '+filingPlan.changed+' would change'+(filingPlan.tooMany?' — narrow your search to 1,000 changes or fewer.':'');
+  $('ruleResults').replaceChildren(...filing.rules.filter(r=>r.enabled).map(r=>node('div','rule-preview-row',r.name+': '+(filingPlan.counts[r.id]||0)+' matches')),...filingPlan.entries.map(e=>node('div','rule-preview-row',e.name+' — '+(e.before.primary!==e.after.primary?'primary album; ':'')+(e.before.albums.length!==e.after.albums.length?'album; ':'')+(e.before.tags.length!==e.after.tags.length?'tags; ':'')+(e.before.favorite!==e.after.favorite?'favorite':''))));
+  $('applyRules').disabled=!filingPlan.changed||filingPlan.tooMany;$('ruleProgress').hidden=true;$('ruleApplyStatus').textContent='';$('rulesDialog').close();present('rulePreview');
+ }catch(e){$('rulesStatus').textContent=e.message}
+};
+$('backRules').onclick=()=>{if(!busy){$('rulePreview').close();present('rulesDialog')}};
+for(const id of ['ruleEditor','rulePreview'])$(id).addEventListener('cancel',e=>{if(busy)e.preventDefault()});
+$('applyRules').onclick=async()=>{
+ if(busy||!filingPlan||filingPlan.tooMany||!filingPlan.changed)return;
+ busy=true;$('applyRules').disabled=$('backRules').disabled=true;$('ruleProgress').hidden=false;$('ruleProgress').value=0;
+ try{const n=await applyFilingRules(db,filingPlan.token,filingPlan.entries,crypto.randomUUID(),(i,total)=>{$('ruleProgress').value=i/total*100});$('rulePreview').close();filingPlan=null;await reload();say(n+' items filed. Undo is available.')}
+ catch(e){$('ruleApplyStatus').textContent=e.message;filingPlan=null}finally{busy=false;$('backRules').disabled=false;selection()}
 };
 
 document.getElementById('buildInfo').textContent='v0.3.2 · '+(await import('./build-info.js')).build.commit.slice(0,12)+' · schema 1 · '+(await import('./build-info.js')).build.channel;
