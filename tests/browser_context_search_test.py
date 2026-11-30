@@ -1,0 +1,16 @@
+from playwright.sync_api import sync_playwright, expect
+with sync_playwright() as p:
+    b=p.chromium.launch();page=b.new_page(viewport={'width':390,'height':844})
+    page.goto('http://127.0.0.1:8765');page.get_by_text('Local library ready.').wait_for()
+    page.evaluate("""async()=>{const {openLibrary,ingest,put}=await import('./db.js');const {sha256}=await import('./fingerprint.js');const {CONTENT_PREFIX,CONTENT_VERSION}=await import('./visual-content.js');const db=await openLibrary();for(const [name,year,label] of [['Bright2024.png',2024,'bright'],['Dark2024.png',2024,'dark'],['Bright2023.png',2023,'bright']]){const f=new File([name],name,{type:'image/png'}),id=await sha256(f);await ingest(db,{id,file:f,source:{label:'Fixture',path:name},date:Date.UTC(year,6,1),dateSource:'fixture',info:{kind:'photo',width:100,height:100}});await put(db,'settings',{id,version:CONTENT_VERSION,labels:[{id:label,evidence:'fixture'}]},CONTENT_PREFIX+id)}db.close()}""")
+    page.reload();page.get_by_text('Local library ready.').wait_for()
+    page.locator('#navSettings').click();page.locator('#settingsAdvanced').click()
+    page.get_by_text('Search using a phrase',exact=True).click()
+    page.locator('#contextPhrase').fill('bright photos from 2024');page.locator('#contextInterpret').click()
+    expect(page.locator('#advVisualConcept')).to_have_value('bright')
+    expect(page.locator('#advFrom')).to_have_value('2024-01-01')
+    expect(page.locator('#advancedStatus')).to_have_text('1 matching media items')
+    page.locator('#advancedApply').click()
+    expect(page.locator('#count')).to_have_text('1 item')
+    expect(page.get_by_role('button',name='Open Bright2024.png',exact=True)).to_be_visible()
+    b.close();print('PASS phrase interpretation, cached visual concept membership and UTC metadata intersection')
