@@ -1,6 +1,7 @@
 // Deliberately constrained English phrase grammar; unsupported intent is rejected.
 export const CONCEPTS={bright:'bright',dark:'dark',colorful:'colorful',monochrome:'monochrome',detailed:'detailed',smooth:'smooth','low color':'monochrome','high detail':'detailed','low detail':'smooth','possible screenshot':'screenshot','possible document':'document','text-like':'text'};
-export const EXAMPLES=['bright photos from 2024','favorite landscape photos; with "Ann"','receipts; containing "total"','videos from last month','possible screenshots; from 2025','photos; in album "Travel"'];
+const SUBJECT_PHRASES={'cats':'cats','dogs':'dogs','other animals':'animals','vehicles':'vehicles','food and drink':'food','plants and flowers':'plants','natural scenery':'nature','everyday objects':'objects'};
+export const EXAMPLES=['bright photos from 2024','favorite landscape photos; with "Ann"','receipts; containing "total"','videos from last month','possible screenshots; from 2025','photos; in album "Travel"','cats from 2024'];
 const iso=d=>d.toISOString().slice(0,10);
 function yearRange(y){return [y+'-01-01',y+'-12-31']}
 function monthRange(y,m){const a=new Date(Date.UTC(y,m,1)),b=new Date(Date.UTC(y,m+1,0));return [iso(a),iso(b)]}
@@ -29,6 +30,7 @@ export function interpretQuery(raw,now=new Date()){
   const type=/^(?:photos?|images?|pictures?)$/.test(rest)?'images':/^videos?$/.test(rest)?'videos':/^short videos?$/.test(rest)?'shorts':/^long videos?$/.test(rest)?'long-videos':null;
   if(type){set('kind',type,'Media: '+type);continue}
   const doc=/^(receipts?|invoices?|documents?|transcriptions?)$/.exec(rest);if(doc){set('kind','images','Media: images');set('documentKind',rest.startsWith('receipt')?'receipt':rest.startsWith('invoice')?'invoice':rest.startsWith('document')?'document':'all','Document category: '+rest);if(rest.startsWith('transcription'))set('hasDocument','yes','Visible nonempty text');continue}
+  if(Object.hasOwn(SUBJECT_PHRASES,rest)){set('kind','images','Media: images');set('subjectConcept',SUBJECT_PHRASES[rest],'Model subject suggestion: '+rest);continue}
   let concept=rest.replace(/\s+(?:photos?|images?|pictures?)$/,'');if(concept==='possible screenshots')concept='possible screenshot';if(concept==='possible documents')concept='possible document';
   if(Object.hasOwn(CONCEPTS,concept)){set('kind','images','Media: images');set('visualConcept',CONCEPTS[concept],'Pixel-analysis suggestion: '+concept);continue}
   throw Error('Unsupported phrase: '+clause+'. Try a suggested phrase or use Advanced Search directly.');
