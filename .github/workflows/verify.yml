@@ -77,12 +77,21 @@ jobs:
       - run: python tests/check_android_smoke.py
       - run: python tests/check_ios_smoke.py
       - run: pip install playwright && python -m playwright install --with-deps chromium
+      - name: Prepare isolated historical browser fixtures
+        run: |
+          set -euo pipefail
+          mkdir -p web/rollback-fixtures/{baseline,prior}
+          git fetch --no-tags --depth=1 origin c8e7aeaa359cae808247e98d2b5b6aa2498d9121 8cf9d41fd13023925e45be1d8e54636a4d21ef9b
+          git show c8e7aeaa359cae808247e98d2b5b6aa2498d9121:web/db.js > web/rollback-fixtures/baseline/db.js
+          git archive 8cf9d41fd13023925e45be1d8e54636a4d21ef9b web | tar -x -C web/rollback-fixtures/prior --strip-components=1
+          printf '<!doctype html><title>Isolated rollback fixture</title>' > web/rollback-fixtures/blank.html
       - run: command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
       - run: |
           python -m http.server 8765 --directory web &
           sleep 2
           python tests/browser_test.py
           python tests/browser_backup_test.py
+          python tests/browser_rollback_rehearsal_test.py
           python tests/browser_album_tree_test.py
           python tests/browser_bulk_test.py
           python tests/browser_filing_rules_test.py
