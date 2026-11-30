@@ -40,6 +40,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22.16.0'
+      - run: node tools/stage-ocr.mjs
       - run: npm test
       - run: node --test tests/published-build.test.js
       - run: node --test tests/walk.test.js
@@ -109,6 +110,7 @@ jobs:
           python tests/browser_face_regions_test.py
           python tests/browser_face_batch_test.py
           python tests/browser_document_text_test.py
+          python tests/browser_local_ocr_test.py
   native:
     timeout-minutes: 95
     strategy:
@@ -338,6 +340,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22.16.0'
+      - run: node tools/stage-ocr.mjs
       - run: node tools/stamp-build.mjs
         env:
           BUILD_CHANNEL: beta
