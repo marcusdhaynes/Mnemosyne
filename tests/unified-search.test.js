@@ -1,0 +1,13 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {compileFilter,validateFilter,needsDocument} from '../web/advanced-search.js';
+import {AdvancedIndex} from '../web/advanced-index.js';
+import {validateLanguage,runOcr} from '../web/local-ocr.js';
+const rows=[{id:'a',kind:'photo',name:'a.png',tags:['person:Ann','visual:bright'],date:1,favorite:true,width:100,height:100,size:50},{id:'b',kind:'photo',name:'b.png',tags:['person:Ann'],date:2,favorite:true,width:100,height:100,size:50},{id:'c',kind:'photo',name:'c.png',tags:['person:Bob'],date:3,width:100,height:100,size:50}];
+const albums=new Map(),f={documentExpression:'receipt AND total',people:'Ann',favorite:'yes'};
+test('document filters fail closed without current membership',()=>{assert.equal(compileFilter(f)(rows[0],albums),false);assert.equal(needsDocument(validateFilter({})),false);assert.equal(needsDocument(validateFilter({documentKind:'receipt'})),true);assert.throws(()=>validateFilter({documentKind:'bogus'}))});
+test('intersects document IDs with exact person and metadata filters',()=>{const match=compileFilter(f,new Set(['a','c']));assert.deepEqual(rows.filter(p=>match(p,albums)).map(p=>p.id),['a'])});
+test('index uses current document membership and never reuses stale results',()=>{const i=new AdvancedIndex();assert.deepEqual(i.result(rows,albums,f,'','new',new Set(['a'])).map(p=>p.id),['a']);assert.deepEqual(i.result(rows,albums,f,'','new',new Set(['b'])).map(p=>p.id),['b']);assert.equal(i.result(rows,albums,f).length,0)});
+test('document filters compatible with legacy presets',()=>{assert.equal(validateFilter({expression:'cat'}).documentKind,'all');assert.equal(validateFilter({expression:'cat'}).documentExpression,'')});
+test('language allowlist includes English, Arabic, Indonesian and combinations',()=>{for(const x of ['eng','ara','ind','eng+ara','eng+ind'])assert.equal(validateLanguage(x),x);assert.throws(()=>validateLanguage('../model'))});
+test('selected OCR language propagated to local engine and committed provenance',async()=>{let opened,stored;await runOcr({rows:[rows[0]],language:'ara',revision:'rev',inventory:async()=>({ids:new Set(),reset:null}),create:async lang=>{opened=lang;return {close:async()=>{}}},recognize:async()=> 'مرحبا',commit:async(db,v)=>{stored=v;return true}});assert.equal(opened,'ara');assert.equal(stored.language,'ara')});
