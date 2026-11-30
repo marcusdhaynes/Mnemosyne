@@ -88,7 +88,7 @@ def flaky(attempt):
     return ['original album']
 assert retry_transport(flaky,lambda:calls.append('reconnect'))==['original album']
 assert calls==[0,'reconnect',1]
-for error,expected_calls in [(offline,3),(denied,1),(ValueError('bad catalog'),1)]:
+for error,expected_calls in [(offline,4),(denied,1),(ValueError('bad catalog'),1)]:
     seen=[]
     def broken(attempt):
         seen.append(attempt)
@@ -99,3 +99,25 @@ for error,expected_calls in [(offline,3),(denied,1),(ValueError('bad catalog'),1
     else: raise AssertionError('Unexpected pass')
     assert len(seen)==expected_calls
 print('PASS transport retry, bounded exhaustion, permission and integrity failures')
+
+# Reconnect failures count toward the same bounded retry budget.
+transport_timeout=subprocess.TimeoutExpired(['adb','wait-for-device'],90)
+assert transient_adb_error(transport_timeout)
+seen=[]
+def acquire_after_reconnect(attempt):
+    seen.append(('acquire',attempt))
+    if attempt==0: raise offline
+    return ['verified album']
+def reconnect_flaky():
+    seen.append('reconnect')
+    if seen.count('reconnect')==1: raise transport_timeout
+assert retry_transport(acquire_after_reconnect,reconnect_flaky)==['verified album']
+assert seen==[('acquire',0),'reconnect','reconnect',('acquire',2)]
+seen=[]
+def permanent_disconnect():
+    seen.append('reconnect');raise transport_timeout
+try: retry_transport(acquire_after_reconnect,permanent_disconnect)
+except subprocess.TimeoutExpired: pass
+else: raise AssertionError('Permanent transport failure incorrectly passed')
+assert seen==[('acquire',0),'reconnect','reconnect','reconnect']
+print('PASS reconnect timeout recovery and fail-closed bounded exhaustion')

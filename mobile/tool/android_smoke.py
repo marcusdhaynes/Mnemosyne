@@ -163,6 +163,8 @@ def check_catalog(path, expected):
 
 
 def transient_adb_error(error):
+    if isinstance(error, subprocess.TimeoutExpired):
+        return True
     if not isinstance(error, subprocess.CalledProcessError):
         return False
     detail = ' '.join(str(v or '') for v in (error.stderr, error.stdout)).lower()
@@ -172,18 +174,20 @@ def transient_adb_error(error):
     ))
 
 
-def retry_transport(operation, reconnect, attempts=3):
+def retry_transport(operation, reconnect, attempts=4):
     """Retry only read-only evidence acquisition on recognized transport errors."""
     for attempt in range(attempts):
         try:
+            if attempt:
+                reconnect()
             return operation(attempt)
-        except subprocess.CalledProcessError as error:
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
             if not transient_adb_error(error) or attempt+1==attempts:
                 raise
-            reconnect()
+            print(f'ADB evidence transport interrupted on attempt {attempt+1}: {error}', flush=True)
 
 
-def wait_root_transport(adb, seconds=45):
+def wait_root_transport(adb, seconds=90):
     deadline=time.monotonic()+seconds
     while time.monotonic()<deadline:
         try:
@@ -195,16 +199,16 @@ def wait_root_transport(adb, seconds=45):
             if isinstance(error,subprocess.CalledProcessError) and not transient_adb_error(error):
                 raise
         time.sleep(1)
-    raise RuntimeError('Dedicated emulator root transport did not stabilize')
+    raise subprocess.TimeoutExpired([*adb,'root transport readiness'],seconds)
 
 
 def snapshot_catalog(adb, output, phase, expected):
     # Root is restricted to the disposable emulator after stopping the app.
     # Each retry takes a complete fresh snapshot, never mixes SQLite sidecars.
-    if command(*adb, 'shell', 'id', '-u') != '0':
-        command(*adb, 'root')
     root = '/data/user/0/' + PACKAGE + '/files/Iris/'
     def acquire(attempt):
+        if command(*adb,'shell','id','-u',timeout=10)!='0':
+            command(*adb,'root',timeout=30)
         wait_root_transport(adb)
         pid = subprocess.run([*adb, 'shell', 'pidof', PACKAGE], capture_output=True, text=True, timeout=30)
         if pid.returncode not in (0,1) or pid.stderr.strip():
@@ -223,7 +227,14 @@ def snapshot_catalog(adb, output, phase, expected):
         # Validate the complete snapshot once; integrity errors are never retried.
         return check_catalog((dest / 'catalog.db').resolve(), expected)
     def reconnect():
-        command(*adb,'wait-for-device',timeout=60)
+        # ADB reconnect is scoped to the selected disposable emulator.
+        try:
+            command(*adb,'reconnect',timeout=15)
+        except (subprocess.CalledProcessError,subprocess.TimeoutExpired) as error:
+            if not transient_adb_error(error): raise
+        command(*adb,'wait-for-device',timeout=90)
+        if command(*adb,'shell','id','-u',timeout=10)!='0':
+            command(*adb,'root',timeout=30)
         wait_root_transport(adb)
     return retry_transport(acquire,reconnect)
 
