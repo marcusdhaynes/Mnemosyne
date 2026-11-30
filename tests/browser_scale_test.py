@@ -15,6 +15,14 @@ with sync_playwright() as p:
         for w,h in [(2560,1440),(1920,1080),(1440,900),(1152,720),(960,600),(720,450),(480,320),(390,844),(360,640),(320,480)]:
             page.set_viewport_size({'width':w,'height':h})
             page.locator('[data-view=all]').click()
+            if w>=1000 and h>=620:
+                # Explicit compactness budgets at desktop reference size.
+                m=page.evaluate("""()=>{const r=s=>document.querySelector(s).getBoundingClientRect();return {nav:r('.sidebar').width,right:r('.inspector').width,main:r('.library').width,shell:r('.app-shell').width,row:r('#views button').height,quick:r('.quick').height}}""")
+                assert m['nav']<=175 and m['right']<=287 and m['main']/m['shell']>=.68,(w,h,dpr,m)
+                assert m['row']<=36 and m['quick']<=56,(w,h,dpr,m)
+                if w==1440 and h==900:
+                    assert m['nav']<=125 and m['right']<=205 and m['row']<=27 and m['quick']<=40,m
+                    print('Compact reference geometry:',m)
             page.locator('#viewAll').click()
             page.wait_for_function("""()=>{const g=document.querySelector('#grid'),r=g.getBoundingClientRect();return r.height>0&&g.children.length>0&&[...g.children].every(t=>{const b=t.getBoundingClientRect();return b.width>0&&b.height>0&&b.bottom<=r.bottom+1&&b.right<=r.right+1})}""")
             assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+1 && document.documentElement.scrollHeight<=innerHeight+1'),(w,h,dpr)
