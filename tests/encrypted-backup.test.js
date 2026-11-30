@@ -1,0 +1,12 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {encryptBackup,decryptBackup,isEncryptedBackup,HEADER,CHUNK} from '../web/encrypted-backup.js';
+const password='a strong test password 2026',other='a different password 2026';
+const fixture=new Blob(['MNBWEB01',new Uint8Array(CHUNK+123).fill(65),'private recognition fixture']);
+const same=async(a,b)=>assert.deepEqual(new Uint8Array(await a.arrayBuffer()),new Uint8Array(await b.arrayBuffer()));
+test('authenticated multi-chunk round trip, fresh salts and nonces',async()=>{const a=await encryptBackup(fixture,password),b=await encryptBackup(fixture,password);assert.equal(await isEncryptedBackup(a),true);assert.equal(await isEncryptedBackup(fixture),false);assert.notDeepEqual(await a.slice(0,HEADER).arrayBuffer(),await b.slice(0,HEADER).arrayBuffer());await same(await decryptBackup(a,password),fixture);assert.ok(!(await a.text()).includes('private recognition fixture'))});
+test('wrong password and changed ciphertext fail authentication',async()=>{const a=await encryptBackup(fixture,password);await assert.rejects(decryptBackup(a,other),/authentication failed/);const bytes=new Uint8Array(await a.arrayBuffer());bytes[HEADER+5]^=1;await assert.rejects(decryptBackup(new Blob([bytes]),password),/authentication failed/)});
+test('truncation and appended bytes rejected before decrypting',async()=>{const a=await encryptBackup(fixture,password);await assert.rejects(decryptBackup(a.slice(0,-1),password));await assert.rejects(decryptBackup(new Blob([a,new Uint8Array(1)]),password))});
+test('header modification cannot be accepted',async()=>{const a=await encryptBackup(fixture,password),bytes=new Uint8Array(await a.arrayBuffer());bytes[24]^=1;await assert.rejects(decryptBackup(new Blob([bytes]),password),/authentication failed/)});
+test('chunk reordering rejected',async()=>{const source=new Blob(['MNBWEB01',new Uint8Array(CHUNK*2).fill(32)]),a=await encryptBackup(source,password),n=CHUNK+16;const swapped=new Blob([a.slice(0,HEADER),a.slice(HEADER+n,HEADER+2*n),a.slice(HEADER,HEADER+n),a.slice(HEADER+2*n)]);await assert.rejects(decryptBackup(swapped,password),/authentication failed/)});
+test('short passwords and nonarchive source rejected',async()=>{await assert.rejects(encryptBackup(fixture,'short'));await assert.rejects(encryptBackup(new Blob([new Uint8Array(100)]),password))});
