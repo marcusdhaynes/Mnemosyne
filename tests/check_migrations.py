@@ -97,3 +97,41 @@ for fts in (True, False):
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         db.close()
     print(f'PASS: {latest} fresh/upgrade paths, preserved data, integrity and cascade (FTS={fts})')
+
+# On-disk rehearsal: preserve a pre-migration SQLite snapshot, migrate a working
+# copy, then restore the old catalog into a separate recovery directory.
+# This exercises SQL fixtures, not native package downgrade or media file restore.
+from tempfile import TemporaryDirectory
+def stable_rows(db):
+    tables=db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").fetchall()
+    return {name:db.execute('SELECT * FROM "'+name.replace('"','""')+'" ORDER BY rowid').fetchall() for (name,) in tables if not name.startswith('search_fts')}
+for start in (1, 8, latest):
+    for fts in (True, False):
+        with TemporaryDirectory() as tmp:
+            path=Path(tmp)
+            live=sqlite3.connect(path/'working.db')
+            live.execute('PRAGMA foreign_keys=ON')
+            for v in range(1,start+1): apply(live,v,fts)
+            seed(live,start,fts)
+            live.commit()
+            expected_schema=snapshot(live)
+            expected_rows=stable_rows(live)
+            with sqlite3.connect(path/'checkpoint.db') as checkpoint:
+                live.backup(checkpoint)
+            checkpoint_digest=__import__('hashlib').sha256((path/'checkpoint.db').read_bytes()).hexdigest()
+            for v in range(start+1,latest+1): apply(live,v,fts)
+            live.execute("UPDATE photos SET tags='post-upgrade edit' WHERE id='a'")
+            live.commit()
+            assert live.execute('PRAGMA integrity_check').fetchone()==('ok',)
+            live.close()
+            with sqlite3.connect(path/'checkpoint.db') as checkpoint, sqlite3.connect(path/'recovered.db') as recovered:
+                checkpoint.backup(recovered)
+                assert recovered.execute('PRAGMA user_version').fetchone()==(start,)
+                assert snapshot(recovered)==expected_schema
+                assert stable_rows(recovered)==expected_rows
+                assert recovered.execute('PRAGMA integrity_check').fetchone()==('ok',)
+                assert recovered.execute('PRAGMA foreign_key_check').fetchall()==[]
+            assert __import__('hashlib').sha256((path/'checkpoint.db').read_bytes()).hexdigest()==checkpoint_digest
+            with sqlite3.connect(path/'working.db') as working:
+                assert working.execute("SELECT tags FROM photos WHERE id='a'").fetchone()==('post-upgrade edit',)
+print('PASS six on-disk SQLite checkpoint and isolated recovery rehearsals; source checkpoint and upgraded copy preserved')
