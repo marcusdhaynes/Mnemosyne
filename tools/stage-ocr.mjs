@@ -3,7 +3,7 @@ import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {execFileSync} from 'node:child_process';
 const dir=await mkdtemp(join(tmpdir(),'mnemosyne-ocr-')),out=resolve('web/vendor/ocr-v1');
-const packages=[['tesseract.js@6.0.1','engine'],['tesseract.js-core@6.0.0','core'],['@tesseract.js-data/eng@1.0.0','english']];
+const packages=[['tesseract.js@6.0.1','engine'],['tesseract.js-core@6.0.0','core'],['@tesseract.js-data/eng@1.0.0','english'],['@tesseract.js-data/ara@1.0.0','arabic'],['@tesseract.js-data/ind@1.0.0','indonesian']];
 async function find(root,name){for(const entry of await readdir(root,{withFileTypes:true})){const p=join(root,entry.name);if(entry.isDirectory()){const f=await find(p,name);if(f)return f}else if(entry.name===name)return p}return null}
 try{
  for(const [pkg,key] of packages){const target=join(dir,key);await mkdir(target);const result=JSON.parse(execFileSync('npm',['pack',pkg,'--ignore-scripts','--json','--pack-destination',dir],{encoding:'utf8'}));execFileSync('tar',['-xzf',join(dir,result[0].filename),'-C',target,'--strip-components=1']);}
@@ -12,9 +12,7 @@ try{
  const names=(await readdir(join(dir,'core'))).filter(n=>/^tesseract-core.*\.wasm(?:\.js)?$/.test(n));
  if(!names.includes('tesseract-core-lstm.wasm.js')||!names.includes('tesseract-core-simd-lstm.wasm.js'))throw Error('Missing expected OCR core variants');
  for(const name of names)await copyFile(join(dir,'core',name),join(out,'core',name));
- const preferred=join(dir,'english','4.0.0_best_int','eng.traineddata.gz');
- const data=await stat(preferred).then(()=>preferred).catch(()=>find(join(dir,'english'),'eng.traineddata.gz'));
- if(!data)throw Error('Missing English language model');await copyFile(data,join(out,'lang','eng.traineddata.gz'));
+ for(const [key,lang] of [['english','eng'],['arabic','ara'],['indonesian','ind']]){const name=lang+'.traineddata.gz',preferred=join(dir,key,'4.0.0_best_int',name);const data=await stat(preferred).then(()=>preferred).catch(()=>find(join(dir,key),name));if(!data)throw Error('Missing OCR language model '+lang);await copyFile(data,join(out,'lang',name))}
  for(const [,key] of packages){const license=await find(join(dir,key),'LICENSE')||await find(join(dir,key),'LICENSE.md');if(license)await copyFile(license,join(out,key+'-LICENSE.txt'))}
  await writeFile(join(out,'versions.json'),JSON.stringify(packages.map(x=>x[0])));
  console.log('Staged pinned local OCR assets',names);
