@@ -1,3 +1,4 @@
+import {validateRecognition} from './recognition-backup.js';
 import {isVideo} from './media.js';
 import {validatePresets} from './advanced-search.js';
 import {validatePeopleGroups} from './people-groups.js';
@@ -16,7 +17,7 @@ const list=(v,max)=>Array.isArray(v)&&v.length<=max;
 const unique=v=>new Set(v).size===v.length;
 const fail=msg=>{throw Error(msg)};
 export function validateManifest(m,payloadBytes){
- if(!m||m.format!==1||!list(m.albums,MAX_ROWS)||!list(m.entries,MAX_ROWS)||!integer(payloadBytes)||payloadBytes>MAX_BACKUP)fail('Unsupported or oversized backup');
+ if(!m||![1,2].includes(m.format)||!list(m.albums,MAX_ROWS)||!list(m.entries,MAX_ROWS)||!integer(payloadBytes)||payloadBytes>MAX_BACKUP)fail('Unsupported or oversized backup');
  const ids=new Set(validateAlbums(m.albums).keys()),media=new Set();
  if(m.advancedPresets!==undefined)validatePresets(m.advancedPresets);
  if(m.peopleGroups!==undefined)validatePeopleGroups(m.peopleGroups);
@@ -34,6 +35,7 @@ export function validateManifest(m,payloadBytes){
   if(!integer(e.thumbBytes)||e.thumbBytes>2*1024*1024||(e.thumbBytes?(!hex(e.thumbSha)||!['image/png','image/jpeg','image/webp'].includes(e.thumbType)):(e.thumbSha!==null||e.thumbType!==null)))fail('Invalid thumbnail record');
   media.add(p.id);bytes+=p.size+e.thumbBytes;if(bytes>payloadBytes)fail('Truncated backup');
  }
+ if(m.format===2)validateRecognition(m.recognition,m.entries.map(e=>e.photo));else if(m.recognition!==undefined)fail('Unexpected recognition data in legacy archive');
  if(bytes!==payloadBytes)fail('Unexpected trailing data');
  return {media:media.size,albums:ids.size,bytes};
 }
@@ -46,6 +48,7 @@ export async function encodeBackup(snapshot,progress=()=>{}){
  if(snapshot.peopleGroups?.length)manifest.peopleGroups=validatePeopleGroups(snapshot.peopleGroups);
  if(snapshot.events?.length)manifest.events=validateEvents(snapshot.events);
  if(snapshot.smartCollections?.length)manifest.smartCollections=validateSmart(snapshot.smartCollections);
+ if(snapshot.recognition!==undefined){manifest.format=2;manifest.recognition=validateRecognition(snapshot.recognition,snapshot.items.map(i=>cleanPhoto(i.photo)))}
  const payload=[];let bytes=0;
  for(const item of snapshot.items){
   const {photo,original,thumb}=item,p=cleanPhoto(photo);
@@ -81,5 +84,5 @@ export async function decodeBackup(file,progress=()=>{}){
   if(e.thumbBytes){thumb=file.slice(offset,offset+e.thumbBytes,e.thumbType);offset+=e.thumbBytes;if(await sha256(thumb)!==e.thumbSha)fail('Thumbnail checksum mismatch: '+p.name)}
   items.push({photo:p,original,thumb});progress(items.length,manifest.entries.length);
  }
- return {...(manifest.advancedPresets?.length?{advancedPresets:validatePresets(manifest.advancedPresets)}:{}),...(manifest.peopleGroups?.length?{peopleGroups:validatePeopleGroups(manifest.peopleGroups)}:{}),...(manifest.events?.length?{events:validateEvents(manifest.events)}:{}),...(manifest.smartCollections?.length?{smartCollections:validateSmart(manifest.smartCollections)}:{}),albums:manifest.albums.map(a=>({id:a.id,name:a.name,...(a.parentId?{parentId:a.parentId}:{})})),items};
+ return {...(manifest.format===2?{recognition:validateRecognition(manifest.recognition,items.map(i=>i.photo))}:{}),...(manifest.advancedPresets?.length?{advancedPresets:validatePresets(manifest.advancedPresets)}:{}),...(manifest.peopleGroups?.length?{peopleGroups:validatePeopleGroups(manifest.peopleGroups)}:{}),...(manifest.events?.length?{events:validateEvents(manifest.events)}:{}),...(manifest.smartCollections?.length?{smartCollections:validateSmart(manifest.smartCollections)}:{}),albums:manifest.albums.map(a=>({id:a.id,name:a.name,...(a.parentId?{parentId:a.parentId}:{})})),items};
 }

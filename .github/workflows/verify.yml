@@ -43,7 +43,7 @@ jobs:
       - run: node tools/stage-ocr.mjs
       - run: node tools/stage-vision.mjs
       - run: node tools/check-audit-register.mjs
-      - run: node --test tests/audit-register.test.js
+      - run: node --test tests/audit-register.test.js tests/recognition-backup.test.js
       - run: npm test
       - run: node --test tests/published-build.test.js
       - run: node --test tests/walk.test.js
@@ -92,6 +92,7 @@ jobs:
           python tests/browser_test.py
           python tests/browser_backup_test.py
           python tests/browser_rollback_rehearsal_test.py
+          python tests/browser_recognition_backup_test.py
           python tests/browser_album_tree_test.py
           python tests/browser_bulk_test.py
           python tests/browser_filing_rules_test.py
