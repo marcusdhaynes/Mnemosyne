@@ -20,3 +20,7 @@ Desktop folder scans now default to reference-in-place, with an option to copy i
 
 ## Native scan history (0.2.2)
 Folder scans persist progress and attempt counts in SQLite schema 3. Use Scan history to retry paused, interrupted or failed jobs after confirming the source. Retry rehashes files, keeping one catalog item per content digest. Native verification is pending.
+
+## Release evidence (Round 101)
+
+The canonical 125-requirement register is `docs/audit-register.json`, transcribed from the 27 November 2026 audit. Run `node tools/check-audit-register.mjs` to check its counts, evidence fields, and full-matrix publication gate. Historical verification is scoped to the exact tested commit, not proof of a later production deployment. Round 97 passed all six CI targets on PR merge SHA `dcde77c687d99f4a6f533f25909738c6cdd32f82`; Round 100 browser recognition acceptance passed on PR merge SHA `dc11a1c88fc92bb41cc46ff9bcf67feec6bb197b`. Web and native publication both require complete qualification. Physical device signing, production smoke and rollback rehearsal remain outstanding.
