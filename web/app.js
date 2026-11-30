@@ -1,3 +1,4 @@
+import {readLegacy,prepareLegacy} from './legacy-migration.js';
 import {encryptBackup,decryptBackup,isEncryptedBackup} from './encrypted-backup.js';
 import {wireSubjects,SUBJECTS} from './subject-vision.js';
 import {wireOcr} from './local-ocr.js';
@@ -460,11 +461,12 @@ fitViewport();
 
 
 $('settingsBackup').onclick=()=>{$('settingsOverview').close();$('backupStatus').textContent='';present('backupDialog')};
+let legacyPlan=null;
 function backupBusy(value){
- busy=value;for(const id of ['saveBackup','chooseBackup','closeBackup','backupRecognition','backupEncrypt','backupPassword','backupConfirm'])$(id).disabled=value;
+ busy=value;for(const id of ['saveBackup','chooseBackup','closeBackup','backupRecognition','backupEncrypt','backupPassword','backupConfirm','legacyPreview','legacyMigrate'])$(id).disabled=value;
 }
 $('backupDialog').addEventListener('cancel',e=>{if(busy)e.preventDefault()});
-$('backupDialog').addEventListener('close',()=>{$('backupPassword').value='';$('backupConfirm').value='';$('backupEncrypt').checked=false;$('backupRecognition').checked=false});
+$('backupDialog').addEventListener('close',()=>{legacyPlan=null;$('legacyReport').textContent='';$('legacyMigrate').hidden=true;$('backupPassword').value='';$('backupConfirm').value='';$('backupEncrypt').checked=false;$('backupRecognition').checked=false});
 $('saveBackup').onclick=async()=>{
  if(busy)return;backupBusy(true);
  try{
@@ -478,6 +480,8 @@ $('saveBackup').onclick=async()=>{
   $('backupStatus').textContent='Verified backup download started.';
  }catch(e){$('backupStatus').textContent='Backup failed: '+e.message}finally{$('backupPassword').value='';$('backupConfirm').value='';backupBusy(false)}
 };
+$('legacyPreview').onclick=async()=>{if(busy)return;legacyPlan=null;$('legacyMigrate').hidden=true;backupBusy(true);try{$('legacyReport').textContent='Reading old library…';const raw=await readLegacy();if(!raw){$('legacyReport').textContent='No pre-replacement library found in this browser profile and origin.';return}const plan=await prepareLegacy(raw,(n,total)=>{$('legacyReport').textContent='Verifying '+n+' / '+total});const r=plan.report;legacyPlan=plan;$('legacyReport').textContent=r.rows+' old records → '+r.originals+' unique originals; '+r.albums+' albums; '+r.duplicateRows+' duplicate rows combined; '+r.renamedAlbums+' album names disambiguated. '+r.legacyEdits+' edited previews and '+r.reviewRecords+' old analysis records are not transferred. '+r.uncachedThumbs+' incompatible thumbnails omitted; '+r.missingHashes+' originals newly hashed; '+r.conflicts+' duplicate metadata conflicts resolved (earliest date, any favorite, trash only if all copies trashed). Old database remains untouched.';$('legacyMigrate').hidden=!r.rows&&!r.albums}catch(e){$('legacyReport').textContent='Legacy preview failed: '+e.message}finally{backupBusy(false)}};
+$('legacyMigrate').onclick=async()=>{if(busy||!legacyPlan||!confirm('Restore the verified legacy preview into an empty current library? Old files and metadata remain untouched; unsupported preview edits and analysis are not transferred.'))return;backupBusy(true);try{await restoreEmptyLibrary(db,legacyPlan.snapshot);legacyPlan=null;$('legacyMigrate').hidden=true;selected.clear();view='all';home=true;pageIndex=0;$('search').value='';await reload();$('legacyReport').textContent='Legacy library restored. Original legacy database preserved.'}catch(e){$('legacyReport').textContent='Migration failed: '+e.message}finally{backupBusy(false)}};
 $('chooseBackup').onclick=()=>{if(!busy){$('backupFile').value='';$('backupFile').click()}};
 $('backupFile').onchange=async()=>{
  const file=$('backupFile').files[0];if(!file||busy)return;backupBusy(true);

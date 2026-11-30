@@ -43,7 +43,7 @@ jobs:
       - run: node tools/stage-ocr.mjs
       - run: node tools/stage-vision.mjs
       - run: node tools/check-audit-register.mjs
-      - run: node --test tests/audit-register.test.js tests/recognition-backup.test.js tests/encrypted-backup.test.js
+      - run: node --test tests/audit-register.test.js tests/recognition-backup.test.js tests/encrypted-backup.test.js tests/legacy-migration.test.js
       - run: npm test
       - run: node --test tests/published-build.test.js
       - run: node --test tests/walk.test.js
@@ -80,9 +80,10 @@ jobs:
       - name: Prepare isolated historical browser fixtures
         run: |
           set -euo pipefail
-          mkdir -p web/rollback-fixtures/{baseline,prior}
-          git fetch --no-tags --depth=1 origin c8e7aeaa359cae808247e98d2b5b6aa2498d9121 8cf9d41fd13023925e45be1d8e54636a4d21ef9b
+          mkdir -p web/rollback-fixtures/{baseline,prior,pre-replacement}
+          git fetch --no-tags --depth=1 origin c8e7aeaa359cae808247e98d2b5b6aa2498d9121 8cf9d41fd13023925e45be1d8e54636a4d21ef9b c504614d23e50884d8882bfccf0880f326d82959
           git show c8e7aeaa359cae808247e98d2b5b6aa2498d9121:web/db.js > web/rollback-fixtures/baseline/db.js
+          git show c504614d23e50884d8882bfccf0880f326d82959:web/db.js > web/rollback-fixtures/pre-replacement/db.js
           git archive 8cf9d41fd13023925e45be1d8e54636a4d21ef9b web | tar -x -C web/rollback-fixtures/prior --strip-components=1
           printf '<!doctype html><title>Isolated rollback fixture</title>' > web/rollback-fixtures/blank.html
       - run: command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
@@ -94,6 +95,7 @@ jobs:
           python tests/browser_rollback_rehearsal_test.py
           python tests/browser_recognition_backup_test.py
           python tests/browser_encrypted_backup_test.py
+          python tests/browser_legacy_migration_test.py
           python tests/browser_album_tree_test.py
           python tests/browser_bulk_test.py
           python tests/browser_filing_rules_test.py
