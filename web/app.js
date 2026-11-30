@@ -10,7 +10,7 @@ import {wireClassification} from './media-classification.js';
 import {wireMemories} from './memory-collections.js';
 import {wireRelated} from './related-media.js';
 import {AdvancedIndex,recentSearches} from './advanced-index.js';
-import {wireAdvanced,compileFilter,needsDocument} from './advanced-search.js';
+import {wireAdvanced,compileFilter,needsDerived} from './advanced-search.js';
 import {wireStorage} from './storage-management.js';
 import {readSync,inventorySignature,canResume,synchronizeSource} from './source-sync.js';
 import {wireSources} from './source-reconciliation.js';
@@ -720,4 +720,4 @@ wireDocumentText({db,getAnchor:()=>current,getRows:()=>photos,getRevision:()=>ca
 
 wireOcr({db,getRows:()=>photos,getRevision:()=>catalogToken});
 
-window.addEventListener('mnemosyne-text-changed',()=>{activeDocumentIds=null;documentMatches=new Set();libraryView.cache.clear();if(view==='document-text'||view==='advanced'&&needsDocument(advancedFilter)){selected.clear();switchView('all',false);say('Document text changed; reopen search to refresh results.')}});
+window.addEventListener('mnemosyne-text-changed',()=>{activeDocumentIds=null;documentMatches=new Set();libraryView.cache.clear();if(view==='document-text'||view==='advanced'&&needsDerived(advancedFilter)){selected.clear();switchView('all',false);say('Document text changed; reopen search to refresh results.')}});

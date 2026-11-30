@@ -1,6 +1,6 @@
 import {compareRelevance} from './document-relevance.js';
 import {searchText} from './fingerprint.js';
-import {compileFilter,validateFilter,needsDocument} from './advanced-search.js';
+import {compileFilter,validateFilter,needsDocument,needsDerived} from './advanced-search.js';
 import {mediaMatches} from './media.js';
 import {personKey,personKeys} from './people-groups.js';
 const norm=s=>s.trim().toLocaleLowerCase();
@@ -67,7 +67,7 @@ export class AdvancedIndex {
  }
  result(rows,albums,raw,query='',sort='new',documentIds=null){
   this.ensure(rows,albums);const f=validateFilter(raw),q=query.toLocaleLowerCase(),cacheKey=JSON.stringify([f,q,sort]);
-  const document=needsDocument(f);if(!document&&this.cache.has(cacheKey))return this.cache.get(cacheKey);
+  const document=needsDerived(f);if(!document&&this.cache.has(cacheKey))return this.cache.get(cacheKey);
   const match=compileFilter(f,documentIds),candidates=this.candidate(f),result=[];let checked=0;
   const test=p=>{checked++;if(match(p,albums)&&(!q||searchText(p,albums).includes(q)))result.push(p)};
   if(candidates===null)for(const p of rows)test(p);else for(const i of candidates)test(rows[i]);
