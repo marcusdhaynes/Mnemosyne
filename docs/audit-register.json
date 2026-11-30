@@ -51,7 +51,7 @@
       "acceptance": "Existing checkpoint retained; restore rehearsed on test catalog.",
       "status": "implemented-unverified",
       "evidence": [],
-      "remaining": "Rollback branches preserved; catalog restore rehearsal still required."
+      "remaining": "Both checkpoint refs confirmed at c8e7aeaa359cae808247e98d2b5b6aa2498d9121 and c504614d23e50884d8882bfccf0880f326d82959. Round 102 archived-version browser rollback and on-disk SQLite catalog rehearsal authored; acceptance pending."
     },
     {
       "id": "01.05",
@@ -852,9 +852,16 @@
       "page": 15,
       "title": "Complete backup/export and restore for browser storage",
       "acceptance": "New browser restores originals plus metadata from verified archive; JSON-only export not enough.",
-      "status": "open",
-      "evidence": [],
-      "remaining": "Review implementation against complete original acceptance criterion; not certified."
+      "status": "verified",
+      "evidence": [
+        {
+          "sha": "d5a3006891098c109fdde636f229fd70d0088983",
+          "run": 46342039700,
+          "url": "https://github.com/marcusdhaynes/Mnemosyne/actions/runs/46342039700",
+          "scope": "Chromium fresh-browser UI download and verified restore of original bytes, thumbnail, albums, primary membership, tags, flags and source aliases. Nonempty and checksum-corrupt restore rejected."
+        }
+      ],
+      "remaining": "Historical verification of core archive format and catalog metadata only; derived OCR, face and subject analysis records are not included. Repeat for future candidate and other supported browsers."
     },
     {
       "id": "11.06",
@@ -995,9 +1002,9 @@
       "page": 17,
       "title": "Catalog schema migration and rollback",
       "acceptance": "Upgrade from every supported schema and previous Mnemosyne export; no silent data loss.",
-      "status": "open",
+      "status": "implemented-unverified",
       "evidence": [],
-      "remaining": "Review implementation against complete original acceptance criterion; not certified."
+      "remaining": "Round 101 passed 32 SQL migration fixture paths. Round 102 adds actual schema-1 browser module upgrade and compatible rollback plus SQL recovery; pre-replacement database import, actual installed native upgrades and downgrade scope still outstanding."
     },
     {
       "id": "13.05",
@@ -1354,9 +1361,9 @@
       "page": 22,
       "title": "Versioned artifacts and rollback drills",
       "acceptance": "Release checksums and changelog; restore prior package without catalog corruption.",
-      "status": "open",
+      "status": "implemented-unverified",
       "evidence": [],
-      "remaining": "Review implementation against complete original acceptance criterion; not certified."
+      "remaining": "Versioned checksums implemented; Round 102 isolated catalog rollback tests pending. Actual prior installed package restoration and release changelog still required."
     },
     {
       "id": "18.05",
