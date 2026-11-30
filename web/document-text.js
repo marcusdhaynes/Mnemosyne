@@ -1,5 +1,8 @@
 import {JOURNAL_KEY} from './catalog-journal.js';
 import {mediaMatches} from './media.js';
+const changes=typeof BroadcastChannel==='function'&&typeof window!=='undefined'?new BroadcastChannel('mnemosyne-document-changes-v1'):null;
+export function notifyTextChange(){if(typeof window!=='undefined')window.dispatchEvent(new Event('mnemosyne-text-changed'));changes?.postMessage('changed')}
+if(changes)changes.onmessage=()=>window.dispatchEvent(new Event('mnemosyne-text-changed'));
 export const TEXT_PREFIX='document-text-v1:',TEXT_VERSION=1,MAX_TEXT=64000;
 const req=r=>new Promise((ok,no)=>{r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
 const done=t=>new Promise((ok,no)=>{t.oncomplete=ok;t.onabort=()=>no(t.error||Error('Transaction aborted'));t.onerror=()=>no(t.error||Error('Transaction failed'))});
@@ -30,23 +33,23 @@ export async function saveText(db,{id,revision,expected,text,hidden=false,remove
  const value=cleanText(text),t=db.transaction(['photos','settings'],'readwrite'),p=done(t);
  try{const s=t.objectStore('settings'),[photo,journal,old]=await Promise.all([req(t.objectStore('photos').get(id)),req(s.get(JOURNAL_KEY)),req(s.get(TEXT_PREFIX+id))]);
  if(!revision||journal?.head!==revision||!textEligible(photo)||(old?.token??null)!==expected)throw Error('Library or transcription changed; reopen image');
- if(remove){s.put(crypto.randomUUID(),'document-text-reset-v1');s.delete(TEXT_PREFIX+id);await p;return {token:null,text:'',hidden:false,kind:'empty'}}
- const next={version:TEXT_VERSION,token:crypto.randomUUID(),text:value,hidden,kind:documentKind(value),source:'manual',updated:Date.now()};s.put(next,TEXT_PREFIX+id);await p;return next;
+ if(remove){s.put(crypto.randomUUID(),'document-text-reset-v1');s.delete(TEXT_PREFIX+id);await p;notifyTextChange();return {token:null,text:'',hidden:false,kind:'empty'}}
+ const next={version:TEXT_VERSION,token:crypto.randomUUID(),text:value,hidden,kind:documentKind(value),source:'manual',updated:Date.now()};s.put(next,TEXT_PREFIX+id);await p;notifyTextChange();return next;
  }catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}
 }
-export async function findText(db,rows,{query='',kind='all',cancelled=()=>false}={}){
+export async function findText(db,rows,{query='',kind='all',predicate=null,cancelled=()=>false}={}){
  if(typeof query!=='string'||query.length>500||!Object.hasOwn(TEXT_KINDS,kind))throw Error('Invalid document search');
  const ids=new Set(),live=new Set(rows.filter(textEligible).map(p=>p.id)),counts={invoice:0,receipt:0,document:0,text:0},t=db.transaction('settings'),p=done(t);
  let hidden=0,invalid=0;
  try{await new Promise((ok,no)=>{const r=t.objectStore('settings').openCursor(IDBKeyRange.bound(TEXT_PREFIX,TEXT_PREFIX+'\uffff'));r.onerror=()=>no(r.error);r.onsuccess=()=>{const c=r.result;if(!c||cancelled()){ok();return}const id=String(c.key).slice(TEXT_PREFIX.length),v=c.value;
- if(live.has(id)&&v?.version===TEXT_VERSION){try{if(v.hidden)hidden++;else if(v.text&&Object.hasOwn(counts,v.kind)){counts[v.kind]++;if(textMatches(v,query,kind))ids.add(id)}}catch{invalid++}}
+ if(live.has(id)&&v?.version===TEXT_VERSION){try{if(v.hidden)hidden++;else if(v.text&&Object.hasOwn(counts,v.kind)){counts[v.kind]++;if(textMatches(v,query,kind)&&(!predicate||predicate(searchable(v.text))))ids.add(id)}}catch{invalid++}}
  c.continue()}});await p;return {ids,counts,hidden,invalid,cancelled:cancelled()}}catch(e){await p.catch(()=>{});throw e}
 }
-export async function eraseText(db){const t=db.transaction('settings','readwrite'),p=done(t);let count=0;t.objectStore('settings').put(crypto.randomUUID(),'document-text-reset-v1');try{await new Promise((ok,no)=>{const r=t.objectStore('settings').openCursor(IDBKeyRange.bound(TEXT_PREFIX,TEXT_PREFIX+'\uffff'));r.onerror=()=>no(r.error);r.onsuccess=()=>{const c=r.result;if(!c){ok();return}c.delete();count++;c.continue()}});await p;return count}catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}}
+export async function eraseText(db){const t=db.transaction('settings','readwrite'),p=done(t);let count=0;t.objectStore('settings').put(crypto.randomUUID(),'document-text-reset-v1');try{await new Promise((ok,no)=>{const r=t.objectStore('settings').openCursor(IDBKeyRange.bound(TEXT_PREFIX,TEXT_PREFIX+'\uffff'));r.onerror=()=>no(r.error);r.onsuccess=()=>{const c=r.result;if(!c){ok();return}c.delete();count++;c.continue()}});await p;notifyTextChange();return count}catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}}
 export function wireDocumentText({db,getAnchor,getRows,getRevision,closeDetail,openPhoto,browse}){
  const $=id=>document.getElementById(id),editor=$('textEditor'),browser=$('textBrowser'),status=$('textEditorStatus'),searchStatus=$('textSearchStatus');let anchor=null,record=null,revision=null,busy=false,epoch=0;
  const controls=v=>{busy=v;for(const id of ['textSave','textRemove','textBack','textValue','textHidden'])$(id).disabled=v};
- function showRecord(){ $('textValue').value=record.text;$('textHidden').checked=record.hidden;status.textContent='Saved category: '+record.kind+' · '+(record.source==='ocr-eng-v1'?'local English OCR':'manual transcription');}
+ function showRecord(){ $('textValue').value=record.text;$('textHidden').checked=record.hidden;status.textContent='Saved category: '+record.kind+' · '+(record.source?.startsWith('ocr-')?'local OCR ('+record.source.slice(4,-3)+')':'manual transcription');}
  $('findText').onclick=async()=>{if(busy)return;anchor=getAnchor();if(!textEligible(anchor))return;record=null;revision=getRevision();closeDetail();editor.showModal();controls(true);$('textValue').value='';status.textContent='Loading local transcription…';try{record=await readText(db,anchor.id);showRecord()}catch(e){status.textContent=e.message}finally{controls(false)}};
  async function save(remove){if(busy||!record)return;if(remove&&!confirm('Delete this local transcription?'))return;controls(true);try{record=await saveText(db,{id:anchor.id,revision,expected:record.token,text:remove?'':$('textValue').value,hidden:!remove&&$('textHidden').checked,remove});showRecord();status.textContent=remove?'Transcription removed.':'Transcription saved · '+record.kind}catch(e){status.textContent=e.message}finally{controls(false)}}
  $('textSave').onclick=()=>save(false);$('textRemove').onclick=()=>save(true);
