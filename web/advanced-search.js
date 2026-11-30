@@ -1,4 +1,5 @@
-import {findText,searchable,TEXT_KINDS} from './document-text.js';
+import {searchSignatures} from './document-signatures.js';
+import {findText,searchable,TEXT_KINDS,textEligible} from './document-text.js';
 import {searchText} from './fingerprint.js';
 import {mediaMatches} from './media.js';
 import {personKey,personKeys} from './people-groups.js';
@@ -52,7 +53,7 @@ const values=s=>s?s.split(', '):[];
 const inRange=(v,min,max)=>min===null&&max===null||Number.isFinite(v)&&v>=0&&(min===null||v>=min)&&(max===null||v<=max);
 const setMatches=(wanted,actual,mode)=>!wanted.length||(mode==='any'?wanted.some(t=>actual.has(t)):wanted.every(t=>actual.has(t)));
 export function needsDocument(raw){return !!raw.documentExpression?.trim()||!!raw.documentKind&&raw.documentKind!=='all'}
-export async function documentCandidates(db,rows,raw,cancelled=()=>false){const f=validateFilter(raw);if(!needsDocument(f))return null;const groups=parseExpression(f.documentExpression).map(g=>g.map(t=>({...t,text:searchable(t.text)})));const result=await findText(db,rows,{kind:f.documentKind,predicate:text=>expressionMatches(groups,text),cancelled});if(result.cancelled)throw Error('Document search interrupted');return result.ids}
+export async function documentCandidates(db,rows,raw,cancelled=()=>false){const f=validateFilter(raw);if(!needsDocument(f))return null;const groups=parseExpression(f.documentExpression).map(g=>g.map(t=>({...t,text:searchable(t.text)})));const indexed=await searchSignatures(db,rows.filter(textEligible),{groups,kind:f.documentKind,normalize:searchable,cancelled});const result=indexed??await findText(db,rows,{kind:f.documentKind,predicate:text=>expressionMatches(groups,text),cancelled});if(result.cancelled)throw Error('Document search interrupted');return result.ids}
 export function compileFilter(raw,documentIds=null){
  const f=validateFilter(raw),groups=parseExpression(f.expression),tags=values(f.tags),excluded=values(f.excludeTags),people=values(f.people).map(personKey);
  const from=f.from?Date.parse(f.from+'T00:00:00Z'):null,to=f.to?Date.parse(f.to+'T00:00:00Z')+86400000:null;
@@ -106,6 +107,7 @@ export function wireAdvanced(db,{photos,albums,apply,index=null,recentSearches=n
  $('advancedDelete').onclick=async()=>{if(working||!select.value||!confirm('Delete this search preset? Media are unchanged.'))return;controls(true);try{record=await savePresets(db,record.token,record.rows.filter(r=>r.id!==select.value));draw();status.textContent='Search preset deleted'}catch(e){status.textContent=e.message}finally{controls(false)}};
  $('advancedRecent').onchange=()=>{const value=$('advancedRecent').value;if(value==='')return;const r=recent[Number(value)];if(r){draw();fields(r.filter);preview()}};
  $('advancedClearRecent').onclick=()=>{recent=[];try{localStorage.removeItem(historyKey)}catch{}drawRecent();status.textContent='Recent searches cleared'};
+ window.addEventListener('mnemosyne-text-changed',()=>{if(dialog.open)preview()});
  dialog.addEventListener('close',()=>{previewEpoch++;clearTimeout(timer)});
  dialog.addEventListener('focusin',suggest);
  fields({});
