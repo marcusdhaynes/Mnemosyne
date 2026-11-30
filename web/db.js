@@ -1,3 +1,4 @@
+import {isVideo} from './media.js';
 import {ADVANCED_KEY,validatePresets} from './advanced-search.js';
 import {PEOPLE_KEY,validatePeopleGroups,peopleMutation} from './people-groups.js';
 import {EVENT_KEY,validateEvents,eventMutation} from './timeline.js';
@@ -12,7 +13,7 @@ import {RULES_KEY,validateRules,confirmEntry} from './filing-rules.js';
 import {checkedIds,normalizeAction,applyAction,undoPatch,UNDO_KEY} from './bulk-organize.js';
 import {albumMutation,removeAlbumMembership} from './album-tree.js';
 const req=r=>new Promise((resolve,reject)=>{r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)});const done=t=>new Promise((resolve,reject)=>{t.oncomplete=resolve;t.onabort=()=>reject(t.error||new Error('Transaction aborted'));t.onerror=()=>reject(t.error)});
-export async function openLibrary(){const r=indexedDB.open('iris-library-v1',2);r.onupgradeneeded=e=>{const d=r.result;if(e.oldVersion===0){d.createObjectStore('photos',{keyPath:'id'});d.createObjectStore('originals');d.createObjectStore('thumbs');d.createObjectStore('albums',{keyPath:'id'});d.createObjectStore('settings')}r.transaction.objectStore('settings').put({head:crypto.randomUUID(),batches:[]},JOURNAL_KEY)};const db=await new Promise((resolve,reject)=>{let blocked=false;r.onblocked=()=>{blocked=true;reject(Error('Close other Mnemosyne tabs and reload to upgrade the library safely.'))};r.onerror=()=>reject(r.error);r.onsuccess=()=>{if(blocked)r.result.close();else resolve(r.result)}});db.onversionchange=()=>db.close();return db}
+export async function openLibrary(){const r=indexedDB.open('iris-library-v1',2);r.onupgradeneeded=e=>{const d=r.result;if(e.oldVersion===0){d.createObjectStore('photos',{keyPath:'id'});d.createObjectStore('originals');d.createObjectStore('thumbs');d.createObjectStore('albums',{keyPath:'id'});d.createObjectStore('settings')}if(e.oldVersion===1){const cursor=r.transaction.objectStore('photos').openCursor();cursor.onsuccess=()=>{const c=cursor.result;if(!c)return;const row=c.value;if(row.kind===undefined)c.update({...row,kind:isVideo(row)?'video':'photo'});c.continue()}}r.transaction.objectStore('settings').put({head:crypto.randomUUID(),batches:[]},JOURNAL_KEY)};const db=await new Promise((resolve,reject)=>{let blocked=false;r.onblocked=()=>{blocked=true;reject(Error('Close other Mnemosyne tabs and reload to upgrade the library safely.'))};r.onerror=()=>reject(r.error);r.onsuccess=()=>{if(blocked)r.result.close();else resolve(r.result)}});db.onversionchange=()=>db.close();return db}
 async function markCatalog(t,ids){
  const store=t.objectStore('settings'),old=await req(store.get(JOURNAL_KEY));
  store.put(appendChange(old,crypto.randomUUID(),ids),JOURNAL_KEY);
