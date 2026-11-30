@@ -1,3 +1,4 @@
+import {prepareRelevance,scoreDocument} from './document-relevance.js';
 import {searchSignatures} from './document-signatures.js';
 import {findText,searchable,TEXT_KINDS,textEligible} from './document-text.js';
 import {searchText} from './fingerprint.js';
@@ -39,8 +40,8 @@ const split=(v,max=20)=>{if(typeof v!=='string'||v.length>1000)throw Error('Inva
 const num=(v,label)=>{if(v===''||v===null||v===undefined)return null;if(typeof v!=='number'&&typeof v!=='string'||typeof v==='string'&&!/^\d+(\.\d+)?$/.test(v))throw Error('Invalid '+label);const n=Number(v);if(!Number.isFinite(n)||n<0||n>1e9)throw Error('Invalid '+label);return n};
 const date=v=>{if(v===''||v===null||v===undefined)return '';if(typeof v!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(v)||!Number.isFinite(Date.parse(v+'T00:00:00Z'))||new Date(v+'T00:00:00Z').toISOString().slice(0,10)!==v)throw Error('Invalid date');return v};
 export function validateFilter(input={}){
- const out={documentExpression:input.documentExpression??'',documentKind:input.documentKind??'all',expression:input.expression??'',tags:split(input.tags??''),excludeTags:split(input.excludeTags??''),people:split(input.people??''),camera:input.camera??'',source:input.source??'',album:input.album??'',from:date(input.from),to:date(input.to)};
- parseExpression(out.expression);parseExpression(out.documentExpression);if(!Object.hasOwn(TEXT_KINDS,out.documentKind))throw Error('Invalid document category');
+ const out={documentExpression:input.documentExpression??'',documentKind:input.documentKind??'all',documentMatch:input.documentMatch??'exact',documentOrder:input.documentOrder??'normal',expression:input.expression??'',tags:split(input.tags??''),excludeTags:split(input.excludeTags??''),people:split(input.people??''),camera:input.camera??'',source:input.source??'',album:input.album??'',from:date(input.from),to:date(input.to)};
+ parseExpression(out.expression);parseExpression(out.documentExpression);if(!Object.hasOwn(TEXT_KINDS,out.documentKind))throw Error('Invalid document category');if(!['exact','tolerant'].includes(out.documentMatch)||!['normal','relevance'].includes(out.documentOrder))throw Error('Invalid document search mode');
  for(const k of ['camera','source','album']){if(typeof out[k]!=='string'||out[k].length>250)throw Error('Invalid '+k);out[k]=out[k].trim()}
  for(const [key,values] of Object.entries(enums)){out[key]=input[key]??values[0];if(!values.includes(out[key]))throw Error('Invalid '+key)}
  for(const k of ['minMiB','maxMiB','minWidth','maxWidth','minHeight','maxHeight'])out[k]=num(input[k],k);
@@ -53,7 +54,7 @@ const values=s=>s?s.split(', '):[];
 const inRange=(v,min,max)=>min===null&&max===null||Number.isFinite(v)&&v>=0&&(min===null||v>=min)&&(max===null||v<=max);
 const setMatches=(wanted,actual,mode)=>!wanted.length||(mode==='any'?wanted.some(t=>actual.has(t)):wanted.every(t=>actual.has(t)));
 export function needsDocument(raw){return !!raw.documentExpression?.trim()||!!raw.documentKind&&raw.documentKind!=='all'}
-export async function documentCandidates(db,rows,raw,cancelled=()=>false){const f=validateFilter(raw);if(!needsDocument(f))return null;const groups=parseExpression(f.documentExpression).map(g=>g.map(t=>({...t,text:searchable(t.text)})));const indexed=await searchSignatures(db,rows.filter(textEligible),{groups,kind:f.documentKind,normalize:searchable,cancelled});const result=indexed??await findText(db,rows,{kind:f.documentKind,predicate:text=>expressionMatches(groups,text),cancelled});if(result.cancelled)throw Error('Document search interrupted');return result.ids}
+export async function documentCandidates(db,rows,raw,cancelled=()=>false){const f=validateFilter(raw);if(!needsDocument(f))return null;const groups=parseExpression(f.documentExpression).map(g=>g.map(t=>({...t,text:searchable(t.text)})));const approximate=f.documentMatch==='tolerant',prepared=prepareRelevance(groups,{fuzzy:approximate}),score=approximate||f.documentOrder==='relevance'?text=>scoreDocument(prepared,text):null;const indexed=await searchSignatures(db,rows.filter(textEligible),{groups,kind:f.documentKind,normalize:searchable,score,approximate,cancelled});const result=indexed??await findText(db,rows,{kind:f.documentKind,predicate:text=>expressionMatches(groups,text),score,cancelled});if(result.cancelled)throw Error('Document search interrupted');Object.defineProperty(result.ids,'scores',{value:result.scores});return result.ids}
 export function compileFilter(raw,documentIds=null){
  const f=validateFilter(raw),groups=parseExpression(f.expression),tags=values(f.tags),excluded=values(f.excludeTags),people=values(f.people).map(personKey);
  const from=f.from?Date.parse(f.from+'T00:00:00Z'):null,to=f.to?Date.parse(f.to+'T00:00:00Z')+86400000:null;
@@ -85,7 +86,7 @@ export async function readPresets(db){const t=db.transaction('settings'),p=done(
 export async function savePresets(db,expected,rows){const clean=validatePresets(rows),t=db.transaction('settings','readwrite'),p=done(t);try{const s=t.objectStore('settings'),old=await req(s.get(ADVANCED_KEY));if((old?.token??null)!==expected)throw Error('Presets changed in another tab; reopen search');const r={token:crypto.randomUUID(),rows:clean};s.put(r,ADVANCED_KEY);await p;return r}catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}}
 export function wireAdvanced(db,{photos,albums,apply,index=null,recentSearches=null}){
  const $=id=>document.getElementById(id),dialog=$('advancedDialog'),status=$('advancedStatus'),select=$('advancedPreset');
- const keys=['expression','documentExpression','documentKind','tags','excludeTags','people','camera','source','album','from','to','kind','orientation','favorite','tagMode','peopleMode','minMiB','maxMiB','minWidth','maxWidth','minHeight','maxHeight'];
+ const keys=['expression','documentExpression','documentKind','documentMatch','documentOrder','tags','excludeTags','people','camera','source','album','from','to','kind','orientation','favorite','tagMode','peopleMode','minMiB','maxMiB','minWidth','maxWidth','minHeight','maxHeight'];
  let record={token:null,rows:[]},working=false,timer=null,recent=[],previewEpoch=0;
  const historyKey='mnemosyne-advanced-recent-v1';
  function readRecent(){try{const r=JSON.parse(localStorage.getItem(historyKey)||'[]');return Array.isArray(r)?r.slice(0,20).filter(x=>{try{validateFilter(x.filter);return typeof x.name==='string'}catch{return false}}):[]}catch{return []}}
