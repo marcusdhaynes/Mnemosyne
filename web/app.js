@@ -724,3 +724,5 @@ wireOcr({db,getRows:()=>photos,getRevision:()=>catalogToken});
 window.addEventListener('mnemosyne-text-changed',()=>{activeDocumentIds=null;documentMatches=new Set();libraryView.cache.clear();if(view==='document-text'||view==='advanced'&&needsDerived(advancedFilter)){selected.clear();switchView('all',false);say('Document text changed; reopen search to refresh results.')}});
 
 wireSubjects({db,getRows:()=>photos,getRevision:()=>catalogToken,browse:(key,ids)=>{subjectMatches=ids;libraryView.cache.clear();$('search').value='';switchView('subject:'+key,false)}});
+
+window.addEventListener('mnemosyne-subject-changed',()=>{subjectMatches=new Set();libraryView.cache.clear();if(view.startsWith('subject:')||view==='advanced'&&advancedFilter.subjectConcept&&advancedFilter.subjectConcept!=='any'){activeDocumentIds=null;selected.clear();switchView('all',false);say('Subject suggestions changed; reopen search to refresh results.')}});

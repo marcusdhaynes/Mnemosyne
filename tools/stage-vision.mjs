@@ -1,4 +1,4 @@
-import {mkdtemp,rm,mkdir,copyFile,writeFile,readFile} from 'node:fs/promises';
+import {mkdtemp,rm,mkdir,copyFile,writeFile,readFile,readdir} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {execFileSync} from 'node:child_process';
@@ -13,11 +13,16 @@ try{
  await rm(out,{recursive:true,force:true});await mkdir(join(out,'model'),{recursive:true});
  const tf=await pack('@tensorflow/tfjs@4.22.0','tf'),mobile=await pack('@tensorflow-models/mobilenet@2.1.1','labels');
  await copyFile(join(tf,'dist','tf.min.js'),join(out,'tf.min.js'));
- for(const [dir,name] of [[tf,'tensorflow'],[mobile,'mobilenet']])await copyFile(join(dir,'LICENSE'),join(out,name+'-LICENSE.txt'));
+ for(const [dir,name,url] of [[tf,'tensorflow','https://raw.githubusercontent.com/tensorflow/tfjs/tfjs-v4.22.0/LICENSE'],[mobile,'mobilenet','https://raw.githubusercontent.com/tensorflow/tfjs-models/master/LICENSE']]){
+  const file=(await readdir(dir)).find(x=>/^LICENSE(?:\.txt|\.md)?$/i.test(x));
+  const data=file?await readFile(join(dir,file)):await download(url,100000);
+  if(!data.toString().includes('Apache License'))throw Error('Expected Apache license for '+name);
+  await writeFile(join(out,name+'-LICENSE.txt'),data);
+ }
  const require=createRequire(join(mobile,'package.json')),classes=require('./dist/imagenet_classes.js').IMAGENET_CLASSES;
  const labels=Array.from({length:1000},(_,i)=>classes[i]);if(labels.some(x=>typeof x!=='string'))throw Error('Invalid ImageNet labels');await writeFile(join(out,'labels.json'),JSON.stringify(labels));
  const data=await download(modelOrigin+'model.json',4000000),model=JSON.parse(data);
- if(!Array.isArray(model.weightsManifest))throw Error('Invalid MobileNet manifest');
+ if(!model.modelTopology||!Array.isArray(model.weightsManifest))throw Error('Invalid MobileNet manifest');
  await writeFile(join(out,'model','model.json'),data);
  const digests={};for(const name of new Set(model.weightsManifest.flatMap(g=>g.paths))){if(!/^[a-zA-Z0-9_.-]+$/.test(name)||name==='.'||name==='..')throw Error('Invalid model path');const b=await download(modelOrigin+name,16000000);await writeFile(join(out,'model',name),b);digests[name]=createHash('sha256').update(b).digest('hex')}
  await writeFile(join(out,'provenance.json'),JSON.stringify({model:modelOrigin,modelSha256:createHash('sha256').update(data).digest('hex'),weights:digests,runtime:'@tensorflow/tfjs@4.22.0',labels:'@tensorflow-models/mobilenet@2.1.1'}));
