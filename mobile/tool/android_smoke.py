@@ -216,13 +216,13 @@ def wait_root_transport(adb, seconds=90):
     raise subprocess.TimeoutExpired([*adb,'root transport readiness'],seconds)
 
 
-def reconnect_transport(adb):
+def reconnect_transport(adb, root_required=True):
     try:
         command(*adb,'reconnect',timeout=15)
     except (subprocess.CalledProcessError,subprocess.TimeoutExpired) as error:
         if not transient_adb_error(error): raise
     command(*adb,'wait-for-device',timeout=90)
-    wait_root_transport(adb)
+    if root_required: wait_root_transport(adb)
 
 def establish_root(adb):
     # Root once before any installation or UI action, never restart adbd mid-test.
@@ -285,7 +285,7 @@ def run(qualified, output):
         report['checks'].append('package_identity_and_signature_verified')
         if command(*adb, 'shell', 'pm', 'list', 'packages', PACKAGE).splitlines().count('package:' + PACKAGE):
             raise RuntimeError('Emulator already contains Mnemosyne; refusing to modify existing installation')
-        retry_transport(lambda _: establish_root(adb),lambda: reconnect_transport(adb),attempts=3)
+        retry_transport(lambda _: establish_root(adb),lambda: reconnect_transport(adb,root_required=False),attempts=3)
         report['checks'].append('stable_root_transport_before_install')
         command(*adb, 'install', apk, timeout=180)
         report['checks'].append('fresh_install')
