@@ -1,3 +1,4 @@
+import {compareRelevance} from './document-relevance.js';
 import {searchText} from './fingerprint.js';
 import {compileFilter,validateFilter,needsDocument} from './advanced-search.js';
 import {mediaMatches} from './media.js';
@@ -70,7 +71,7 @@ export class AdvancedIndex {
   const match=compileFilter(f,documentIds),candidates=this.candidate(f),result=[];let checked=0;
   const test=p=>{checked++;if(match(p,albums)&&(!q||searchText(p,albums).includes(q)))result.push(p)};
   if(candidates===null)for(const p of rows)test(p);else for(const i of candidates)test(rows[i]);
-  result.sort((a,b)=>(sort==='name'?a.name.localeCompare(b.name):sort==='old'?a.date-b.date:b.date-a.date)||a.id.localeCompare(b.id));
+  result.sort((a,b)=>(f.documentOrder==='relevance'&&document?compareRelevance(a,b,documentIds?.scores):0)||(sort==='name'?a.name.localeCompare(b.name):sort==='old'?a.date-b.date:b.date-a.date)||a.id.localeCompare(b.id));
   this.stats.candidates=checked;this.stats.verified=result.length;
   if(!document)this.cache.set(cacheKey,result);if(this.cache.size>3)this.cache.delete(this.cache.keys().next().value);return result
  }
