@@ -18,10 +18,11 @@ export class LibraryView {
 }
 // Active jobs from previous generations still count toward the global limit.
 export class PreviewQueue {
-  constructor(maxActive=4){if(!Number.isSafeInteger(maxActive)||maxActive<1)throw new RangeError('Invalid concurrency');this.maxActive=maxActive;this.active=0;this.pending=[];this.generation=0;}
+  constructor(maxActive=4){if(!Number.isSafeInteger(maxActive)||maxActive<1)throw new RangeError('Invalid concurrency');this.maxActive=maxActive;this.active=0;this.pending=[];this.generation=0;this.paused=false;}
   reset(){this.generation++;this.pending.length=0;return this.generation;}
   enqueue(generation,load,accept){if(generation!==this.generation)return;this.pending.push({generation,load,accept});this.pump();}
-  pump(){while(this.active<this.maxActive&&this.pending.length){
+  setPaused(value){this.paused=!!value;if(!this.paused)this.pump();}
+  pump(){while(!this.paused&&this.active<this.maxActive&&this.pending.length){
     const job=this.pending.shift();if(job.generation!==this.generation)continue;
     this.active++;
     Promise.resolve().then(()=>job.generation===this.generation?job.load():null).then(value=>{
