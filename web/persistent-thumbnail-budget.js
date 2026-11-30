@@ -1,5 +1,6 @@
 // Persistent thumbnail payload budget, opt-in; no schema upgrade or original writes.
 export const BUDGET_KEY='thumbnail-budget-v1',ACCESS_PREFIX='thumbnail-access-v1:',MIB=1048576;
+export const CACHE_REVISION_KEY='thumbnail-revision-v1';
 export const BUDGET_CHOICES=[0,32,64,128,256,512,1024];
 const MAX_ROWS=250000;
 const req=r=>new Promise((ok,no)=>{r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
@@ -16,7 +17,10 @@ export function evictionPlan(rows,budget){
  for(const row of sorted){if(total<=budget)break;remove.push(row.id);total-=size(row)}
  return {before,after:total,remove};
 }
-export async function readBudget(db){const t=db.transaction('settings'),p=done(t);try{const v=await req(t.objectStore('settings').get(BUDGET_KEY));await p;return BUDGET_CHOICES.includes(v)?v:0}catch(e){await p.catch(()=>{});throw e}}
+export const validRevision=v=>typeof v==='string'&&/^[0-9a-f]{32}$/.test(v)?v:null;
+export function nextCacheRevision(settings){const bytes=crypto.getRandomValues(new Uint8Array(16)),revision=Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');settings.put(revision,CACHE_REVISION_KEY);return revision}
+export async function readCacheState(db){const t=db.transaction('settings'),p=done(t);try{const s=t.objectStore('settings'),[v,revision]=await Promise.all([req(s.get(BUDGET_KEY)),req(s.get(CACHE_REVISION_KEY))]);await p;return {mib:BUDGET_CHOICES.includes(v)?v:0,revision:validRevision(revision)}}catch(e){await p.catch(()=>{});throw e}}
+export async function readBudget(db){return (await readCacheState(db)).mib}
 export async function touchThumbnail(db,id,now=Date.now()){
  const t=db.transaction(['thumbs','settings'],'readwrite'),p=done(t);
  try{const s=t.objectStore('settings'),[budget,exists,old]=await Promise.all([req(s.get(BUDGET_KEY)),req(t.objectStore('thumbs').getKey(id)),req(s.get(ACCESS_PREFIX+id))]);if(BUDGET_CHOICES.includes(budget)&&budget>0&&exists!==undefined&&(!Number.isFinite(old)||now-old>=60000))s.put(now,ACCESS_PREFIX+id);await p}catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}
@@ -24,13 +28,15 @@ export async function touchThumbnail(db,id,now=Date.now()){
 export async function enforceBudget(db,{mib}={}){
  if(mib!==undefined)validateBudget(mib);
  const t=db.transaction(['thumbs','settings'],'readwrite'),p=done(t);
- try{const s=t.objectStore('settings'),store=t.objectStore('thumbs'),current=await req(s.get(BUDGET_KEY)),budget=mib??(BUDGET_CHOICES.includes(current)?current:0);
+ try{const s=t.objectStore('settings'),store=t.objectStore('thumbs'),[current,prior]=await Promise.all([req(s.get(BUDGET_KEY)),req(s.get(CACHE_REVISION_KEY))]),previous=BUDGET_CHOICES.includes(current)?current:0,budget=mib??previous;
+ let revision=validRevision(prior);
  if(mib!==undefined)s.put(budget,BUDGET_KEY);
- if(!budget){await p;return {mib:budget,removed:0,freed:0,before:null,after:null}}
+ if(!budget){if(budget!==previous)revision=nextCacheRevision(s);await p;return {mib:budget,revision,removed:0,freed:0,before:null,after:null}}
  const access=new Map(),rows=[];
  await scan(s,range(),c=>{if(access.size>=MAX_ROWS)throw Error('Thumbnail access inventory exceeds maintenance limit');access.set(String(c.key).slice(ACCESS_PREFIX.length),Number.isFinite(c.value)?c.value:0)});
  await scan(store,undefined,c=>{if(rows.length>=MAX_ROWS)throw Error('Thumbnail inventory exceeds maintenance limit');const id=c.key;rows.push({id,bytes:c.value instanceof Blob?c.value.size:0,access:access.get(id)||0});access.delete(id)});
  const plan=evictionPlan(rows,budget*MIB);for(const id of plan.remove){store.delete(id);s.delete(ACCESS_PREFIX+id)}for(const id of access.keys())s.delete(ACCESS_PREFIX+id);
- await p;return {mib:budget,removed:plan.remove.length,freed:plan.before-plan.after,before:plan.before,after:plan.after};
+ if(budget!==previous||plan.remove.length)revision=nextCacheRevision(s);
+ await p;return {mib:budget,revision,removed:plan.remove.length,freed:plan.before-plan.after,before:plan.before,after:plan.after};
  }catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}
 }

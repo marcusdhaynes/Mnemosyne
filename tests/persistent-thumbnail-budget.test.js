@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {evictionPlan,validateBudget,MIB,BUDGET_CHOICES} from '../web/persistent-thumbnail-budget.js';
+import {evictionPlan,validateBudget,MIB,BUDGET_CHOICES,validRevision,nextCacheRevision,CACHE_REVISION_KEY} from '../web/persistent-thumbnail-budget.js';
 test('oldest retrieval first, deterministic tie breaking and exact byte accounting',()=>{const rows=[{id:'recent',bytes:10,access:99},{id:'b',bytes:6,access:0},{id:'a',bytes:6,access:0},{id:'middle',bytes:8,access:40}];assert.deepEqual(evictionPlan(rows,18),{before:30,after:18,remove:['a','b']});assert.equal(rows.length,4)});
 test('unlimited mode never evicts and exact boundary keeps all',()=>{const rows=[{id:'a',bytes:32*MIB,access:1}];assert.deepEqual(evictionPlan(rows,0),{before:32*MIB,after:32*MIB,remove:[]});assert.deepEqual(evictionPlan(rows,32*MIB).remove,[])});
 test('reject unknown budget settings and invalid planner inputs',()=>{for(const n of BUDGET_CHOICES)assert.equal(validateBudget(n),n);for(const n of [-1,1,NaN,'32',2048])assert.throws(()=>validateBudget(n));assert.throws(()=>evictionPlan([],-1))});
 test('large inventory trims exact bytes, retains most recently retrieved records',()=>{const rows=Array.from({length:100000},(_,i)=>({id:String(i).padStart(6,'0'),bytes:32768,access:i}));const start=performance.now(),plan=evictionPlan(rows,64*MIB);assert.equal(plan.after,64*MIB);assert.equal(plan.remove.length,97952);assert.equal(plan.remove.at(-1),'097951');console.log(JSON.stringify({records:rows.length,retained_bytes:plan.after,evicted:plan.remove.length,planning_ms:performance.now()-start}))});
+
+test('revision is opaque, changes on mutation and rejects malformed stored values',()=>{const writes=[];const store={put:(value,key)=>writes.push({value,key})};const a=nextCacheRevision(store),b=nextCacheRevision(store);assert.equal(validRevision(a),a);assert.equal(validRevision(b),b);assert.notEqual(a,b);assert.deepEqual(writes,[{value:a,key:CACHE_REVISION_KEY},{value:b,key:CACHE_REVISION_KEY}]);for(const v of [undefined,null,1,'','x'.repeat(32),'a'.repeat(31)])assert.equal(validRevision(v),null)});

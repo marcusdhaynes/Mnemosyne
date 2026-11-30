@@ -1,4 +1,4 @@
-import {readBudget,enforceBudget,BUDGET_CHOICES} from './persistent-thumbnail-budget.js';
+import {readBudget,enforceBudget,BUDGET_CHOICES,nextCacheRevision,ACCESS_PREFIX} from './persistent-thumbnail-budget.js';
 import {verifyOriginal} from './library-integrity.js';
 import {JOURNAL_KEY} from './catalog-journal.js';
 import {QUARANTINE} from './library-recovery.js';
@@ -59,15 +59,16 @@ export async function maintainThumbnail(db,id,generate,{compact=false}={}){
   const store=t.objectStore('thumbs'),[photo,current,journal]=await Promise.all([req(t.objectStore('photos').get(id)),req(store.get(id)),req(t.objectStore('settings').get(JOURNAL_KEY))]);
   if(!photo||journal?.head!==snap.token||current?.size!==snap.thumb?.size||current?.type!==snap.thumb?.type){await p;return {status:'changed',saved:0}}
   const fresh=cacheDecision(current,next);if(fresh==='keep'||fresh==='unavailable'){await p;return {status:fresh,saved:0}}
-  store.put(next,id);await p;return {status:fresh,saved:Math.max(0,bytes(current)-next.size)};
+  store.put(next,id);nextCacheRevision(t.objectStore('settings'));await p;return {status:fresh,saved:Math.max(0,bytes(current)-next.size)};
  }catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}
 }
 export async function removeOrphanThumbnails(db){
- const t=db.transaction(['photos','thumbs'],'readwrite'),p=done(t);
+ const t=db.transaction(['photos','thumbs','settings'],'readwrite'),p=done(t);
  let removed=0,saved=0;
  try{
   const ids=new Set(await req(t.objectStore('photos').getAllKeys())),store=t.objectStore('thumbs');
-  await new Promise((ok,no)=>{const r=store.openCursor();r.onerror=()=>no(r.error);r.onsuccess=()=>{const c=r.result;if(!c){ok();return}if(!ids.has(c.key)){removed++;saved+=bytes(c.value);c.delete()}c.continue()}});
+  await new Promise((ok,no)=>{const r=store.openCursor();r.onerror=()=>no(r.error);r.onsuccess=()=>{const c=r.result;if(!c){ok();return}if(!ids.has(c.key)){removed++;saved+=bytes(c.value);t.objectStore('settings').delete(ACCESS_PREFIX+c.key);c.delete()}c.continue()}});
+  if(removed)nextCacheRevision(t.objectStore('settings'));
   await p;return {removed,saved};
  }catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}
 }

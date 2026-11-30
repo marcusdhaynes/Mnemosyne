@@ -1,17 +1,22 @@
 from playwright.sync_api import sync_playwright, expect
 URL='http://127.0.0.1:8765'
 with sync_playwright() as p:
-    browser=p.chromium.launch();page=browser.new_page(viewport={'width':1280,'height':900})
+    browser=p.chromium.launch();context=browser.new_context(viewport={'width':1280,'height':900});page=context.new_page()
     page.goto(URL);page.get_by_text('Local library ready.').wait_for()
     media_id=page.evaluate("""async()=>{const d=await import('./db.js'),{sha256}=await import('./fingerprint.js'),{ACCESS_PREFIX}=await import('./persistent-thumbnail-budget.js');const db=await d.openLibrary(),canvas=document.createElement('canvas');canvas.width=canvas.height=64;const g=canvas.getContext('2d');g.fillStyle='red';g.fillRect(0,0,64,64);const thumb=await new Promise(r=>canvas.toBlob(r,'image/png')),file=new File([thumb],'Evicted.png',{type:'image/png'}),id=await sha256(file);await d.ingest(db,{id,file,thumb,source:{label:'Fixture',path:file.name},date:1,dateSource:'import',info:{kind:'photo',width:64,height:64}});const big=new Blob([new Uint8Array(2*1024*1024)],{type:'image/png'});for(let i=0;i<17;i++){const key='fixture-cache-'+String(i).padStart(2,'0');await d.put(db,'thumbs',big,key);await d.put(db,'settings',i+1,ACCESS_PREFIX+key)}db.close();return id}""")
     page.reload();page.get_by_text('Local library ready.').wait_for()
     page.wait_for_function("document.querySelector('#grid img.thumb')?.naturalWidth>0")
     # Second tab shares the same real IndexedDB, not a separate browser context.
-    mirror=page.context.new_page()
+    mirror=context.new_page()
     mirror.add_init_script("""(()=>{window.originalReads=0;const get=IDBObjectStore.prototype.get;IDBObjectStore.prototype.get=function(...args){if(this.name==='originals')window.originalReads++;return get.apply(this,args)}})()""")
     mirror.goto(URL);mirror.get_by_text('Local library ready.').wait_for()
     mirror.wait_for_function("document.querySelector('#grid img.thumb')?.naturalWidth>0")
     before_reads=mirror.evaluate('window.originalReads')
+    fallback=context.new_page()
+    fallback.add_init_script("""(()=>{window.BroadcastChannel=undefined;window.originalReads=0;const get=IDBObjectStore.prototype.get;IDBObjectStore.prototype.get=function(...args){if(this.name==='originals')window.originalReads++;return get.apply(this,args)}})()""")
+    fallback.goto(URL);fallback.get_by_text('Local library ready.').wait_for()
+    fallback.wait_for_function("document.querySelector('#grid img.thumb')?.naturalWidth>0")
+    fallback_before=fallback.evaluate('window.originalReads')
     page.bring_to_front()
     page.locator('#navSettings').click();page.locator('#settingsStorage').click()
     expect(page.locator('#storageStatus')).to_have_text('Storage analysis ready.')
@@ -27,9 +32,19 @@ with sync_playwright() as p:
     mirror.wait_for_function("n=>window.originalReads>n",arg=before_reads)
     mirror.wait_for_function("document.querySelector('#grid img.thumb')?.naturalWidth>0")
     mirror.close()
+    fallback.bring_to_front()
+    fallback.evaluate("window.dispatchEvent(new Event('focus'))")
+    fallback.wait_for_function("n=>window.originalReads>n",arg=fallback_before)
+    fallback.wait_for_function("document.querySelector('#grid img.thumb')?.naturalWidth>0")
+    fallback.close()
     page.bring_to_front()
+    # Same-budget orphan cleanup must change the durable revision; no-op trim must not.
+    revisions=page.evaluate("""async()=>{const d=await import('./db.js'),m=await import('./persistent-thumbnail-budget.js'),s=await import('./storage-management.js'),db=await d.openLibrary();const before=await m.readCacheState(db);const clean=await s.removeOrphanThumbnails(db),after=await m.readCacheState(db);await m.enforceBudget(db);const noop=await m.readCacheState(db);db.close();return {before,after,noop,removed:clean.removed}}""")
+    assert revisions['removed']==16,revisions
+    assert revisions['before']['mib']==revisions['after']['mib']==32,revisions
+    assert revisions['before']['revision']!=revisions['after']['revision']==revisions['noop']['revision'],revisions
     page.reload();page.get_by_text('Local library ready.').wait_for()
     page.wait_for_function("document.querySelector('#grid img.thumb')?.naturalWidth>0")
     assert page.evaluate("""async id=>{const d=await import('./db.js'),db=await d.openLibrary(),thumb=await d.get(db,'thumbs',id);db.close();return !thumb}""",media_id)
-    browser.close()
-    print('PASS persistent thumbnail budget, LRU eviction, original digest preservation and memory-only regeneration across tabs and restart')
+    context.close();browser.close()
+    print('PASS persistent thumbnail budget, LRU eviction, original digest preservation and memory-only regeneration across tabs, missed broadcasts, unchanged budgets and restart')

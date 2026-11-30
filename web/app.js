@@ -1,4 +1,4 @@
-import {readBudget,enforceBudget,touchThumbnail} from './persistent-thumbnail-budget.js';
+import {readCacheState,enforceBudget,touchThumbnail} from './persistent-thumbnail-budget.js';
 import {ThumbnailCache} from './thumbnail-cache.js';
 import {readLegacy,prepareLegacy} from './legacy-migration.js';
 import {encryptBackup,decryptBackup,isEncryptedBackup} from './encrypted-backup.js';
@@ -40,7 +40,7 @@ import {MAX_BULK,UNDO_KEY} from './bulk-organize.js';
 import {orderedAlbums,albumPath} from './album-tree.js';
 import {encodeBackup,decodeBackup} from './backup.js';
 import {openLibrary,all,get,put,ingest,edit,addMembership,purge,backupSnapshot,restoreEmptyLibrary,changeAlbum,bulkOrganize,undoBulk,saveFilingRules,applyFilingRules,changeSmart,readCatalog,startImport,commitImportBatch,finishImport,setGroupReviewed,startVisualIndex,commitVisualIndex,stopVisualIndex,changeEvent,changePeopleGroup} from './db.js';import {isPhoto,sha256,photoMatches,choosePrimary,searchText} from './fingerprint.js';
-const $=id=>document.getElementById(id),db=await openLibrary().catch(e=>{document.getElementById('status').textContent=e.message;document.getElementById('emptyTitle').textContent=e.message;throw e});let photos=[],albums=new Map(),view='all',home=true,pageIndex=0,pageCapacity=6,selected=new Set(),current=null,previewUrl=null,urls=[],generation=0,busy=false,cancel=false,folderHandle=null,searchTimer=null,observer=null,reloadRevision=0,catalogToken=null,undoRecord=null,visibleRows=[],smartRecord={token:null,rows:[]},smartMap=new Map(),eventRecord={token:null,rows:[]},eventMap=new Map(),peopleRecord={token:null,rows:[]},peopleMap=new Map();let subjectMatches=new Set(),visualMatches=new Set(),unknownFaceMatches=new Set(),documentMatches=new Set();let activeDocumentIds=null,advancedMatch=()=>false,advancedFilter={},advancedTitle='Advanced search';const advancedIndex=new AdvancedIndex({schedule:task=>{if(typeof requestIdleCallback==='function')requestIdleCallback(task,{timeout:100});else setTimeout(task,0)}});const matchesCurrent=(p,v,q,a)=>v.startsWith('subject:')?!p.trashed&&subjectMatches.has(p.id):v==='document-text'?!p.trashed&&documentMatches.has(p.id):v==='unassigned-faces'?!p.trashed&&unknownFaceMatches.has(p.id):v.startsWith('visual:')?!p.trashed&&visualMatches.has(p.id):v==='advanced'?advancedMatch(p,a):v.startsWith('person:')||v.startsWith('people:')?matchesPeople(p,v,q,a,peopleMap):v.startsWith('date:')||v.startsWith('event:')?dateMatches(p,v,q,a,eventMap):collectionMatches(p,v,q,a,smartMap);const viewName=()=>view.startsWith('subject:')?(SUBJECTS[view.slice(8)]||'Subject suggestions'):view==='document-text'?'Document text results':view==='unassigned-faces'?'Unassigned face regions':view.startsWith('visual:')?(VISUAL_LABELS[view.slice(7)]||'Visual suggestions'):view==='advanced'?advancedTitle:labels[view]||(view.startsWith('person:')?view.slice(7):null)||(view.startsWith('people:')?peopleMap.get(view.slice(7))?.name:null)||(view.startsWith('date:')?view.slice(5):null)||(view.startsWith('event:')?eventMap.get(view.slice(6))?.name:null)||smartMap.get(view.slice(6))?.name||albums.get(view.slice(6))?.name||'Media';const libraryView=new IndexedLibraryView(matchesCurrent,searchText,{schedule:task=>{if(typeof requestIdleCallback==='function')requestIdleCallback(task,{timeout:100});else setTimeout(task,0)}}),previewQueue=new PreviewQueue(4),thumbnailCache=new ThumbnailCache(loadBudgetPreview);let diskBudget=0,regeneration=Promise.resolve();
+const $=id=>document.getElementById(id),db=await openLibrary().catch(e=>{document.getElementById('status').textContent=e.message;document.getElementById('emptyTitle').textContent=e.message;throw e});let photos=[],albums=new Map(),view='all',home=true,pageIndex=0,pageCapacity=6,selected=new Set(),current=null,previewUrl=null,urls=[],generation=0,busy=false,cancel=false,folderHandle=null,searchTimer=null,observer=null,reloadRevision=0,catalogToken=null,undoRecord=null,visibleRows=[],smartRecord={token:null,rows:[]},smartMap=new Map(),eventRecord={token:null,rows:[]},eventMap=new Map(),peopleRecord={token:null,rows:[]},peopleMap=new Map();let subjectMatches=new Set(),visualMatches=new Set(),unknownFaceMatches=new Set(),documentMatches=new Set();let activeDocumentIds=null,advancedMatch=()=>false,advancedFilter={},advancedTitle='Advanced search';const advancedIndex=new AdvancedIndex({schedule:task=>{if(typeof requestIdleCallback==='function')requestIdleCallback(task,{timeout:100});else setTimeout(task,0)}});const matchesCurrent=(p,v,q,a)=>v.startsWith('subject:')?!p.trashed&&subjectMatches.has(p.id):v==='document-text'?!p.trashed&&documentMatches.has(p.id):v==='unassigned-faces'?!p.trashed&&unknownFaceMatches.has(p.id):v.startsWith('visual:')?!p.trashed&&visualMatches.has(p.id):v==='advanced'?advancedMatch(p,a):v.startsWith('person:')||v.startsWith('people:')?matchesPeople(p,v,q,a,peopleMap):v.startsWith('date:')||v.startsWith('event:')?dateMatches(p,v,q,a,eventMap):collectionMatches(p,v,q,a,smartMap);const viewName=()=>view.startsWith('subject:')?(SUBJECTS[view.slice(8)]||'Subject suggestions'):view==='document-text'?'Document text results':view==='unassigned-faces'?'Unassigned face regions':view.startsWith('visual:')?(VISUAL_LABELS[view.slice(7)]||'Visual suggestions'):view==='advanced'?advancedTitle:labels[view]||(view.startsWith('person:')?view.slice(7):null)||(view.startsWith('people:')?peopleMap.get(view.slice(7))?.name:null)||(view.startsWith('date:')?view.slice(5):null)||(view.startsWith('event:')?eventMap.get(view.slice(6))?.name:null)||smartMap.get(view.slice(6))?.name||albums.get(view.slice(6))?.name||'Media';const libraryView=new IndexedLibraryView(matchesCurrent,searchText,{schedule:task=>{if(typeof requestIdleCallback==='function')requestIdleCallback(task,{timeout:100});else setTimeout(task,0)}}),previewQueue=new PreviewQueue(4),thumbnailCache=new ThumbnailCache(loadBudgetPreview);let diskBudget=0,diskRevision=null,regeneration=Promise.resolve();
 async function loadBudgetPreview(id){const blob=await get(db,'thumbs',id);if(!diskBudget)return blob;if(validThumbnail(blob)){await touchThumbnail(db,id).catch(()=>{});return blob}const token=catalogToken;const task=regeneration.then(async()=>{if(document.hidden||token!==catalogToken)return null;const photo=await get(db,'photos',id);if(!photo||photo.trashed||photo.kind==='video'||!Number.isFinite(photo.width)||!Number.isFinite(photo.height)||photo.width<=0||photo.height<=0||photo.width*photo.height>32000000||photo.size>25*1024*1024)return null;const original=await get(db,'originals',id);if(await verifyOriginal(id,photo,original)!=='verified'||document.hidden||token!==catalogToken)return null;const preview=await thumbnail(original);return document.hidden||token!==catalogToken?null:preview});regeneration=task.catch(()=>{});return task}
 previewQueue.setPaused(document.hidden);const say=s=>$('status').textContent=s;const size=n=>n<1024?n+' B':n<1048576?(n/1024).toFixed(1)+' KB':n<1073741824?(n/1048576).toFixed(1)+' MB':(n/1073741824).toFixed(2)+' GB';const labels={all:'All media',images:'Photos',videos:'Videos',shorts:'Shorts (≤3 min)','long-videos':'Long videos','unknown-duration':'Unknown duration',favorites:'Favorites',unfiled:'Unfiled',trash:'Trash'};const worker=typeof Worker!=='undefined'?new Worker('./hash-worker.js',{type:'module'}):null;
 function hash(f){if(!worker)return sha256(f);return new Promise((resolve,reject)=>{worker.onmessage=e=>e.data.error?reject(Error(e.data.error)):resolve(e.data.id);worker.onerror=e=>reject(Error(e.message));worker.postMessage(f)})}
@@ -48,7 +48,7 @@ async function thumbnail(f){let img;try{img=await createImageBitmap(f,{resizeWid
 async function reload(force=false){
  const revision=++reloadRevision,snapshot=await readCatalog(db,force?null:catalogToken);
  if(revision!==reloadRevision)return;
- try{const budget=await readBudget(db);if(revision!==reloadRevision)return;diskBudget=budget;if(budget)await enforceBudget(db)}catch(e){console.warn('Thumbnail budget maintenance failed',e)}
+ try{let state=await readCacheState(db);if(revision!==reloadRevision)return;if(state.mib)state=await enforceBudget(db);if(revision!==reloadRevision)return;diskBudget=state.mib;diskRevision=state.revision}catch(e){console.warn('Thumbnail budget maintenance failed',e)}
  if(revision!==reloadRevision)return;
  thumbnailCache.clear();
  const {rows,changes,groups,undo,smart,events,people,token}=snapshot;
@@ -465,21 +465,25 @@ function fitGrid(){
 let cacheDirty=false;
 let cacheChannel=null;
 try{if(typeof BroadcastChannel==='function')cacheChannel=new BroadcastChannel('mnemosyne-thumbnail-maintenance-v1')}catch{}
-function refreshChangedCache(){cacheDirty=false;thumbnailCache.clear();return reload().catch(e=>say('Cache refresh failed: '+e.message))}
+function refreshChangedCache(){cacheDirty=false;thumbnailCache.clear();return reload().catch(e=>{cacheDirty=true;say('Cache refresh failed: '+e.message)})}
 if(cacheChannel)cacheChannel.onmessage=e=>{if(e.data!=='cache-changed')return;cacheDirty=true;thumbnailCache.clear();if(!document.hidden)void refreshChangedCache()};
 function cacheMaintenanceChanged(){try{cacheChannel?.postMessage('cache-changed')}catch{}}
+function checkCacheOnReturn(redraw=false){
+ if(document.hidden)return;
+ if(cacheDirty){void refreshChangedCache();return}
+ const revision=reloadRevision;
+ void readCacheState(db).then(state=>{
+  if(document.hidden||revision!==reloadRevision)return;
+  if(cacheDirty||state.mib!==diskBudget||state.revision!==diskRevision)return refreshChangedCache();
+  if(redraw)render();
+ }).catch(()=>{if(redraw&&!document.hidden&&revision===reloadRevision)render()});
+}
 document.addEventListener('visibilitychange',()=>{
  if(document.hidden){previewQueue.setPaused(true);thumbnailCache.clear();return}
  previewQueue.reset();thumbnailCache.clear();previewQueue.setPaused(false);
- if(cacheDirty){void refreshChangedCache();return}
- // Fallback for browsers without BroadcastChannel and suspended tabs.
- const revision=reloadRevision;
- void readBudget(db).then(budget=>{
-  if(document.hidden||revision!==reloadRevision)return;
-  if(cacheDirty||budget!==diskBudget)return refreshChangedCache();
-  render();
- }).catch(()=>{if(!document.hidden&&revision===reloadRevision)render()});
+ checkCacheOnReturn(true);
 });
+window.addEventListener('focus',()=>checkCacheOnReturn());
 window.addEventListener('resize',()=>{fitViewport();fitGrid()});
 window.visualViewport?.addEventListener('resize',()=>{fitViewport();fitGrid()});
 new ResizeObserver(fitGrid).observe($('grid'));
