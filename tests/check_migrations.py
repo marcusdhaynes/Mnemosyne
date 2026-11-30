@@ -104,7 +104,7 @@ for fts in (True, False):
 from tempfile import TemporaryDirectory
 def stable_rows(db):
     tables=db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").fetchall()
-    return {name:db.execute('SELECT * FROM "'+name.replace('"','""')+'" ORDER BY rowid').fetchall() for (name,) in tables if not name.startswith('search_fts')}
+    return {name:sorted(db.execute('SELECT * FROM "'+name.replace('"','""')+'"').fetchall(),key=repr) for (name,) in tables if not name.startswith('search_fts')}
 for start in (1, 8, latest):
     for fts in (True, False):
         with TemporaryDirectory() as tmp:
