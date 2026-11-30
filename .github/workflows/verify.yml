@@ -41,6 +41,7 @@ jobs:
         with:
           node-version: '22.16.0'
       - run: npm test
+      - run: node --test tests/published-build.test.js
       - run: node --test tests/walk.test.js
       - run: node --check web/app.js
       - run: node --test tests/backup.test.js tests/album-tree.test.js tests/bulk-organize.test.js tests/filing-rules.test.js tests/smart-collections.test.js tests/indexed-library.test.js tests/catalog-journal.test.js tests/deferred-index.test.js tests/import-session.test.js tests/image-metadata.test.js tests/visual-fingerprint.test.js tests/visual-groups.test.js tests/indexed-visual-groups.test.js tests/visual-index-job.test.js tests/timeline.test.js tests/people-groups.test.js
@@ -345,6 +346,10 @@ jobs:
           path: web
       - id: deployment
         uses: actions/deploy-pages@v4
+      - name: Verify publicly served build revision and cache stamp
+        env:
+          PUBLISHED_URL: ${{ steps.deployment.outputs.page_url }}
+        run: node tools/verify-published.mjs "$PUBLISHED_URL" "$GITHUB_SHA"
 
   publish-beta:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
