@@ -1,0 +1,14 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {validateRecognition,cleanRecognition} from '../web/recognition-backup.js';
+import {encodeBackup,decodeBackup} from '../web/backup.js';
+import {sha256} from '../web/fingerprint.js';
+const id='a'.repeat(64),photo={id,kind:'photo'},text={version:1,text:'Receipt total 42',hidden:true,kind:'receipt',source:'manual',updated:1,token:'old'};
+const region={id:'face-1',box:{x:.1,y:.1,width:.25,height:.25},source:'manual',name:'Alex'};
+const subject={version:1,labels:[{index:281,label:'tabby, tabby cat',category:'cats',confidence:.7}],at:1};
+const row=(kind,record)=>({id,kind,record});
+test('hidden text and manual corrections survive; runtime tokens omitted',()=>{const [r]=validateRecognition([row('text',text)],[photo]);assert.equal(r.record.hidden,true);assert.equal(r.record.text,text.text);assert.equal(r.record.token,undefined)});
+test('face geometry and subject labels preserved without extra fields',()=>{const [f,s]=validateRecognition([row('faces',{version:1,regions:[region],token:'old'}),row('subjects',subject)],[photo]);assert.equal(f.record.regions[0].name,'Alex');assert.equal(s.record.labels[0].category,'cats');assert.equal(f.record.token,undefined)});
+test('reject orphan, duplicate, unsupported and video-attached recognition',()=>{for(const rows of [[{...row('text',text),id:'b'.repeat(64)}],[row('text',text),row('text',text)],[row('arbitrary',text)]])assert.throws(()=>validateRecognition(rows,[photo]));assert.throws(()=>validateRecognition([row('text',text)],[{...photo,kind:'video'}]))});
+test('reject invalid privacy flags, category mismatch and unsupported provenance',()=>{for(const patch of [{hidden:'true'},{kind:'invoice'},{source:'remote'},{text:'x'.repeat(64001)}])assert.throws(()=>cleanRecognition('text',{...text,...patch}));assert.throws(()=>cleanRecognition('subjects',{...subject,labels:[{...subject.labels[0],category:'dogs'}]}))});
+test('legacy format and opt-in archive round trip',async()=>{const original=new Blob(['original'],{type:'image/png'}),id=await sha256(original),photo={id,name:'sample.png',size:original.size,type:original.type,date:1,dateSource:'import',imported:1,sources:[{label:'Fixture',path:'sample.png'}],albums:[],primary:null,tags:[],favorite:false,trashed:false,kind:'photo'},snapshot={albums:[],items:[{photo,original,thumb:null}]};const legacy=await decodeBackup(await encodeBackup(snapshot));assert.equal(legacy.recognition,undefined);const restored=await decodeBackup(await encodeBackup({...snapshot,recognition:[{id,kind:'text',record:text}]}));assert.equal(restored.recognition[0].record.hidden,true);assert.equal(await restored.items[0].original.text(),'original')});
