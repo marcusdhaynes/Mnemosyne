@@ -30,7 +30,7 @@ export async function saveText(db,{id,revision,expected,text,hidden=false,remove
  const value=cleanText(text),t=db.transaction(['photos','settings'],'readwrite'),p=done(t);
  try{const s=t.objectStore('settings'),[photo,journal,old]=await Promise.all([req(t.objectStore('photos').get(id)),req(s.get(JOURNAL_KEY)),req(s.get(TEXT_PREFIX+id))]);
  if(!revision||journal?.head!==revision||!textEligible(photo)||(old?.token??null)!==expected)throw Error('Library or transcription changed; reopen image');
- if(remove){s.delete(TEXT_PREFIX+id);await p;return {token:null,text:'',hidden:false,kind:'empty'}}
+ if(remove){s.put(crypto.randomUUID(),'document-text-reset-v1');s.delete(TEXT_PREFIX+id);await p;return {token:null,text:'',hidden:false,kind:'empty'}}
  const next={version:TEXT_VERSION,token:crypto.randomUUID(),text:value,hidden,kind:documentKind(value),source:'manual',updated:Date.now()};s.put(next,TEXT_PREFIX+id);await p;return next;
  }catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}
 }
@@ -42,11 +42,11 @@ export async function findText(db,rows,{query='',kind='all',cancelled=()=>false}
  if(live.has(id)&&v?.version===TEXT_VERSION){try{if(v.hidden)hidden++;else if(v.text&&Object.hasOwn(counts,v.kind)){counts[v.kind]++;if(textMatches(v,query,kind))ids.add(id)}}catch{invalid++}}
  c.continue()}});await p;return {ids,counts,hidden,invalid,cancelled:cancelled()}}catch(e){await p.catch(()=>{});throw e}
 }
-export async function eraseText(db){const t=db.transaction('settings','readwrite'),p=done(t);let count=0;try{await new Promise((ok,no)=>{const r=t.objectStore('settings').openCursor(IDBKeyRange.bound(TEXT_PREFIX,TEXT_PREFIX+'\uffff'));r.onerror=()=>no(r.error);r.onsuccess=()=>{const c=r.result;if(!c){ok();return}c.delete();count++;c.continue()}});await p;return count}catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}}
+export async function eraseText(db){const t=db.transaction('settings','readwrite'),p=done(t);let count=0;t.objectStore('settings').put(crypto.randomUUID(),'document-text-reset-v1');try{await new Promise((ok,no)=>{const r=t.objectStore('settings').openCursor(IDBKeyRange.bound(TEXT_PREFIX,TEXT_PREFIX+'\uffff'));r.onerror=()=>no(r.error);r.onsuccess=()=>{const c=r.result;if(!c){ok();return}c.delete();count++;c.continue()}});await p;return count}catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}}
 export function wireDocumentText({db,getAnchor,getRows,getRevision,closeDetail,openPhoto,browse}){
  const $=id=>document.getElementById(id),editor=$('textEditor'),browser=$('textBrowser'),status=$('textEditorStatus'),searchStatus=$('textSearchStatus');let anchor=null,record=null,revision=null,busy=false,epoch=0;
  const controls=v=>{busy=v;for(const id of ['textSave','textRemove','textBack','textValue','textHidden'])$(id).disabled=v};
- function showRecord(){ $('textValue').value=record.text;$('textHidden').checked=record.hidden;status.textContent='Saved category: '+record.kind+' · manual transcription';}
+ function showRecord(){ $('textValue').value=record.text;$('textHidden').checked=record.hidden;status.textContent='Saved category: '+record.kind+' · '+(record.source==='ocr-eng-v1'?'local English OCR':'manual transcription');}
  $('findText').onclick=async()=>{if(busy)return;anchor=getAnchor();if(!textEligible(anchor))return;record=null;revision=getRevision();closeDetail();editor.showModal();controls(true);$('textValue').value='';status.textContent='Loading local transcription…';try{record=await readText(db,anchor.id);showRecord()}catch(e){status.textContent=e.message}finally{controls(false)}};
  async function save(remove){if(busy||!record)return;if(remove&&!confirm('Delete this local transcription?'))return;controls(true);try{record=await saveText(db,{id:anchor.id,revision,expected:record.token,text:remove?'':$('textValue').value,hidden:!remove&&$('textHidden').checked,remove});showRecord();status.textContent=remove?'Transcription removed.':'Transcription saved · '+record.kind}catch(e){status.textContent=e.message}finally{controls(false)}}
  $('textSave').onclick=()=>save(false);$('textRemove').onclick=()=>save(true);
