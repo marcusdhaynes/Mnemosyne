@@ -595,9 +595,9 @@
       "page": 12,
       "title": "Virtualized responsive grid and bounded thumbnail loading",
       "acceptance": "Scroll 100k assets without growing memory indefinitely or blocking input.",
-      "status": "open",
+      "status": "implemented-unverified",
       "evidence": [],
-      "remaining": "Review implementation against complete original acceptance criterion; not certified."
+      "remaining": "Responsive bounded page grid, four preview jobs and new compressed-thumbnail cache implemented. R107 actual browser reuse and synthetic navigation tests pending; real 100k scroll, decoded memory and responsiveness evidence outstanding."
     },
     {
       "id": "08.03",
@@ -932,9 +932,9 @@
       "page": 16,
       "title": "Cache budget, eviction and regeneration",
       "acceptance": "LRU thumbnails capped by setting; deleting cache never deletes original assets.",
-      "status": "open",
+      "status": "implemented-unverified",
       "evidence": [],
-      "remaining": "Review implementation against complete original acceptance criterion; not certified."
+      "remaining": "Existing persistent thumbnail maintenance plus R107 fixed 8 MiB/256-entry RAM LRU, expiry and regeneration pathways. Configurable persistent disk eviction/budget and total RAM measurement still outstanding."
     },
     {
       "id": "12.05",
@@ -943,9 +943,9 @@
       "page": 16,
       "title": "Performance harness and reference datasets",
       "acceptance": "1k/10k/100k/250k synthetic + real fixture libraries; record p50/p95 and peak RAM.",
-      "status": "open",
+      "status": "implemented-unverified",
       "evidence": [],
-      "remaining": "Review implementation against complete original acceptance criterion; not certified."
+      "remaining": "R107 synthetic cache navigation workloads for 1k/10k/100k/250k nominal catalog sizes measure p50/p95 and retained compressed bytes; not full catalog datasets or peak process RAM. CI and real datasets pending."
     },
     {
       "id": "12.06",
@@ -965,9 +965,9 @@
       "page": 16,
       "title": "Idle monitoring and regressions",
       "acceptance": "Compare version-to-version budgets; CI catches material slowdowns, device labs verify battery.",
-      "status": "open",
+      "status": "implemented-unverified",
       "evidence": [],
-      "remaining": "Review implementation against complete original acceptance criterion; not certified."
+      "remaining": "R107 pauses new thumbnail queue work when document hidden, invalidates cache on visibility changes; idle process CPU and physical-device battery regression evidence outstanding."
     },
     {
       "id": "13.01",
