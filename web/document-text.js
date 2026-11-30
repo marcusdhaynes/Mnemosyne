@@ -38,13 +38,13 @@ export async function saveText(db,{id,revision,expected,text,hidden=false,remove
  const next={version:TEXT_VERSION,token:crypto.randomUUID(),text:value,hidden,kind:documentKind(value),source:'manual',updated:Date.now()};s.put(next,TEXT_PREFIX+id);writeSignature(s,id,next,searchable);await p;notifyTextChange();return next;
  }catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}
 }
-export async function findText(db,rows,{query='',kind='all',predicate=null,cancelled=()=>false}={}){
+export async function findText(db,rows,{query='',kind='all',predicate=null,score=null,cancelled=()=>false}={}){
  if(typeof query!=='string'||query.length>500||!Object.hasOwn(TEXT_KINDS,kind))throw Error('Invalid document search');
- const ids=new Set(),live=new Set(rows.filter(textEligible).map(p=>p.id)),counts={invoice:0,receipt:0,document:0,text:0},t=db.transaction('settings'),p=done(t);
+ const ids=new Set(),scores=new Map(),live=new Set(rows.filter(textEligible).map(p=>p.id)),counts={invoice:0,receipt:0,document:0,text:0},t=db.transaction('settings'),p=done(t);
  let hidden=0,invalid=0;
  try{await new Promise((ok,no)=>{const r=t.objectStore('settings').openCursor(IDBKeyRange.bound(TEXT_PREFIX,TEXT_PREFIX+'\uffff'));r.onerror=()=>no(r.error);r.onsuccess=()=>{const c=r.result;if(!c||cancelled()){ok();return}const id=String(c.key).slice(TEXT_PREFIX.length),v=c.value;
- if(live.has(id)&&v?.version===TEXT_VERSION){try{if(v.hidden)hidden++;else if(v.text&&Object.hasOwn(counts,v.kind)){counts[v.kind]++;if(textMatches(v,query,kind)&&(!predicate||predicate(searchable(v.text))))ids.add(id)}}catch{invalid++}}
- c.continue()}});await p;return {ids,counts,hidden,invalid,cancelled:cancelled()}}catch(e){await p.catch(()=>{});throw e}
+ if(live.has(id)&&v?.version===TEXT_VERSION){try{if(v.hidden)hidden++;else if(v.text&&Object.hasOwn(counts,v.kind)){counts[v.kind]++;if(textMatches(v,query,kind)){const text=searchable(v.text),value=score?score(text):(!predicate||predicate(text))?0:null;if(value!==null){ids.add(id);if(score)scores.set(id,value)}}}}catch{invalid++}}
+ c.continue()}});await p;return {ids,scores,counts,hidden,invalid,cancelled:cancelled()}}catch(e){await p.catch(()=>{});throw e}
 }
 export async function eraseText(db){const t=db.transaction('settings','readwrite'),p=done(t);let count=0;t.objectStore('settings').delete(IDBKeyRange.bound(INDEX_PREFIX,INDEX_PREFIX+'\uffff'));t.objectStore('settings').put(crypto.randomUUID(),'document-text-reset-v1');try{await new Promise((ok,no)=>{const r=t.objectStore('settings').openCursor(IDBKeyRange.bound(TEXT_PREFIX,TEXT_PREFIX+'\uffff'));r.onerror=()=>no(r.error);r.onsuccess=()=>{const c=r.result;if(!c){ok();return}t.objectStore('settings').delete(INDEX_PREFIX+String(c.key).slice(TEXT_PREFIX.length));c.delete();count++;c.continue()}});await p;notifyTextChange();return count}catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}}
 export function wireDocumentText({db,getAnchor,getRows,getRevision,closeDetail,openPhoto,browse}){

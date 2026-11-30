@@ -1,0 +1,17 @@
+from playwright.sync_api import sync_playwright, expect
+with sync_playwright() as p:
+    b=p.chromium.launch();page=b.new_page(viewport={'width':390,'height':844})
+    page.goto('http://127.0.0.1:8765');page.get_by_text('Local library ready.').wait_for()
+    page.evaluate("""async()=>{const {openLibrary,ingest,get}=await import('./db.js');const {JOURNAL_KEY}=await import('./catalog-journal.js');const {sha256}=await import('./fingerprint.js');const {saveText}=await import('./document-text.js');const db=await openLibrary();for(const [name,text,date,hidden] of [['Exact.png','receipt total 42',1,false],['Typo.png','reciept total 42',2,false],['Hidden.png','receipt total 42',3,true],['Other.png','vacation',4,false]]){const f=new File([name],name,{type:'image/png'}),id=await sha256(f);await ingest(db,{id,file:f,source:{label:'Fixture',path:name},date,dateSource:'fixture',info:{kind:'photo',width:100,height:100}});const revision=(await get(db,'settings',JOURNAL_KEY)).head;await saveText(db,{id,revision,expected:null,text,hidden})}db.close()}""")
+    page.reload();page.get_by_text('Local library ready.').wait_for()
+    page.locator('#navSettings').click();page.locator('#settingsAdvanced').click()
+    page.locator('#advDocumentExpression').fill('receipt AND total')
+    expect(page.locator('#advancedStatus')).to_have_text('1 matching media items')
+    page.locator('#advDocumentMatch').select_option('tolerant');page.locator('#advDocumentOrder').select_option('relevance')
+    expect(page.locator('#advancedStatus')).to_have_text('2 matching media items')
+    page.locator('#advancedApply').click()
+    expect(page.locator('#count')).to_have_text('2 items')
+    expect(page.locator('#grid .tile button').first).to_have_attribute('aria-label','Open Exact.png')
+    expect(page.locator('#grid .tile button').nth(1)).to_have_attribute('aria-label','Open Typo.png')
+    expect(page.get_by_role('button',name='Open Hidden.png',exact=True)).to_have_count(0)
+    b.close();print('PASS actual indexed documents, exact/tolerant Boolean parity, relevance ordering and hidden exclusion')

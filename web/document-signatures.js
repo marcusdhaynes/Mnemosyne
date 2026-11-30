@@ -23,14 +23,14 @@ export function possibleMatch(entry,prepared,kind='all'){
 export function exactGroups(groups,text){return !groups.length||groups.some(g=>g.every(t=>text.includes(t.text)!==!!t.negate))}
 export function writeSignature(store,id,record,normalize){const entry=buildSignature(id,record,normalize);if(entry)store.put(entry,INDEX_PREFIX+id);else store.delete(INDEX_PREFIX+id)}
 const range=prefix=>IDBKeyRange.bound(prefix,prefix+'\uffff');
-export async function searchSignatures(db,rows,{groups,kind,normalize,prefix='document-text-v1:',cancelled=()=>false}){
- const t=db.transaction('settings'),p=done(t),s=t.objectStore('settings'),ids=new Set(),prepared=prepareGroups(groups);
+export async function searchSignatures(db,rows,{groups,kind,normalize,score=null,approximate=false,prefix='document-text-v1:',cancelled=()=>false}){
+ const t=db.transaction('settings'),p=done(t),s=t.objectStore('settings'),ids=new Set(),scores=new Map(),prepared=approximate?[]:prepareGroups(groups);
  try{const keys=await req(s.getAllKeys(range(prefix),MAX_INDEX_ROWS+1));if(keys.length>MAX_INDEX_ROWS){await p;return null}
  const entries=await req(s.getAll(range(INDEX_PREFIX),MAX_INDEX_ROWS+1));if(entries.length>MAX_INDEX_ROWS){await p;return null}
  const index=new Map(entries.filter(e=>e?.version===INDEX_VERSION&&typeof e.id==='string').map(e=>[e.id,e])),live=new Set(rows.filter(r=>!r.trashed&&r.kind!=='video').map(r=>r.id));let checked=0,pruned=0,legacy=0;
  for(const key of keys){if(cancelled())break;const id=String(key).slice(prefix.length);if(!live.has(id))continue;const e=index.get(id);if(!e)legacy++;if(!possibleMatch(e,prepared,kind)){pruned++;continue}const r=await req(s.get(key));checked++;
- try{if(r?.version===1&&!r.hidden&&r.text&&(kind==='all'||r.kind===kind)&&exactGroups(groups,normalize(r.text)))ids.add(id)}catch{/* Invalid text record is excluded, as in the original scan. */}}
- await p;return {ids,checked,pruned,legacy,cancelled:cancelled()}
+ try{if(r?.version===1&&!r.hidden&&r.text&&(kind==='all'||r.kind===kind)){const text=normalize(r.text),value=score?score(text):exactGroups(groups,text)?0:null;if(value!==null){ids.add(id);if(score)scores.set(id,value)}}}catch{/* Invalid text record is excluded, as in the original scan. */}}
+ await p;return {ids,scores,checked,pruned,legacy,cancelled:cancelled()}
  }catch(e){await p.catch(()=>{});throw e}
 }
 export async function rebuildSignatures(db,{normalize,prefix='document-text-v1:',limit=REBUILD_BATCH,reset=false}){
