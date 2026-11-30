@@ -18,7 +18,7 @@ export function scoreDocument(prepared,text){
   if(text.includes(t.text)){
    const phrase=t.text.includes(' ');const whole=!phrase&&getWords().has(t.text);
    score=phrase?12:whole?8:5;
-  }else if(t.approx){for(const w of getWords()){if(oneEdit(t.text,w)){score=2;break}}}
+  }else if(t.approx){for(const w of getWords()){if(Math.abs(w.length-t.text.length)<=2&&oneEdit(t.text,w)){score=2;break}}}
   scores.set(key,score);return score;
  }
  for(const g of prepared){let sum=0,valid=true;const unique=new Set();for(const t of g){if(t.negate){if(text.includes(t.text)){valid=false;break}continue}const score=positive(t);if(score===null){valid=false;break}if(!unique.has(t.text)){unique.add(t.text);sum+=score}}
