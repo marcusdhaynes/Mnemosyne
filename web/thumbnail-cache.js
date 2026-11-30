@@ -18,7 +18,7 @@ export class ThumbnailCache {
   if(old){if(this.clock()-old.at<this.ttl){this.entries.delete(id);this.entries.set(id,old);this.hits++;return old.blob}this.remove(id)}
   const existing=this.pending.get(id);if(existing){this.shared++;return existing}
   const epoch=this.epoch;this.reads++;
-  const job=Promise.resolve().then(()=>this.load(id)).then(blob=>{if(epoch!==this.epoch)return null;this.set(id,blob);return blob}).finally(()=>{if(this.pending.get(id)===job)this.pending.delete(id)});
+  const job=Promise.resolve().then(()=>this.load(id)).then(blob=>{if(epoch!==this.epoch)return null;if(!(blob instanceof Blob)||!blob.size||blob.size>2*1024*1024||!['image/webp','image/jpeg','image/png'].includes(blob.type))return null;this.set(id,blob);return blob}).finally(()=>{if(this.pending.get(id)===job)this.pending.delete(id)});
   this.pending.set(id,job);return job;
  }
 }
