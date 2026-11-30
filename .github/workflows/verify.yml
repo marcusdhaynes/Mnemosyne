@@ -111,6 +111,12 @@ jobs:
           python tests/browser_face_batch_test.py
           python tests/browser_document_text_test.py
           python tests/browser_local_ocr_test.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tested-ocr-assets-${{ github.sha }}
+          path: web/vendor/ocr-v1/
+          if-no-files-found: error
+          overwrite: true
   native:
     timeout-minutes: 95
     strategy:
@@ -340,7 +346,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22.16.0'
-      - run: node tools/stage-ocr.mjs
+      - uses: actions/download-artifact@v4
+        with:
+          name: tested-ocr-assets-${{ github.sha }}
+          path: web/vendor/ocr-v1/
       - run: node tools/stamp-build.mjs
         env:
           BUILD_CHANNEL: beta
