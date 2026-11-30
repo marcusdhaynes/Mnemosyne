@@ -131,3 +131,5 @@ dialog h2{font-size:clamp(15px,2.4vh,20px)}dialog p{margin:5px 0;font-size:12px}
 #facesDialog{overflow:auto;max-height:calc(var(--fit-height,100dvh) - 18px)}#faceCanvas{display:block;max-width:100%;height:auto;max-height:45dvh;object-fit:contain;margin:8px auto;touch-action:none}.face-row{display:flex;align-items:end;gap:6px}.face-row label{flex:1;min-width:0}.face-row button{flex:none}
 
 #faceBatchDialog{overflow:auto;max-height:calc(var(--fit-height,100dvh) - 18px)}#faceBatchReview{display:grid;gap:5px}#faceBatchReview button{white-space:normal;overflow-wrap:anywhere}
+
+#textEditor,#textBrowser{overflow:auto;max-height:calc(var(--fit-height,100dvh) - 18px)}#textValue{box-sizing:border-box;display:block;width:100%;min-height:120px;max-height:40dvh;resize:vertical;font:inherit}#textSearchStatus,#textEditorStatus{overflow-wrap:anywhere}
