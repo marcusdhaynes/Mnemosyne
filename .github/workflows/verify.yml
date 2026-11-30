@@ -42,6 +42,8 @@ jobs:
           node-version: '22.16.0'
       - run: node tools/stage-ocr.mjs
       - run: node tools/stage-vision.mjs
+      - run: node tools/check-audit-register.mjs
+      - run: node --test tests/audit-register.test.js
       - run: npm test
       - run: node --test tests/published-build.test.js
       - run: node --test tests/walk.test.js
@@ -341,7 +343,7 @@ jobs:
           overwrite: true
   deploy:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    needs: [web]
+    needs: [qualify-release]
     runs-on: ubuntu-latest
     permissions:
       contents: read
