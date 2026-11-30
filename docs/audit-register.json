@@ -934,7 +934,7 @@
       "acceptance": "LRU thumbnails capped by setting; deleting cache never deletes original assets.",
       "status": "implemented-unverified",
       "evidence": [],
-      "remaining": "Existing persistent thumbnail maintenance plus R107 fixed 8 MiB/256-entry RAM LRU, expiry and regeneration pathways. Configurable persistent disk eviction/budget and total RAM measurement still outstanding."
+      "remaining": "R107 synthetic memory LRU benchmark passed (50% reads avoided, 8 MiB retained compressed payload); real-browser test timed out. R108 adds opt-in 32 MiB–1 GiB persistent budget, approximate LRU trim on reload/maintenance, and serial memory-only regeneration for eligible verified stills. New browser acceptance pending; videos and large images require manual maintenance, persistent budget is enforced at refresh checkpoints rather than every write. Native parity and total process RAM remain outstanding."
     },
     {
       "id": "12.05",

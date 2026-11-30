@@ -1,3 +1,4 @@
+import {readBudget,enforceBudget,BUDGET_CHOICES} from './persistent-thumbnail-budget.js';
 import {verifyOriginal} from './library-integrity.js';
 import {JOURNAL_KEY} from './catalog-journal.js';
 import {QUARANTINE} from './library-recovery.js';
@@ -80,9 +81,9 @@ export function wireStorage(db,generate,refresh=async()=>{}){
  const $=id=>document.getElementById(id),dialog=$('storageDialog'),status=$('storageStatus'),list=$('storageDetails'),sources=$('storageSources');
  let running=false,stop=false,last=null;
  const fmt=n=>n<1024?n+' B':n<1048576?(n/1024).toFixed(1)+' KiB':n<1073741824?(n/1048576).toFixed(1)+' MiB':(n/1073741824).toFixed(2)+' GiB';
- function controls(v){running=v;for(const id of ['refreshStorage','repairCache','compactCache','cleanOrphanCache','closeStorage'])$(id).disabled=v;$('stopCache').disabled=!v;$('exportStorage').disabled=v||!last}
+ function controls(v){running=v;for(const id of ['refreshStorage','repairCache','compactCache','cleanOrphanCache','closeStorage','saveThumbnailBudget','thumbnailBudget'])$(id).disabled=v;$('stopCache').disabled=!v;$('exportStorage').disabled=v||!last}
  async function display(){
-  last=await analyzeStorage(db);let quota=null;try{quota=await navigator.storage?.estimate?.()||null}catch{}
+  last=await analyzeStorage(db);$('thumbnailBudget').value=String(await readBudget(db));let quota=null;try{quota=await navigator.storage?.estimate?.()||null}catch{}
   last.quota=quota?{usage:quota.usage??null,quota:quota.quota??null}:null;
   list.replaceChildren();sources.replaceChildren();
   for(const [label,value] of [['Stored originals',fmt(last.originalBytes)],['Thumbnail cache',fmt(last.thumbnailBytes)],['Retained damaged copies',fmt(last.quarantineBytes)],['Cataloged media',last.mediaCount],['Cataloged Trash bytes',fmt(last.trashBytes)],['Historical source references',last.references],['Estimated duplicate copies avoided',fmt(last.estimatedAvoidedBytes)],['Missing originals',last.missingOriginals],['Missing thumbnails',last.missingThumbnails],['Orphan originals (retained)',last.orphanOriginals],['Orphan thumbnails',last.orphanThumbnails],['Browser origin usage',sizeValid(quota?.usage)?fmt(quota.usage):'Unavailable'],['Browser origin quota',sizeValid(quota?.quota)?fmt(quota.quota):'Unavailable']]){const row=document.createElement('p');row.textContent=label+': '+value;list.append(row)}
@@ -92,9 +93,10 @@ export function wireStorage(db,generate,refresh=async()=>{}){
  $('settingsStorage').onclick=async()=>{$('settingsOverview').close();dialog.showModal();await reload()};
  async function reload(){if(running)return;controls(true);try{await display();status.textContent='Storage analysis ready.'}catch(e){status.textContent=e.message}finally{controls(false)}}
  $('refreshStorage').onclick=reload;
+ $('saveThumbnailBudget').onclick=async()=>{if(running)return;const mib=Number($('thumbnailBudget').value);if(!BUDGET_CHOICES.includes(mib))return;if(mib&&!confirm('Apply the thumbnail-only storage budget? Old cached previews may be removed; original files remain unchanged.'))return;controls(true);try{const r=await enforceBudget(db,{mib});await refresh();await display();status.textContent=mib?'Budget applied · '+r.removed+' thumbnails evicted · '+fmt(r.freed)+' freed':'Thumbnail storage budget disabled.'}catch(e){status.textContent=e.message}finally{controls(false)}};
  $('stopCache').onclick=()=>{stop=true;$('stopCache').disabled=true};
  dialog.addEventListener('cancel',e=>{if(running){e.preventDefault();stop=true}});
- async function run(compact){if(running)return;controls(true);stop=false;try{const result=await maintainCache(db,generate,{compact,cancelled:()=>stop,progress:r=>status.textContent=r.checked+' / '+r.total+' checked · '+fmt(r.saved)+' cache savings'});await refresh();await display();status.textContent=(result.cancelled?'Paused':'Finished')+' · '+result.checked+' / '+result.total+' checked · '+Object.entries(result.counts).map(([k,v])=>v+' '+k).join(' · ')+' · '+fmt(result.saved)+' reduced cache bytes'}catch(e){status.textContent='Cache maintenance interrupted: '+e.message}finally{controls(false)}}
+ async function run(compact){if(running)return;controls(true);stop=false;try{const result=await maintainCache(db,generate,{compact,cancelled:()=>stop,progress:r=>status.textContent=r.checked+' / '+r.total+' checked · '+fmt(r.saved)+' cache savings'});await enforceBudget(db);await refresh();await display();status.textContent=(result.cancelled?'Paused':'Finished')+' · '+result.checked+' / '+result.total+' checked · '+Object.entries(result.counts).map(([k,v])=>v+' '+k).join(' · ')+' · '+fmt(result.saved)+' reduced cache bytes'}catch(e){status.textContent='Cache maintenance interrupted: '+e.message}finally{controls(false)}}
  $('repairCache').onclick=()=>run(false);
  $('compactCache').onclick=()=>run(true);
  $('cleanOrphanCache').onclick=async()=>{if(running||!confirm('Remove only thumbnail cache entries without a catalog record? Original media and quarantine will be retained.'))return;controls(true);try{const r=await removeOrphanThumbnails(db);await refresh();await display();status.textContent=r.removed+' orphan thumbnails removed · '+fmt(r.saved)+' freed'}catch(e){status.textContent=e.message}finally{controls(false)}};
