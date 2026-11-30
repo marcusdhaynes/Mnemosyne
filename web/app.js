@@ -442,8 +442,15 @@ $('photoPreviewTab').onclick=()=>setPhotoPane('preview');$('photoOrganizeTab').o
 const inspector=$('inspector'),shell=document.querySelector('.app-shell'),storageParent=$('storage').parentNode;
 $('openInspector').onclick=()=>present('inspectorDialog');
 function fitViewport(){
- const height=Math.floor(window.visualViewport?.height||innerHeight);document.documentElement.style.setProperty('--visible-height',height+'px');
- const compact=innerWidth<1000||height<620;document.body.classList.toggle('compact-screen',compact);
+ const viewport=window.visualViewport;
+ // Pinch zoom is an accessibility magnifier, not a layout-density control.
+ const height=Math.floor(viewport&&Math.abs(viewport.scale-1)<.01?viewport.height:innerHeight);
+ const width=document.documentElement.clientWidth||innerWidth;
+ const compact=width<1000||height<620;
+ const density=compact?Math.max(.78,Math.min(1.04,height/740,width<650?width/400:width/900)):Math.max(.76,Math.min(1.4,width/1440,height/900));
+ document.documentElement.style.setProperty('--visible-height',height+'px');
+ document.documentElement.style.setProperty('--unit',density.toFixed(4)+'px');
+ document.body.classList.toggle('compact-screen',compact);
  if(compact&&inspector.parentNode!==$('inspectorHost')){$('inspectorHost').append(inspector);$('compactStorage').append($('storage'))}
  if(!compact&&inspector.parentNode!==shell){$('inspectorDialog').close();shell.append(inspector);storageParent.insertBefore($('storage'),storageParent.querySelector('.storage-track'))}
  for(const list of document.querySelectorAll('dialog[open] .dialog-list, #detail[open] #membership'))paginateList(list);
@@ -454,8 +461,11 @@ function fitGrid(){
  cancelAnimationFrame(fitFrame);fitFrame=requestAnimationFrame(()=>{
   const grid=$('grid'),width=grid.clientWidth,height=grid.clientHeight;if(!width||!height)return;
   const onHome=home&&!$('search').value.trim();
-  const cols=Math.max(1,Math.min(onHome?6:12,Math.floor(width/(innerWidth<650?96:128))));
-  const rows=onHome?Math.max(1,Math.min(2,Math.ceil(6/cols),Math.floor(height/75))):Math.max(1,Math.min(12,Math.floor(height/(innerWidth<650?92:118))));
+  const density=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--unit'))||1;
+  const gap=parseFloat(getComputedStyle(grid).columnGap)||0;
+  const edge=(innerWidth<650?96:128)*density,rowEdge=(innerWidth<650?92:118)*density;
+  const cols=Math.max(1,Math.min(onHome?6:12,Math.floor((width+gap)/(edge+gap))));
+  const rows=onHome?Math.max(1,Math.min(2,Math.ceil(6/cols),Math.floor((height+gap)/(75*density+gap)))):Math.max(1,Math.min(12,Math.floor((height+gap)/(rowEdge+gap))));
   grid.style.setProperty('--tile-cols',cols);grid.style.setProperty('--tile-rows',rows);
   const next=Math.min(120,onHome?Math.min(6,cols*rows):cols*rows);
   if(next!==pageCapacity){const first=pageIndex*pageCapacity;pageCapacity=next;pageIndex=onHome?0:Math.floor(first/next);render()}

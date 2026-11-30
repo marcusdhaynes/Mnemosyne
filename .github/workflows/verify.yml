@@ -92,6 +92,7 @@ jobs:
           python -m http.server 8765 --directory web &
           sleep 2
           python tests/browser_test.py
+          python tests/browser_scale_test.py
           python tests/browser_backup_test.py
           python tests/browser_rollback_rehearsal_test.py
           python tests/browser_recognition_backup_test.py

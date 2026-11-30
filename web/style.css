@@ -135,3 +135,97 @@ dialog h2{font-size:clamp(15px,2.4vh,20px)}dialog p{margin:5px 0;font-size:12px}
 #textEditor,#textBrowser{overflow:auto;max-height:calc(var(--fit-height,100dvh) - 18px)}#textValue{box-sizing:border-box;display:block;width:100%;min-height:120px;max-height:40dvh;resize:vertical;font:inherit}#textSearchStatus,#textEditorStatus{overflow-wrap:anywhere}
 
 #subjectDialog{overflow:auto;max-height:calc(var(--fit-height,100dvh) - 18px)}#subjectExamples{max-height:28dvh;overflow:auto}#subjectGroups{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
+
+/* Shared proportional geometry. Browser zoom remains native: no transforms or CSS zoom.
+   --unit is one logical CSS pixel at the reference desktop size, adjusted by available space. */
+:root{--unit:1px;--pad:calc(10 * var(--unit));--space:calc(7 * var(--unit));--control:calc(34 * var(--unit));--radius:calc(12 * var(--unit));--body-type:clamp(11px,calc(14 * var(--unit)),19px);--small-type:clamp(10px,calc(12 * var(--unit)),16px);--icon-size:calc(22 * var(--unit));--grid-edge:calc(128 * var(--unit));font-size:var(--body-type)}
+button,input,select,textarea{font-family:inherit;font-size:inherit;min-width:0;border-radius:var(--radius)}
+button{min-height:var(--control);padding:calc(6 * var(--unit)) var(--pad)}
+small,.text-button,.search-bar select,.tile .name{font-size:var(--small-type)}
+.app-shell{border-radius:calc(24 * var(--unit))}
+.sidebar,.library,.inspector{gap:var(--space)}
+.sidebar{padding:var(--pad)}
+.brand{padding:calc(4 * var(--unit)) var(--space) var(--pad)}
+.brand img{width:calc(62 * var(--unit));height:calc(50 * var(--unit))}
+.brand strong{font-size:clamp(15px,calc(22 * var(--unit)),30px)}
+.brand small{font-size:var(--small-type)}
+.sidebar #views{gap:calc(3 * var(--unit))}
+.sidebar #views button{min-height:var(--control);padding:calc(5 * var(--unit)) var(--space);font-size:var(--body-type);gap:var(--space)}
+.sidebar #views button:nth-child(5),.sidebar #views button:nth-child(9){margin-top:calc(5 * var(--unit));padding-top:calc(6 * var(--unit))}
+.nav-icon{width:var(--icon-size);flex:none}.nav-icon svg,.search-bar>span svg{width:var(--icon-size);height:var(--icon-size)}
+#albums button,#moreAlbums{min-height:calc(27 * var(--unit));font-size:var(--small-type)}
+.library{padding:calc(16 * var(--unit)) calc(22 * var(--unit)) var(--space)}
+.dashboard-header{gap:var(--space)}.dashboard-header h1{font-size:clamp(16px,calc(29 * var(--unit)),40px);line-height:1.15}
+.dashboard-header p{font-size:var(--small-type);line-height:1.3}
+.workflow-pill{gap:var(--space);font-size:var(--small-type);padding:calc(4 * var(--unit)) var(--pad)}
+.search-bar{gap:var(--space);padding:calc(4 * var(--unit)) var(--pad);border-radius:calc(28 * var(--unit))}
+.search-bar input{padding:calc(5 * var(--unit)) 0}
+.search-bar select{max-width:calc(105 * var(--unit))}
+.quick-actions{gap:var(--space)}.quick{min-height:calc(66 * var(--unit));padding:var(--space);gap:var(--space);border-radius:calc(16 * var(--unit))}
+.quick>span:last-child{min-width:0;overflow-wrap:anywhere}
+.quick strong{font-size:clamp(10px,calc(15 * var(--unit)),21px);line-height:1.15}
+.quick small{font-size:var(--small-type);line-height:1.2}
+.quick-icon{width:calc(40 * var(--unit));height:calc(40 * var(--unit));border-radius:var(--radius)}
+.quick-icon svg{width:calc(24 * var(--unit));height:calc(24 * var(--unit))}
+#mediaFilters,#selection,#pager{gap:calc(4 * var(--unit))}
+#mediaFilters button,#selection button,#pager button{font-size:var(--small-type);min-height:calc(27 * var(--unit));padding:calc(3 * var(--unit)) var(--space)}
+.section-heading{gap:var(--space)}.section-heading h2{font-size:clamp(12px,calc(19 * var(--unit)),26px);line-height:1.15}
+.section-heading small{font-size:var(--small-type);line-height:1.25}
+#grid,.dashboard-home #grid{gap:var(--space)}
+.tile{border-radius:var(--radius)}.tile>button{min-height:0;border-radius:inherit}
+.tile .name{padding:calc(4 * var(--unit)) var(--space)}
+.tile input{width:calc(17 * var(--unit));height:calc(17 * var(--unit));top:calc(5 * var(--unit));left:calc(5 * var(--unit))}
+.dashboard-extras{gap:var(--space)}.glass-card{padding:var(--space);border-radius:calc(16 * var(--unit))}
+.people-cards{gap:var(--space)}.person-face{max-width:calc(64 * var(--unit))}
+.album-cards,.smart-cards{gap:var(--space)}.album-cover{height:calc(56 * var(--unit))}
+.smart-card{min-height:calc(55 * var(--unit));border-radius:var(--radius)}
+.smart-card strong,.person-card strong,.person-card small,.album-card strong,.album-card small{font-size:var(--small-type)}
+.inspector{padding:var(--pad);border-radius:calc(18 * var(--unit))}
+.inspector h2{font-size:clamp(12px,calc(16 * var(--unit)),22px)}
+.highlight-image{max-height:calc(135 * var(--unit))}
+.action-list button,.source-row{min-height:calc(31 * var(--unit));padding:calc(4 * var(--unit)) var(--space);font-size:var(--small-type);gap:var(--space)}
+.source-row small,.storage{font-size:var(--small-type)}
+.viewport-footer{gap:var(--space);min-height:calc(22 * var(--unit))}
+.viewport-footer #status{font-size:var(--small-type)}
+dialog{width:min(94vw,calc(570 * var(--unit)));max-width:94vw;max-height:calc(var(--fit-height) - 12px);border-radius:calc(18 * var(--unit));padding:var(--pad);overflow:auto;overscroll-behavior:contain}
+dialog h2{font-size:clamp(15px,calc(20 * var(--unit)),26px)}
+dialog p,dialog small{font-size:var(--small-type);line-height:1.35}
+dialog label{gap:calc(3 * var(--unit));margin:calc(4 * var(--unit)) 0}
+dialog input:not([type=checkbox]),dialog select,dialog textarea{max-width:100%;padding:calc(5 * var(--unit)) var(--space)}
+dialog button,.detail-actions button,.settings-tools button,.settings-filters button,.dialog-list button,.list-pager button{min-height:calc(29 * var(--unit));padding:calc(4 * var(--unit)) var(--space);font-size:var(--small-type)}
+dialog>button{margin:calc(3 * var(--unit))}.detail-actions,.settings-tools,.settings-filters,.dialog-list,.list-pager{gap:calc(4 * var(--unit))}
+.compact-screen .app-shell{grid-template-columns:clamp(125px,calc(160 * var(--unit)),185px) minmax(0,1fr)}
+.compact-screen .dashboard-extras .section-heading h2{font-size:var(--small-type)}
+.compact-screen .dashboard-extras .text-button,.compact-screen .duplicate-summary button{font-size:var(--small-type);min-height:calc(24 * var(--unit))}
+@media(max-width:650px){
+ .compact-screen .sidebar,.compact-screen .library{padding:calc(5 * var(--unit));gap:calc(4 * var(--unit))}
+ .brand{padding:0;gap:var(--space)}.brand img{width:calc(29 * var(--unit));height:calc(29 * var(--unit))}
+ .brand strong{font-size:clamp(15px,calc(17 * var(--unit)),23px)}
+ .sidebar #views button{font-size:clamp(10px,calc(11 * var(--unit)),14px);min-height:calc(35 * var(--unit));padding:2px;gap:2px}
+ .sidebar #views button:nth-child(5),.sidebar #views button:nth-child(9){margin-top:0;padding-top:2px;border:0}
+ .nav-icon,.nav-icon svg{width:calc(16 * var(--unit));height:calc(16 * var(--unit))}
+ .workflow-pill{font-size:0;padding:4px}
+ .quick{min-height:calc(42 * var(--unit));padding:calc(4 * var(--unit));gap:calc(3 * var(--unit))}
+ .quick-icon{width:calc(23 * var(--unit));height:calc(23 * var(--unit))}
+ .quick-icon svg{width:calc(16 * var(--unit));height:calc(16 * var(--unit))}
+ .quick strong{font-size:clamp(10px,calc(11 * var(--unit)),14px)}
+ .search-bar{padding:3px var(--space)}
+ .compact-screen .dashboard-extras .glass-card{padding:3px}
+ .compact-screen .dashboard-extras .section-heading h2,.compact-screen .dashboard-extras .text-button,.compact-screen .duplicate-summary button{font-size:10px}
+ .viewport-footer #status,.viewport-footer #compactStorage,.viewport-footer #openInspector{font-size:10px}
+}
+@media(max-height:500px){
+ .compact-screen .sidebar,.compact-screen .library{padding:4px;gap:3px}
+ .compact-screen .sidebar #views button{min-height:24px;padding:2px}
+ .quick{min-height:30px}.quick-icon{width:18px;height:18px}.quick-icon svg{width:14px;height:14px}
+ .dashboard-header h1{font-size:16px}.dashboard-header p{display:none}
+ .dashboard-home #mediaFilters{display:none}
+ .compact-screen .dashboard-extras{display:none}
+ .section-heading small{display:none}
+ #selection:has(#bulkAlbum[hidden]) #selectPage,#selection:has(#bulkAlbum[hidden]) #selectMatches{display:none}
+ .search-bar kbd{display:none}
+}
+@media(max-width:360px){.quick{flex-direction:column;justify-content:center;text-align:center}.quick small{display:none}.search-bar kbd{display:none}.compact-screen .dashboard-extras{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-height:390px){.compact-screen .sidebar #views{grid-template-columns:repeat(9,minmax(0,1fr))}.compact-screen .sidebar #views button{flex-direction:column;white-space:normal;overflow-wrap:anywhere;font-size:9px;gap:1px}.compact-screen .sidebar #views .nav-icon{display:none}.compact-screen .sidebar #views button{min-height:30px}.quick-actions{display:none}}
+/* Do not hide focusable controls behind a clipped modal. On extremely small or
+   magnified screens, the dialog alone may scroll, not the application shell. */
