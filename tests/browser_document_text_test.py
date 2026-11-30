@@ -1,0 +1,22 @@
+from playwright.sync_api import sync_playwright, expect
+with sync_playwright() as p:
+    b=p.chromium.launch();page=b.new_page(viewport={'width':390,'height':844})
+    page.goto('http://127.0.0.1:8765');page.get_by_text('Local library ready.').wait_for()
+    id=page.evaluate("""async()=>{const {openLibrary,ingest}=await import('./db.js');const {sha256}=await import('./fingerprint.js');const db=await openLibrary(),f=new File(['fixture'],'Receipt.png',{type:'image/png'}),id=await sha256(f);await ingest(db,{id,file:f,source:{label:'Fixture',path:f.name},date:1,dateSource:'fixture',info:{kind:'photo',width:128,height:128}});db.close();return id}""")
+    page.reload();page.get_by_text('Local library ready.').wait_for()
+    page.get_by_role('button',name='Open Receipt.png',exact=True).click();page.locator('#findText').click()
+    expect(page.locator('#textEditorStatus')).to_contain_text('manual transcription')
+    page.locator('#textValue').fill('Receipt number 123\nTotal 15.00');page.locator('#textSave').click()
+    expect(page.locator('#textEditorStatus')).to_have_text('Transcription saved · receipt')
+    page.reload();page.get_by_text('Local library ready.').wait_for()
+    page.locator('#navSettings').click();page.locator('#settingsText').click()
+    page.locator('#textQuery').fill('number 123');page.locator('#textKind').select_option('receipt')
+    page.locator('#textPreview').click();expect(page.locator('#textSearchStatus')).to_contain_text('1 matching images')
+    page.locator('#textSearch').click();expect(page.get_by_role('button',name='Open Receipt.png',exact=True)).to_be_visible()
+    page.get_by_role('button',name='Open Receipt.png',exact=True).click();page.locator('#findText').click()
+    expect(page.locator('#textValue')).to_have_value('Receipt number 123\nTotal 15.00')
+    page.locator('#textHidden').check();page.locator('#textSave').click();expect(page.locator('#textEditorStatus')).to_have_text('Transcription saved · receipt')
+    result=page.evaluate("""async id=>{const {openLibrary,get,all}=await import('./db.js');const {readText,findText,saveText}=await import('./document-text.js');const {sha256}=await import('./fingerprint.js');const db=await openLibrary(),r=await readText(db,id),rows=await all(db,'photos'),q=await findText(db,rows,{query:'123'});let stale=false;try{await saveText(db,{id,revision:'stale',expected:r.token,text:'bad'})}catch{stale=true}const valid=await sha256(await get(db,'originals',id))===id&&r.hidden&&q.ids.size===0&&q.hidden===1&&stale;db.close();return valid}""",id)
+    assert result
+    page.once('dialog',lambda d:d.accept());page.locator('#textRemove').click();expect(page.locator('#textEditorStatus')).to_have_text('Transcription removed.')
+    b.close();print('PASS manual transcription, category search, restart, hide, stale guard, original integrity and deletion')
