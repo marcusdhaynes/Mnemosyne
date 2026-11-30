@@ -43,7 +43,7 @@ jobs:
       - run: node tools/stage-ocr.mjs
       - run: node tools/stage-vision.mjs
       - run: node tools/check-audit-register.mjs
-      - run: node --test tests/audit-register.test.js tests/recognition-backup.test.js tests/encrypted-backup.test.js tests/legacy-migration.test.js tests/thumbnail-cache.test.js
+      - run: node --test tests/audit-register.test.js tests/recognition-backup.test.js tests/encrypted-backup.test.js tests/legacy-migration.test.js tests/thumbnail-cache.test.js tests/persistent-thumbnail-budget.test.js
       - run: npm test
       - run: node --test tests/published-build.test.js
       - run: node --test tests/walk.test.js
@@ -98,6 +98,7 @@ jobs:
           python tests/browser_encrypted_backup_test.py
           python tests/browser_legacy_migration_test.py
           python tests/browser_thumbnail_cache_test.py
+          python tests/browser_persistent_thumbnail_budget_test.py
           python tests/browser_album_tree_test.py
           python tests/browser_bulk_test.py
           python tests/browser_filing_rules_test.py
