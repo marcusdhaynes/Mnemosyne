@@ -1,5 +1,5 @@
 import {searchText} from './fingerprint.js';
-import {compileFilter,validateFilter} from './advanced-search.js';
+import {compileFilter,validateFilter,needsDocument} from './advanced-search.js';
 import {mediaMatches} from './media.js';
 import {personKey,personKeys} from './people-groups.js';
 const norm=s=>s.trim().toLocaleLowerCase();
@@ -64,19 +64,19 @@ export class AdvancedIndex {
   if(!options.length)return null;
   return options.reduce((a,b)=>(a.size??a.length)<=(b.size??b.length)?a:b)
  }
- result(rows,albums,raw,query='',sort='new'){
+ result(rows,albums,raw,query='',sort='new',documentIds=null){
   this.ensure(rows,albums);const f=validateFilter(raw),q=query.toLocaleLowerCase(),cacheKey=JSON.stringify([f,q,sort]);
-  if(this.cache.has(cacheKey))return this.cache.get(cacheKey);
-  const match=compileFilter(f),candidates=this.candidate(f),result=[];let checked=0;
+  const document=needsDocument(f);if(!document&&this.cache.has(cacheKey))return this.cache.get(cacheKey);
+  const match=compileFilter(f,documentIds),candidates=this.candidate(f),result=[];let checked=0;
   const test=p=>{checked++;if(match(p,albums)&&(!q||searchText(p,albums).includes(q)))result.push(p)};
   if(candidates===null)for(const p of rows)test(p);else for(const i of candidates)test(rows[i]);
   result.sort((a,b)=>(sort==='name'?a.name.localeCompare(b.name):sort==='old'?a.date-b.date:b.date-a.date)||a.id.localeCompare(b.id));
   this.stats.candidates=checked;this.stats.verified=result.length;
-  this.cache.set(cacheKey,result);if(this.cache.size>3)this.cache.delete(this.cache.keys().next().value);return result
+  if(!document)this.cache.set(cacheKey,result);if(this.cache.size>3)this.cache.delete(this.cache.keys().next().value);return result
  }
- page(rows,albums,filter,query,sort,index=0,limit=120){const r=this.result(rows,albums,filter,query,sort),total=r.length,pages=Math.max(1,Math.ceil(total/limit));index=Math.max(0,Math.min(pages-1,index));return {rows:r.slice(index*limit,(index+1)*limit),total,pages,index}}
+ page(rows,albums,filter,query,sort,index=0,limit=120,documentIds=null){const r=this.result(rows,albums,filter,query,sort,documentIds),total=r.length,pages=Math.max(1,Math.ceil(total/limit));index=Math.max(0,Math.min(pages-1,index));return {rows:r.slice(index*limit,(index+1)*limit),total,pages,index}}
  suggestions(kind,prefix='',limit=12){if(!this.ready)return [];const p=norm(prefix);return [...this.labels.values()].filter(x=>x.kind===kind&&norm(x.value).includes(p)).sort((a,b)=>b.count-a.count||a.value.localeCompare(b.value)).slice(0,limit)}
- facets(rows,albums,filter){const r=this.result(rows,albums,filter),counts={photos:0,videos:0,favorites:0,landscape:0,portrait:0,square:0};for(const p of r){counts[mediaMatches(p,'videos')?'videos':'photos']++;if(p.favorite)counts.favorites++;const o=orientation(p);if(o)counts[o]++}return counts}
+ facets(rows,albums,filter,documentIds=null){const r=this.result(rows,albums,filter,'','new',documentIds),counts={photos:0,videos:0,favorites:0,landscape:0,portrait:0,square:0};for(const p of r){counts[mediaMatches(p,'videos')?'videos':'photos']++;if(p.favorite)counts.favorites++;const o=orientation(p);if(o)counts[o]++}return counts}
 }
 export function recentSearches(rows,filter,name='Advanced search',now=Date.now()){
  const clean=validateFilter(filter),signature=JSON.stringify(clean);
