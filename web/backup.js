@@ -1,3 +1,4 @@
+import {isVideo} from './media.js';
 import {validatePresets} from './advanced-search.js';
 import {validatePeopleGroups} from './people-groups.js';
 import {validateEvents} from './timeline.js';
@@ -37,7 +38,7 @@ export function validateManifest(m,payloadBytes){
  return {media:media.size,albums:ids.size,bytes};
 }
 function cleanPhoto(p){
- return {id:p.id,name:p.name,size:p.size,type:p.type||'',date:p.date,dateSource:p.dateSource,imported:p.imported??p.date,sources:p.sources.map(s=>({label:s.label,path:s.path})),albums:[...p.albums],primary:p.primary??null,tags:[...p.tags],favorite:p.favorite,trashed:p.trashed,kind:p.kind??'photo',durationMs:p.durationMs??null,width:p.width??null,height:p.height??null,...optionalMetadata(p),...visualMetadata(p)};
+ return {id:p.id,name:p.name,size:p.size,type:p.type||'',date:p.date,dateSource:p.dateSource,imported:p.imported??p.date,sources:p.sources.map(s=>({label:s.label,path:s.path})),albums:[...p.albums],primary:p.primary??null,tags:[...p.tags],favorite:p.favorite,trashed:p.trashed,kind:p.kind??(isVideo(p)?'video':'photo'),durationMs:p.durationMs??null,width:p.width??null,height:p.height??null,...optionalMetadata(p),...visualMetadata(p)};
 }
 export async function encodeBackup(snapshot,progress=()=>{}){
  const manifest={format:1,albums:snapshot.albums.map(a=>({id:a.id,name:a.name,...(a.parentId?{parentId:a.parentId}:{})})),entries:[]};
