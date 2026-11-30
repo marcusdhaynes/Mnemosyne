@@ -18,11 +18,13 @@ with sync_playwright() as p:
             if w>=1000 and h>=620:
                 # Explicit compactness budgets at desktop reference size.
                 m=page.evaluate("""()=>{const r=s=>document.querySelector(s).getBoundingClientRect();return {nav:r('.sidebar').width,right:r('.inspector').width,main:r('.library').width,shell:r('.app-shell').width,row:r('#views button').height,quick:r('.quick').height}}""")
-                assert m['nav']<=175 and m['right']<=287 and m['main']/m['shell']>=.68,(w,h,dpr,m)
-                assert m['row']<=36 and m['quick']<=56,(w,h,dpr,m)
+                assert m['nav']<=127 and m['right']<=217 and m['main']/m['shell']>=.75,(w,h,dpr,m)
+                assert m['row']<=32 and m['quick']<=38,(w,h,dpr,m)
                 if w==1440 and h==900:
-                    assert m['nav']<=125 and m['right']<=205 and m['row']<=27 and m['quick']<=40,m
-                    print('Compact reference geometry:',m)
+                    assert m['nav']<=91 and m['right']<=155 and m['row']<=23 and m['quick']<=27 and m['main']/m['shell']>=.82,m
+                    print('Minimum chrome geometry:',m)
+                # Verify that every visible text label fits inside its own navigation button.
+                assert page.evaluate("""()=>[...document.querySelectorAll('#views button')].every(b=>{const text=[...b.childNodes].find(n=>n.nodeType===3&&n.textContent.trim());if(!text)return false;const range=document.createRange();range.selectNodeContents(text);const r=range.getBoundingClientRect(),outer=b.getBoundingClientRect();return r.right<=outer.right+1&&r.left>=outer.left-1&&r.bottom<=outer.bottom+1})"""),(w,h,dpr)
             page.locator('#viewAll').click()
             page.wait_for_function("""()=>{const g=document.querySelector('#grid'),r=g.getBoundingClientRect();return r.height>0&&g.children.length>0&&[...g.children].every(t=>{const b=t.getBoundingClientRect();return b.width>0&&b.height>0&&b.bottom<=r.bottom+1&&b.right<=r.right+1})}""")
             assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+1 && document.documentElement.scrollHeight<=innerHeight+1'),(w,h,dpr)

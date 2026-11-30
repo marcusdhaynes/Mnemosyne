@@ -334,3 +334,94 @@ fieldset{margin:3px 0;padding:3px 5px}
  .compact-screen .sidebar #views button{min-height:38px}
 }
 @media(max-height:390px){.compact-screen .sidebar #views button{min-height:28px}}
+
+/* Minimum-chrome desktop: fit the actual icon + label, not an arbitrary panel.
+   Keep functional labels and focus outlines; touch sizing remains separate. */
+@media(min-width:651px) and (pointer:fine){
+ :root{
+  --nav-width:clamp(86px,calc(90 * var(--unit)),126px);
+  --inspector-width:clamp(144px,calc(154 * var(--unit)),216px);
+  --pad:calc(3 * var(--unit));--space:calc(2 * var(--unit));
+  --control:clamp(22px,calc(22 * var(--unit)),31px);
+  --icon-size:clamp(12px,calc(13 * var(--unit)),18px);
+  --radius:calc(5 * var(--unit));
+  --body-type:clamp(11px,calc(12 * var(--unit)),16px);
+  --small-type:clamp(10px,calc(10.5 * var(--unit)),14px);
+ }
+ .app-shell{margin:2px;height:calc(var(--fit-height) - 4px);max-height:calc(var(--fit-height) - 4px);border-radius:calc(8 * var(--unit))}
+ .compact-screen .app-shell{margin:0;height:var(--fit-height);max-height:var(--fit-height)}
+ .sidebar{padding:2px;gap:2px}
+ .window-lights{display:none}
+ .brand{justify-content:center;gap:2px;padding:2px 0 3px}
+ .brand img{width:clamp(11px,calc(13 * var(--unit)),18px);height:clamp(11px,calc(13 * var(--unit)),18px)}
+ .brand strong{font-size:clamp(10px,calc(11 * var(--unit)),15px);letter-spacing:-.45px}
+ .sidebar #views{gap:2px}
+ .sidebar #views button{min-height:var(--control);padding:1px 2px;gap:3px;font-size:var(--body-type);border-radius:var(--radius)}
+ .sidebar #views button:nth-child(5),.sidebar #views button:nth-child(9){margin-top:0;padding-top:1px;border-top-color:transparent}
+ .sidebar #views button:focus-visible{outline-offset:-1px}
+ .side-head{margin:3px 0 0;letter-spacing:0;font-size:8px;white-space:nowrap}
+ .side-head button{padding:1px 2px;min-height:19px}
+ #albums button,#moreAlbums{min-height:21px;padding:1px 2px;font-size:var(--small-type);white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+ #buildInfo{font-size:8px;margin-top:auto}
+ .library{padding:4px;gap:3px}
+ .dashboard-header h1{font-size:clamp(15px,calc(20 * var(--unit)),28px);line-height:1.1}
+ .dashboard-header #welcome{display:none}
+ .workflow-pill{padding:1px 4px;gap:3px}.workflow-pill span:first-child{font-size:14px}
+ .search-bar{padding:1px 3px;gap:3px;border-radius:var(--radius)}
+ .search-bar input{padding:1px 0;min-height:var(--control)}
+ .search-bar kbd{padding:1px 2px;font-size:9px}
+ .search-bar select,#advancedOpen{min-height:var(--control);padding:1px 3px}
+ .quick-actions{gap:3px;align-items:center}
+ .quick{min-height:calc(26 * var(--unit));padding:2px 4px;gap:3px;border-radius:var(--radius)}
+ .quick-icon{width:calc(18 * var(--unit));height:calc(18 * var(--unit));border-radius:3px}
+ .quick-icon svg{width:calc(13 * var(--unit));height:calc(13 * var(--unit))}
+ .quick strong{font-size:var(--body-type)}
+ .section-heading{gap:3px}.section-heading h2{font-size:clamp(12px,calc(14 * var(--unit)),19px)}
+ .section-heading small{font-size:var(--small-type)}
+ #mediaFilters,#selection,#pager{gap:2px}
+ #mediaFilters button,#selection button,#pager button,.text-button{min-height:var(--control);padding:1px 3px}
+ #grid,.dashboard-home #grid{gap:3px}
+ .tile .name{padding:1px 3px}
+ .dashboard-extras{gap:3px}
+ .glass-card{padding:3px}
+ .glass-card .section-heading{margin-bottom:2px}
+ .person-face{max-width:calc(37 * var(--unit))}
+ .people-cards,.album-cards,.smart-cards{gap:3px}
+ .album-cover{height:calc(32 * var(--unit))}
+ .album-card{gap:2px}.album-card strong,.album-card small{padding:0 2px}.album-card small{padding-bottom:2px}
+ .smart-card{min-height:calc(30 * var(--unit));padding:2px;gap:1px}
+ .smart-icon{font-size:calc(13 * var(--unit))}
+ .duplicate-summary{gap:3px}.duplicate-summary strong{font-size:calc(18 * var(--unit))}
+ .quiet-state{min-height:27px;gap:3px}
+ .inspector{margin:2px 2px 2px 0;padding:3px;gap:3px}
+ .inspector h2{font-size:clamp(11px,calc(12 * var(--unit)),16px);margin:1px 0}
+ .highlight-image{max-height:calc(76 * var(--unit))}
+ .highlight-card h2,.highlight-card small{padding:2px 3px}
+ .action-list{gap:2px}
+ .action-list button,.source-row{min-height:var(--control);padding:2px 3px;gap:3px;border-radius:var(--radius)}
+ .source-row strong,.source-row small{line-height:1.1}
+ .source-row small{font-size:var(--small-type);white-space:normal;overflow-wrap:anywhere}
+ .storage{gap:2px;padding-top:3px}.inspector>.storage{margin-top:2px}.storage-track{height:4px}
+ .viewport-footer{min-height:16px;gap:3px}
+ dialog{padding:5px;border-radius:8px}
+ dialog h2{font-size:clamp(14px,calc(16 * var(--unit)),22px)}
+ dialog p,dialog label{margin:2px 0}dialog label{gap:2px}
+ dialog input:not([type=checkbox]),dialog select,dialog textarea{padding:2px 4px}
+ dialog button,.detail-actions button,.settings-tools button,.settings-filters button,.dialog-list button,.list-pager button{min-height:var(--control);padding:2px 4px}
+ dialog>button{margin:1px}
+ .detail-actions,.settings-tools,.settings-filters,.dialog-list,.list-pager{gap:2px}
+ fieldset{margin:2px 0;padding:2px 4px}
+}
+@media(max-width:650px) and (pointer:fine){
+ .compact-screen .sidebar,.compact-screen .library{padding:2px;gap:2px}
+ .compact-screen .sidebar #views button{min-height:29px;padding:1px;gap:1px}
+ .quick{min-height:28px;padding:2px;gap:2px}
+ .quick-icon{width:18px;height:18px}
+ .search-bar{padding:1px 3px;gap:3px}
+ .dashboard-header #welcome{display:none}
+ .dashboard-extras{gap:2px}
+ #grid,.dashboard-home #grid{gap:3px}
+}
+@media(max-width:650px) and (max-height:500px) and (pointer:fine){
+ .compact-screen .sidebar #views button{min-height:23px}
+}
