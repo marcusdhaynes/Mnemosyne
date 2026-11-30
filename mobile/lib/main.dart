@@ -30,6 +30,7 @@ import 'library_lock.dart';
 import 'private_stage.dart';
 import 'volumes.dart';
 import 'scan_walk.dart';
+import 'native_cache.dart';
 const buildCommit=String.fromEnvironment('BUILD_SHA',defaultValue:'local-development');
 const buildChannel=String.fromEnvironment('BUILD_CHANNEL',defaultValue:'development');
 void main(){WidgetsFlutterBinding.ensureInitialized();final cache=PaintingBinding.instance.imageCache;cache.maximumSize=200;cache.maximumSizeBytes=64*1024*1024;runApp(const IrisApp());}
@@ -1345,6 +1346,30 @@ class _LibraryState extends State<Library> with WidgetsBindingObserver{
    finally{if(mounted)setState((){busy=false;bulkApplying=false;});}
  }
  Future<void> openPhoto(Map<String,Object?> item)async{final id=item['id'] as String,groups=await cat.members(id);String? primary=item['primary_album'] as String?;final tags=TextEditingController(text:item['tags'] as String);final originalFile=await cat.resolveOriginal(item);if(!mounted){tags.dispose();return;}await showDialog<void>(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,setLocal)=>AlertDialog(title:Text(item['name'] as String),content:SizedBox(width:500,child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[if(item['video_id']!=null)Column(children:[Image.file(File(cat.thumb(id)),height:180,fit:BoxFit.contain,errorBuilder:(_,__,___)=>const Icon(Icons.video_library_outlined,size:72)),Text(durationLabel(item['duration_ms'])),if(item['video_width']!=null&&item['video_height']!=null)Text(item['video_width'].toString()+' × '+item['video_height'].toString()),FilledButton.icon(onPressed:originalFile==null?null:()async{Navigator.pop(ctx);await playVideo(item);},icon:const Icon(Icons.play_arrow),label:const Text('Play video')),if(originalFile==null)const Text('Reconnect original source to play.')])else if(originalFile==null)Column(children:[Image.file(File(cat.thumb(id)),height:180,fit:BoxFit.contain,errorBuilder:(_,__,___)=>const Icon(Icons.image_not_supported_outlined)),const Text('Original unavailable or changed. Reconnect the source or rescan; cached preview may still be available.')])else Image.file(originalFile,height:220,fit:BoxFit.contain,cacheWidth:1000,errorBuilder:(_,__,___)=>const Text('Preview not supported; original is preserved.')),Text(item['bytes'].toString()+' bytes · SHA-256 '+id.substring(0,12)),if(item['captured']!=null)Text('Captured: '+item['captured'].toString()+(item['corrected_capture']!=null?' (catalog correction)':' (camera local time)')),if(item['corrected_gps']=='hide')const Text('GPS hidden in catalog; embedded GPS unchanged'),if(item['corrected_gps']=='set')const Text('GPS corrected in catalog'),if(item['make']!=null||item['model']!=null)Text('Camera: '+[item['make'],item['model']].whereType<String>().join(' ')),if(item['width']!=null&&item['height']!=null)Text(item['width'].toString()+' × '+item['height'].toString()+' · '+(item['format']?.toString()??'')),if(item['latitude']!=null&&item['longitude']!=null)Text('GPS: '+item['latitude'].toString()+', '+item['longitude'].toString()),if(item['screenshot']==1)const Text('Possible screenshot (filename match)'),TextField(controller:tags,decoration:const InputDecoration(labelText:'Tags')),const SizedBox(height:12),const Text('Virtual albums'),...albums.map((a){final aid=a['id'] as String;return CheckboxListTile(title:Text(a['name'] as String),value:groups.contains(aid),onChanged:(v)=>setLocal((){if(v==true){groups.add(aid);}else{groups.remove(aid);if(primary==aid)primary=null;}}));}),DropdownButton<String>(isExpanded:true,value:groups.contains(primary)?primary:'',items:[const DropdownMenuItem(value:'',child:Text('Automatic primary album')),...albums.where((a)=>groups.contains(a['id'])).map((a)=>DropdownMenuItem(value:a['id'] as String,child:Text(a['name'] as String)))],onChanged:(v)=>setLocal(()=>primary=v))]))),actions:[if(item['trashed']!=1)TextButton(onPressed:busy?null:()async{Navigator.pop(ctx);await editMetadata({id});},child:const Text('Metadata')),if(item['video_id']==null)TextButton(onPressed:()async{Navigator.pop(ctx);await reviewOcr(id);},child:const Text('Text')),if(item['video_id']==null)TextButton(onPressed:()async{Navigator.pop(ctx);await reviewContent(id);},child:const Text('Labels')),if(item['video_id']==null)TextButton(onPressed:()async{Navigator.pop(ctx);await editPhotoPeople(item);},child:const Text('People')),TextButton(onPressed:()async{await cat.flag(id,'favorite',item['favorite']!=1);if(ctx.mounted)Navigator.pop(ctx);},child:Text(item['favorite']==1?'Unfavorite':'Favorite')),TextButton(onPressed:()async{await cat.flag(id,'trashed',item['trashed']!=1);if(ctx.mounted)Navigator.pop(ctx);},child:Text(item['trashed']==1?'Restore':'Trash')),FilledButton(onPressed:()async{await cat.edit(id,groups,primary,tags.text);if(ctx.mounted)Navigator.pop(ctx);},child:const Text('Save'))])));tags.dispose();await refresh();}
+ Future<void> showPreviewStorage()async{
+   if(!mounted||busy||libraryLocked.value)return;
+   int bytes,budget;
+   try{bytes=await nativeCacheBytes(cat);budget=await nativeCacheBudget(cat);}catch(e){message('Preview storage unavailable: '+e.runtimeType.toString());return;}
+   if(!mounted||busy||libraryLocked.value)return;
+   final selected=await showDialog<int>(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,local)=>AlertDialog(
+    title:const Text('Preview storage'),
+    content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
+     Text('Cached previews: '+logicalBytes(bytes)),
+     const Text('Choose a target and trim now. Oldest written previews are removed first only when an intact managed original is verified. Reference-only and damaged originals retain their previews. The target may not be achievable. Missing previews can be rebuilt in Maintenance queue.'),
+     DropdownButton<int>(isExpanded:true,value:budget,items:[for(final value in nativeCacheBudgets)DropdownMenuItem(value:value,child:Text(value==0?'Unlimited':value.toString()+' MiB'))],onChanged:(v)=>local(()=>budget=v??0))
+    ])),
+    actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(ctx,budget),child:const Text('Save and trim'))])));
+   if(selected==null||!mounted||busy||libraryLocked.value)return;
+   setState((){busy=true;cancel=false;});
+   try{
+    final result=await applyNativeCacheBudget(cat,selected,cancelled:()=>cancel||!mounted||!taskForeground||libraryLocked.value);
+    PaintingBinding.instance.imageCache.clear();
+    PaintingBinding.instance.imageCache.clearLiveImages();
+    message((result.paused?'Preview trim paused':'Preview trim finished')+' · '+result.removed.toString()+' removed · '+logicalBytes(result.after)+' remaining · '+result.protectedCount.toString()+' protected/skipped'+(selected>0&&result.after>selected*1024*1024?' · target not reached':''));
+    if(mounted)await refresh();
+   }catch(e){message('Preview maintenance interrupted: '+e.runtimeType.toString());}
+   finally{if(mounted)setState(()=>busy=false);}
+ }
  void select(String v){searchTimer?.cancel();setState((){view=v;resetPages();bulkSelected.clear();selecting=false;});refresh();}
  @override Widget build(BuildContext context){
  if(!ready)return Scaffold(body:Center(child:Text(status)));
@@ -1352,6 +1377,7 @@ class _LibraryState extends State<Library> with WidgetsBindingObserver{
    (label:'Build information',icon:Icons.info_outline,action:()=>showAboutDialog(context:context,applicationName:'Mnemosyne',applicationVersion:'0.4.8 · $buildChannel',children:[Text('Commit: $buildCommit'),Text('Catalog schema: ${Catalog.schema}')])),
    (label:'Media sources',icon:Icons.cloud_outlined,action:busy?null:showTrackedSources),
    (label:'Maintenance queue',icon:Icons.task_alt,action:busy?null:showTaskQueue),
+   (label:'Preview storage',icon:Icons.storage_outlined,action:busy?null:showPreviewStorage),
    (label:'Lock settings',icon:Icons.lock_person_outlined,action:busy?null:configureLibraryLock),
    if(activeLockVerifier!=null)(label:'Lock library',icon:Icons.lock_outline,action:lockLibrary),
    (label:'Privacy controls',icon:Icons.privacy_tip_outlined,action:busy?null:showPrivacyControls),

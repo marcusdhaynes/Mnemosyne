@@ -597,7 +597,7 @@
       "acceptance": "Scroll 100k assets without growing memory indefinitely or blocking input.",
       "status": "implemented-unverified",
       "evidence": [],
-      "remaining": "Responsive bounded page grid, four preview jobs and new compressed-thumbnail cache implemented. R107 actual browser reuse and synthetic navigation tests pending; real 100k scroll, decoded memory and responsiveness evidence outstanding."
+      "remaining": "R110 real Chromium reused one IndexedDB thumbnail read through twelve view navigations; bounded compressed cache and four preview jobs verified in scoped tests. Real 100k catalog scrolling, decoded memory and input responsiveness evidence outstanding."
     },
     {
       "id": "08.03",
@@ -934,7 +934,7 @@
       "acceptance": "LRU thumbnails capped by setting; deleting cache never deletes original assets.",
       "status": "implemented-unverified",
       "evidence": [],
-      "remaining": "R107 synthetic memory LRU benchmark passed (50% reads avoided, 8 MiB retained compressed payload); real-browser test timed out. R108 adds opt-in 32 MiB–1 GiB persistent budget, approximate LRU trim on reload/maintenance, and serial memory-only regeneration for eligible verified stills. New browser acceptance pending; videos and large images require manual maintenance, persistent budget is enforced at refresh checkpoints rather than every write. Native parity and total process RAM remain outstanding."
+      "remaining": "R110 exact SHA 68489e2, run 46358892259, web job 141649291593 passed real persistent LRU trim, digest preservation, memory-only regeneration, cross-tab/missed broadcast and restart. Native R111 explicit oldest-written trim with verified managed original protection authored; native LRU, automatic enforcement and physical-device acceptance outstanding."
     },
     {
       "id": "12.05",
