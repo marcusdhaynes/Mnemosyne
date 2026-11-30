@@ -1,3 +1,4 @@
+import {wireOcr} from './local-ocr.js';
 import {wireDocumentText,textEligible} from './document-text.js';
 import {wireFaceBatch} from './face-batch.js';
 import {wireFaces} from './face-regions.js';
@@ -716,3 +717,5 @@ wireFaces({db,getAnchor:()=>current,getRows:()=>photos,getRevision:()=>catalogTo
 wireFaceBatch({db,getRows:()=>photos,getRevision:()=>catalogToken,openPhoto});
 
 wireDocumentText({db,getAnchor:()=>current,getRows:()=>photos,getRevision:()=>catalogToken,closeDetail,openPhoto,browse:ids=>{documentMatches=ids;libraryView.cache.clear();$('search').value='';switchView('document-text',false)}});
+
+wireOcr({db,getRows:()=>photos,getRevision:()=>catalogToken});
