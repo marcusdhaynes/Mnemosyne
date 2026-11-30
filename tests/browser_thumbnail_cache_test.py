@@ -1,6 +1,4 @@
 from playwright.sync_api import sync_playwright, expect
-import base64
-PNG=base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII=')
 with sync_playwright() as p:
     b=p.chromium.launch();page=b.new_page(viewport={'width':1280,'height':900})
     page.add_init_script("""(()=>{window.thumbReads=0;const original=IDBObjectStore.prototype.get;IDBObjectStore.prototype.get=function(...args){if(this.name==='thumbs')window.thumbReads++;return original.apply(this,args)}})()""")
@@ -11,6 +9,10 @@ with sync_playwright() as p:
     reads=page.evaluate('window.thumbReads')
     assert reads==1,reads
     for _ in range(4):
+        # The desktop home dashboard intentionally hides the media filter bar.
+        page.locator('#viewAll').click()
+        page.wait_for_function("document.querySelector('#grid img.thumb')?.naturalWidth>0")
+        expect(page.locator('[data-view=images]')).to_be_visible()
         page.locator('[data-view=images]').click()
         page.wait_for_function("document.querySelector('#grid img.thumb')?.naturalWidth>0")
         page.locator('[data-view=all]').click()
@@ -18,4 +20,4 @@ with sync_playwright() as p:
     assert page.evaluate('window.thumbReads')==reads
     assert page.locator('#grid article').count()==1
     b.close()
-    print('PASS real IndexedDB thumbnail reads coalesced and reused across eight view navigations')
+    print('PASS real IndexedDB thumbnail reads coalesced and reused across twelve view navigations')

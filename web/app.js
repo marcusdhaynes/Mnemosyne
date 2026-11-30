@@ -48,7 +48,7 @@ async function thumbnail(f){let img;try{img=await createImageBitmap(f,{resizeWid
 async function reload(force=false){
  const revision=++reloadRevision,snapshot=await readCatalog(db,force?null:catalogToken);
  if(revision!==reloadRevision)return;
- diskBudget=await readBudget(db);if(diskBudget){try{await enforceBudget(db)}catch(e){console.warn('Thumbnail budget maintenance failed',e)}}
+ try{const budget=await readBudget(db);if(revision!==reloadRevision)return;diskBudget=budget;if(budget)await enforceBudget(db)}catch(e){console.warn('Thumbnail budget maintenance failed',e)}
  if(revision!==reloadRevision)return;
  thumbnailCache.clear();
  const {rows,changes,groups,undo,smart,events,people,token}=snapshot;
@@ -461,7 +461,25 @@ function fitGrid(){
   if(next!==pageCapacity){const first=pageIndex*pageCapacity;pageCapacity=next;pageIndex=onHome?0:Math.floor(first/next);render()}
  });
 }
-document.addEventListener('visibilitychange',()=>{if(document.hidden){previewQueue.setPaused(true);thumbnailCache.clear()}else{previewQueue.reset();thumbnailCache.clear();previewQueue.setPaused(false);render()}});
+// Cache maintenance is local to this origin; never send media or identifiers.
+let cacheDirty=false;
+let cacheChannel=null;
+try{if(typeof BroadcastChannel==='function')cacheChannel=new BroadcastChannel('mnemosyne-thumbnail-maintenance-v1')}catch{}
+function refreshChangedCache(){cacheDirty=false;thumbnailCache.clear();return reload().catch(e=>say('Cache refresh failed: '+e.message))}
+if(cacheChannel)cacheChannel.onmessage=e=>{if(e.data!=='cache-changed')return;cacheDirty=true;thumbnailCache.clear();if(!document.hidden)void refreshChangedCache()};
+function cacheMaintenanceChanged(){try{cacheChannel?.postMessage('cache-changed')}catch{}}
+document.addEventListener('visibilitychange',()=>{
+ if(document.hidden){previewQueue.setPaused(true);thumbnailCache.clear();return}
+ previewQueue.reset();thumbnailCache.clear();previewQueue.setPaused(false);
+ if(cacheDirty){void refreshChangedCache();return}
+ // Fallback for browsers without BroadcastChannel and suspended tabs.
+ const revision=reloadRevision;
+ void readBudget(db).then(budget=>{
+  if(document.hidden||revision!==reloadRevision)return;
+  if(cacheDirty||budget!==diskBudget)return refreshChangedCache();
+  render();
+ }).catch(()=>{if(!document.hidden&&revision===reloadRevision)render()});
+});
 window.addEventListener('resize',()=>{fitViewport();fitGrid()});
 window.visualViewport?.addEventListener('resize',()=>{fitViewport();fitGrid()});
 new ResizeObserver(fitGrid).observe($('grid'));
@@ -718,7 +736,7 @@ wireStorage(db,async(file,photo)=>{
  if(photo.kind==='video'||isVideo(file))return (await inspectVideo(file)).thumb;
  if(Number.isFinite(photo.width)&&Number.isFinite(photo.height)&&photo.width*photo.height>32000000)return null;
  return thumbnail(file);
-},()=>reload(true));
+},async()=>{cacheMaintenanceChanged();await reload(true)});
 
 wireAdvanced(db,{photos:()=>photos,albums:()=>albums,index:advancedIndex,recentSearches,apply:(filter,name,ids)=>{advancedFilter=filter;activeDocumentIds=ids;advancedMatch=compileFilter(filter,ids);advancedTitle=name||'Advanced search';libraryView.cache.clear();$('search').value='';switchView('advanced',false)}});
 
