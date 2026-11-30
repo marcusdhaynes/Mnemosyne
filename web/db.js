@@ -1,3 +1,4 @@
+import {collectRecognition,recognitionExists,restoreRecognition} from './recognition-backup.js';
 import {isVideo} from './media.js';
 import {ADVANCED_KEY,validatePresets} from './advanced-search.js';
 import {PEOPLE_KEY,validatePeopleGroups,peopleMutation} from './people-groups.js';
@@ -38,7 +39,7 @@ export async function addMembership(db,ids,album){const t=db.transaction(['photo
 export async function purge(db,id){const t=db.transaction(['photos','originals','thumbs','settings'],'readwrite'),p=done(t);try{const v=await req(t.objectStore('photos').get(id));if(v?.trashed){for(const s of ['photos','originals','thumbs'])t.objectStore(s).delete(id);t.objectStore('settings').delete('subject-vision-v1:'+id);t.objectStore('settings').delete('document-text-v1:'+id);t.objectStore('settings').delete('document-signature-v1:'+id);t.objectStore('settings').delete('face-regions-v1:'+id);t.objectStore('settings').delete('visual-content-v1:'+id);await markCatalog(t,[id])}await p;return !!v?.trashed}catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}}
 
 // One readonly transaction gives a consistent cross-store snapshot, including concurrent tabs.
-export async function backupSnapshot(db){
+export async function backupSnapshot(db,{includeRecognition=false}={}){
  const t=db.transaction(['photos','albums','originals','thumbs','settings'],'readonly'),p=done(t);
  try{
   const [photos,albums,originals,thumbs,originalKeys,thumbKeys,smart,events,people,advanced]=await Promise.all([
@@ -46,10 +47,11 @@ export async function backupSnapshot(db){
    req(t.objectStore('originals').getAll()),req(t.objectStore('thumbs').getAll()),
    req(t.objectStore('originals').getAllKeys()),req(t.objectStore('thumbs').getAllKeys()),req(t.objectStore('settings').get(SMART_KEY)),req(t.objectStore('settings').get(EVENT_KEY)),req(t.objectStore('settings').get(PEOPLE_KEY)),req(t.objectStore('settings').get(ADVANCED_KEY))
   ]);
+  const recognition=includeRecognition?await collectRecognition(t.objectStore('settings'),photos):undefined;
   await p;
   const originalsById=new Map(originalKeys.map((id,i)=>[id,originals[i]])),thumbsById=new Map(thumbKeys.map((id,i)=>[id,thumbs[i]])),ids=new Set(photos.map(p=>p.id));
   if(originalKeys.length!==photos.length||originalKeys.some(id=>!ids.has(id))||thumbKeys.some(id=>!ids.has(id)))throw Error('Catalog contains missing or orphaned media; backup aborted');
-  return {albums,...(advanced?.rows?.length?{advancedPresets:validatePresets(advanced.rows)}:{}),...(people?.rows?.length?{peopleGroups:validatePeopleGroups(people.rows)}:{}),...(events?.rows?.length?{events:validateEvents(events.rows)}:{}),...(smart?.rows?.length?{smartCollections:validateSmart(smart.rows)}:{}),items:photos.map(photo=>({photo,original:originalsById.get(photo.id),thumb:thumbsById.get(photo.id)||null}))};
+  return {albums,...(includeRecognition?{recognition}:{}),...(advanced?.rows?.length?{advancedPresets:validatePresets(advanced.rows)}:{}),...(people?.rows?.length?{peopleGroups:validatePeopleGroups(people.rows)}:{}),...(events?.rows?.length?{events:validateEvents(events.rows)}:{}),...(smart?.rows?.length?{smartCollections:validateSmart(smart.rows)}:{}),items:photos.map(photo=>({photo,original:originalsById.get(photo.id),thumb:thumbsById.get(photo.id)||null}))};
  }catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}
 }
 // Restore only into an empty catalog; check emptiness and write in one transaction.
@@ -58,7 +60,7 @@ export async function restoreEmptyLibrary(db,snapshot){
  try{
   const counts=await Promise.all(names.map(name=>req(t.objectStore(name).count())));
   const settings=t.objectStore('settings'),smart=await req(settings.get(SMART_KEY)),events=await req(settings.get(EVENT_KEY)),people=await req(settings.get(PEOPLE_KEY)),advanced=await req(settings.get(ADVANCED_KEY));
-  if(counts.some(Boolean)||smart?.rows?.length||events?.rows?.length||people?.rows?.length||advanced?.rows?.length)throw Error('Restore requires an empty library; existing data is unchanged');
+  if(counts.some(Boolean)||smart?.rows?.length||events?.rows?.length||people?.rows?.length||advanced?.rows?.length||await recognitionExists(settings))throw Error('Restore requires an empty library; existing data is unchanged');
   if(snapshot.advancedPresets?.length)settings.put({token:crypto.randomUUID(),rows:validatePresets(snapshot.advancedPresets)},ADVANCED_KEY);
   if(snapshot.peopleGroups?.length)settings.put({token:crypto.randomUUID(),rows:validatePeopleGroups(snapshot.peopleGroups)},PEOPLE_KEY);
   if(snapshot.events?.length)settings.put({token:crypto.randomUUID(),rows:validateEvents(snapshot.events)},EVENT_KEY);
@@ -68,6 +70,7 @@ export async function restoreEmptyLibrary(db,snapshot){
    t.objectStore('photos').add(photo);t.objectStore('originals').add(original,photo.id);
    if(thumb)t.objectStore('thumbs').add(thumb,photo.id);
   }
+  if(snapshot.recognition!==undefined)restoreRecognition(settings,snapshot.recognition,snapshot.items.map(i=>i.photo));
   await markCatalog(t,null);await p;
  }catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}
 }
