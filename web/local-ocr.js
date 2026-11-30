@@ -1,7 +1,8 @@
+import {writeSignature} from './document-signatures.js';
 import {eligibleContent} from './visual-content.js';
 import {verifyOriginal,integrityItem} from './library-integrity.js';
 import {JOURNAL_KEY} from './catalog-journal.js';
-import {TEXT_PREFIX,TEXT_VERSION,cleanText,documentKind,notifyTextChange} from './document-text.js';
+import {TEXT_PREFIX,TEXT_VERSION,cleanText,documentKind,notifyTextChange,searchable} from './document-text.js';
 export const OCR_RESET='document-text-reset-v1',OCR_BATCH=10,OCR_EDGE=2000;
 const req=r=>new Promise((ok,no)=>{r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
 const done=t=>new Promise((ok,no)=>{t.oncomplete=ok;t.onabort=()=>no(t.error||Error('Transaction aborted'));t.onerror=()=>no(t.error||Error('Transaction failed'))});
@@ -31,7 +32,7 @@ export async function commitOcr(db,{id,revision,reset,text,language='eng'}){
  try{const s=t.objectStore('settings'),[photo,journal,old,currentReset]=await Promise.all([req(t.objectStore('photos').get(id)),req(s.get(JOURNAL_KEY)),req(s.get(TEXT_PREFIX+id)),req(s.get(OCR_RESET))]);
  if(!revision||journal?.head!==revision||!eligibleContent(photo)||(currentReset??null)!==reset)throw Error('Library or text deletion changed; refresh');
  if(old!==undefined){await p;return false}
- s.add({version:TEXT_VERSION,token:crypto.randomUUID(),text:value,hidden:false,kind:documentKind(value),source:'ocr-'+language+'-v1',updated:Date.now()},TEXT_PREFIX+id);await p;notifyTextChange();return true
+ const record={version:TEXT_VERSION,token:crypto.randomUUID(),text:value,hidden:false,kind:documentKind(value),source:'ocr-'+language+'-v1',updated:Date.now()};s.add(record,TEXT_PREFIX+id);writeSignature(s,id,record,searchable);await p;notifyTextChange();return true
  }catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}
 }
 export async function recognizePhoto(db,photo,engine){
