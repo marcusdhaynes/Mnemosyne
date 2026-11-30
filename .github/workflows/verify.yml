@@ -41,6 +41,7 @@ jobs:
         with:
           node-version: '22.16.0'
       - run: node tools/stage-ocr.mjs
+      - run: node tools/stage-vision.mjs
       - run: npm test
       - run: node --test tests/published-build.test.js
       - run: node --test tests/walk.test.js
@@ -115,10 +116,17 @@ jobs:
           python tests/browser_document_signatures_test.py
           python tests/browser_document_relevance_test.py
           python tests/browser_context_search_test.py
+          python tests/browser_subject_vision_test.py
       - uses: actions/upload-artifact@v4
         with:
           name: tested-ocr-assets-${{ github.sha }}
           path: web/vendor/ocr-v1/
+          if-no-files-found: error
+          overwrite: true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tested-vision-assets-${{ github.sha }}
+          path: web/vendor/vision-v1/
           if-no-files-found: error
           overwrite: true
   native:
@@ -354,6 +362,10 @@ jobs:
         with:
           name: tested-ocr-assets-${{ github.sha }}
           path: web/vendor/ocr-v1/
+      - uses: actions/download-artifact@v4
+        with:
+          name: tested-vision-assets-${{ github.sha }}
+          path: web/vendor/vision-v1/
       - run: node tools/stamp-build.mjs
         env:
           BUILD_CHANNEL: beta
