@@ -111,6 +111,7 @@ jobs:
           python tests/browser_face_batch_test.py
           python tests/browser_document_text_test.py
           python tests/browser_local_ocr_test.py
+          python tests/browser_unified_search_test.py
       - uses: actions/upload-artifact@v4
         with:
           name: tested-ocr-assets-${{ github.sha }}
