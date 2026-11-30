@@ -10,6 +10,7 @@ import time
 import zipfile
 import sqlite3
 import xml.etree.ElementTree as ET
+import uuid
 
 PACKAGE = 'app.iris.iris'
 
@@ -81,10 +82,19 @@ def screenshot(adb, output, name):
 
 
 def capture_tree(adb, output, name):
-    command(*adb, 'shell', 'uiautomator', 'dump', '/sdcard/mnemosyne-smoke.xml', timeout=30)
-    xml = command(*adb, 'shell', 'cat', '/sdcard/mnemosyne-smoke.xml')
-    (output / (name + '.xml')).write_text(xml, encoding='utf-8')
-    return xml
+    # A unique dump path prevents a failed dump from reusing stale evidence.
+    def acquire(attempt):
+        path = '/sdcard/mnemosyne-smoke-' + uuid.uuid4().hex + '.xml'
+        result = command(*adb, 'shell', 'uiautomator', 'dump', path, timeout=35)
+        if 'ERROR:' in result or 'dumped to:' not in result:
+            raise RuntimeError('Accessibility dump unavailable: ' + result)
+        xml = command(*adb, 'shell', 'cat', path, timeout=15)
+        if ET.fromstring(xml).tag != 'hierarchy':
+            raise ValueError('Unexpected accessibility XML root')
+        command(*adb, 'shell', 'rm', '-f', path, timeout=10)
+        (output / (name + '.xml')).write_text(xml, encoding='utf-8')
+        return xml
+    return retry_transport(acquire, lambda: reconnect_transport(adb), attempts=3)
 
 
 def wait_label(adb, output, label, stage, seconds=45):
@@ -189,26 +199,42 @@ def retry_transport(operation, reconnect, attempts=4):
 
 def wait_root_transport(adb, seconds=90):
     deadline=time.monotonic()+seconds
+    stable=0
     while time.monotonic()<deadline:
         try:
             if (command(*adb,'get-state',timeout=5)=='device'
                 and command(*adb,'shell','id','-u',timeout=5)=='0'
                 and command(*adb,'shell','getprop','sys.boot_completed',timeout=5)=='1'):
-                return
+                stable+=1
+                if stable>=3: return
+            else: stable=0
         except (subprocess.CalledProcessError,subprocess.TimeoutExpired) as error:
+            stable=0
             if isinstance(error,subprocess.CalledProcessError) and not transient_adb_error(error):
                 raise
         time.sleep(1)
     raise subprocess.TimeoutExpired([*adb,'root transport readiness'],seconds)
 
 
+def reconnect_transport(adb, root_required=True):
+    try:
+        command(*adb,'reconnect',timeout=15)
+    except (subprocess.CalledProcessError,subprocess.TimeoutExpired) as error:
+        if not transient_adb_error(error): raise
+    command(*adb,'wait-for-device',timeout=90)
+    if root_required: wait_root_transport(adb)
+
+def establish_root(adb):
+    # Root once before any installation or UI action, never restart adbd mid-test.
+    if command(*adb,'shell','id','-u',timeout=15)!='0':
+        command(*adb,'root',timeout=30)
+    wait_root_transport(adb)
+
 def snapshot_catalog(adb, output, phase, expected):
     # Root is restricted to the disposable emulator after stopping the app.
     # Each retry takes a complete fresh snapshot, never mixes SQLite sidecars.
     root = '/data/user/0/' + PACKAGE + '/files/Iris/'
     def acquire(attempt):
-        if command(*adb,'shell','id','-u',timeout=10)!='0':
-            command(*adb,'root',timeout=30)
         wait_root_transport(adb)
         pid = subprocess.run([*adb, 'shell', 'pidof', PACKAGE], capture_output=True, text=True, timeout=30)
         if pid.returncode not in (0,1) or pid.stderr.strip():
@@ -226,17 +252,7 @@ def snapshot_catalog(adb, output, phase, expected):
                 raise RuntimeError('Catalog database not found')
         # Validate the complete snapshot once; integrity errors are never retried.
         return check_catalog((dest / 'catalog.db').resolve(), expected)
-    def reconnect():
-        # ADB reconnect is scoped to the selected disposable emulator.
-        try:
-            command(*adb,'reconnect',timeout=15)
-        except (subprocess.CalledProcessError,subprocess.TimeoutExpired) as error:
-            if not transient_adb_error(error): raise
-        command(*adb,'wait-for-device',timeout=90)
-        if command(*adb,'shell','id','-u',timeout=10)!='0':
-            command(*adb,'root',timeout=30)
-        wait_root_transport(adb)
-    return retry_transport(acquire,reconnect)
+    return retry_transport(acquire,lambda: reconnect_transport(adb))
 
 
 def run(qualified, output):
@@ -269,6 +285,8 @@ def run(qualified, output):
         report['checks'].append('package_identity_and_signature_verified')
         if command(*adb, 'shell', 'pm', 'list', 'packages', PACKAGE).splitlines().count('package:' + PACKAGE):
             raise RuntimeError('Emulator already contains Mnemosyne; refusing to modify existing installation')
+        retry_transport(lambda _: establish_root(adb),lambda: reconnect_transport(adb,root_required=False),attempts=3)
+        report['checks'].append('stable_root_transport_before_install')
         command(*adb, 'install', apk, timeout=180)
         report['checks'].append('fresh_install')
         component = PACKAGE + '/' + info['activity']

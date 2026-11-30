@@ -121,3 +121,34 @@ except subprocess.TimeoutExpired: pass
 else: raise AssertionError('Permanent transport failure incorrectly passed')
 assert seen==[('acquire',0),'reconnect','reconnect','reconnect']
 print('PASS reconnect timeout recovery and fail-closed bounded exhaustion')
+
+
+# Fresh accessibility dumps must not reuse a stale path and must validate XML.
+from unittest.mock import patch
+import android_smoke as smoke
+with tempfile.TemporaryDirectory() as tmp:
+    paths=[]
+    def fake_command(*args,**kwargs):
+        if 'dump' in args:
+            paths.append(args[-1])
+            return 'UI hierchary dumped to: '+args[-1]
+        if 'cat' in args: return xml
+        if 'rm' in args: return ''
+        raise AssertionError(args)
+    with patch.object(smoke,'command',side_effect=fake_command):
+        assert smoke.capture_tree(['adb','-s','emulator-5554'],Path(tmp),'fresh1')==xml
+        assert smoke.capture_tree(['adb','-s','emulator-5554'],Path(tmp),'fresh2')==xml
+    assert len(set(paths))==2
+    with patch.object(smoke,'command',return_value='ERROR: could not get idle state'):
+        try: smoke.capture_tree(['adb'],Path(tmp),'failed')
+        except RuntimeError: pass
+        else: raise AssertionError('Failed dump accepted')
+    assert not (Path(tmp)/'failed.xml').exists()
+# Root must be established once before the UI flow, never as part of evidence retry.
+with patch.object(smoke,'command',side_effect=['2000','restarting adbd as root']) as cmd, patch.object(smoke,'wait_root_transport') as ready:
+    smoke.establish_root(['adb','-s','emulator-5554'])
+    assert cmd.call_count==2 and ready.call_count==1
+with patch.object(smoke,'command',return_value='0') as cmd,patch.object(smoke,'wait_root_transport') as ready:
+    smoke.establish_root(['adb','-s','emulator-5554'])
+    assert cmd.call_count==1 and ready.call_count==1
+print('PASS fresh accessibility evidence, failed dump rejection and preflight root establishment')

@@ -1010,8 +1010,15 @@
       "title": "Catalog schema migration and rollback",
       "acceptance": "Upgrade from every supported schema and previous Mnemosyne export; no silent data loss.",
       "status": "implemented-unverified",
-      "evidence": [],
-      "remaining": "Round 101 passed 32 SQL migration fixture paths. Round 102 adds actual schema-1 browser module upgrade and compatible rollback plus SQL recovery; pre-replacement database import, actual installed native upgrades and downgrade scope still outstanding."
+      "evidence": [
+        {
+          "sha": "9e0e58d69d01782194078911926e0864e08dabef",
+          "run": 46347177192,
+          "url": "https://github.com/marcusdhaynes/Mnemosyne/actions/runs/46347177192",
+          "scope": "Actual historical pre-replacement browser DB recovery, digest deduplication, original preservation and nonempty destination refusal passed."
+        }
+      ],
+      "remaining": "Browser legacy migration and schema upgrade/rollback fixtures passed. Unsupported old edits/analysis not transferred; actual installed native upgrades, previous export coverage and no-silent-loss criteria remain outstanding."
     },
     {
       "id": "13.05",

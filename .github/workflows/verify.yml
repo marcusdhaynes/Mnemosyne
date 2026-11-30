@@ -75,6 +75,7 @@ jobs:
       - run: python tests/check_release_set.py
       - run: python tests/check_distribution.py
       - run: python tests/check_android_smoke.py
+      - run: python tests/check_android_build_retry.py
       - run: python tests/check_ios_smoke.py
       - run: pip install playwright && python -m playwright install --with-deps chromium
       - name: Prepare isolated historical browser fixtures
@@ -209,8 +210,19 @@ jobs:
           overwrite: true
       - if: matrix.target == 'ios'
         run: flutter build ios --release --no-codesign --dart-define=BUILD_SHA=$GITHUB_SHA --dart-define=BUILD_CHANNEL=beta
-      - if: matrix.target != 'ios'
+      - if: matrix.target != 'ios' && matrix.target != 'apk'
         run: flutter build ${{ matrix.target }} --release --dart-define=BUILD_SHA=$GITHUB_SHA --dart-define=BUILD_CHANNEL=beta
+      - name: Build exact Android candidate with bounded dependency retry
+        if: matrix.target == 'apk'
+        run: python tool/android_build_retry.py --commit "$GITHUB_SHA" --output android-build-results
+      - name: Preserve Android dependency build evidence
+        if: always() && matrix.target == 'apk'
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-build-logs-${{ github.sha }}
+          path: mobile/android-build-results/
+          if-no-files-found: ignore
+          overwrite: true
       - name: Android manifest diagnostics on failure
         if: failure() && matrix.target == 'apk'
         run: |
