@@ -1,3 +1,4 @@
+import {writeSignature,INDEX_PREFIX,rebuildSignatures} from './document-signatures.js';
 import {JOURNAL_KEY} from './catalog-journal.js';
 import {mediaMatches} from './media.js';
 const changes=typeof BroadcastChannel==='function'&&typeof window!=='undefined'?new BroadcastChannel('mnemosyne-document-changes-v1'):null;
@@ -33,8 +34,8 @@ export async function saveText(db,{id,revision,expected,text,hidden=false,remove
  const value=cleanText(text),t=db.transaction(['photos','settings'],'readwrite'),p=done(t);
  try{const s=t.objectStore('settings'),[photo,journal,old]=await Promise.all([req(t.objectStore('photos').get(id)),req(s.get(JOURNAL_KEY)),req(s.get(TEXT_PREFIX+id))]);
  if(!revision||journal?.head!==revision||!textEligible(photo)||(old?.token??null)!==expected)throw Error('Library or transcription changed; reopen image');
- if(remove){s.put(crypto.randomUUID(),'document-text-reset-v1');s.delete(TEXT_PREFIX+id);await p;notifyTextChange();return {token:null,text:'',hidden:false,kind:'empty'}}
- const next={version:TEXT_VERSION,token:crypto.randomUUID(),text:value,hidden,kind:documentKind(value),source:'manual',updated:Date.now()};s.put(next,TEXT_PREFIX+id);await p;notifyTextChange();return next;
+ if(remove){s.put(crypto.randomUUID(),'document-text-reset-v1');s.delete(TEXT_PREFIX+id);s.delete(INDEX_PREFIX+id);await p;notifyTextChange();return {token:null,text:'',hidden:false,kind:'empty'}}
+ const next={version:TEXT_VERSION,token:crypto.randomUUID(),text:value,hidden,kind:documentKind(value),source:'manual',updated:Date.now()};s.put(next,TEXT_PREFIX+id);writeSignature(s,id,next,searchable);await p;notifyTextChange();return next;
  }catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}
 }
 export async function findText(db,rows,{query='',kind='all',predicate=null,cancelled=()=>false}={}){
@@ -45,7 +46,7 @@ export async function findText(db,rows,{query='',kind='all',predicate=null,cance
  if(live.has(id)&&v?.version===TEXT_VERSION){try{if(v.hidden)hidden++;else if(v.text&&Object.hasOwn(counts,v.kind)){counts[v.kind]++;if(textMatches(v,query,kind)&&(!predicate||predicate(searchable(v.text))))ids.add(id)}}catch{invalid++}}
  c.continue()}});await p;return {ids,counts,hidden,invalid,cancelled:cancelled()}}catch(e){await p.catch(()=>{});throw e}
 }
-export async function eraseText(db){const t=db.transaction('settings','readwrite'),p=done(t);let count=0;t.objectStore('settings').put(crypto.randomUUID(),'document-text-reset-v1');try{await new Promise((ok,no)=>{const r=t.objectStore('settings').openCursor(IDBKeyRange.bound(TEXT_PREFIX,TEXT_PREFIX+'\uffff'));r.onerror=()=>no(r.error);r.onsuccess=()=>{const c=r.result;if(!c){ok();return}c.delete();count++;c.continue()}});await p;notifyTextChange();return count}catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}}
+export async function eraseText(db){const t=db.transaction('settings','readwrite'),p=done(t);let count=0;t.objectStore('settings').delete(INDEX_PREFIX+'checkpoint');t.objectStore('settings').put(crypto.randomUUID(),'document-text-reset-v1');try{await new Promise((ok,no)=>{const r=t.objectStore('settings').openCursor(IDBKeyRange.bound(TEXT_PREFIX,TEXT_PREFIX+'\uffff'));r.onerror=()=>no(r.error);r.onsuccess=()=>{const c=r.result;if(!c){ok();return}t.objectStore('settings').delete(INDEX_PREFIX+String(c.key).slice(TEXT_PREFIX.length));c.delete();count++;c.continue()}});await p;notifyTextChange();return count}catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}}
 export function wireDocumentText({db,getAnchor,getRows,getRevision,closeDetail,openPhoto,browse}){
  const $=id=>document.getElementById(id),editor=$('textEditor'),browser=$('textBrowser'),status=$('textEditorStatus'),searchStatus=$('textSearchStatus');let anchor=null,record=null,revision=null,busy=false,epoch=0;
  const controls=v=>{busy=v;for(const id of ['textSave','textRemove','textBack','textValue','textHidden'])$(id).disabled=v};
@@ -60,5 +61,6 @@ export function wireDocumentText({db,getAnchor,getRows,getRevision,closeDetail,o
  $('settingsText').onclick=()=>{$('settingsOverview').close();browser.showModal();search()};
  $('textSearch').onclick=()=>search(true);$('textPreview').onclick=()=>search();
  $('textErase').onclick=async()=>{if(!confirm('Erase all local transcriptions and hidden text records? Originals and personal tags remain.'))return;epoch++;try{const n=await eraseText(db);$('textQuery').value='';await search();searchStatus.textContent=n+' local transcriptions removed.'; }catch(e){searchStatus.textContent=e.message}};
+ $('textRebuildIndex').onclick=async()=>{const b=$('textRebuildIndex');b.disabled=true;try{const r=await rebuildSignatures(db,{normalize:searchable,reset:b.dataset.complete==='true'});b.dataset.complete=String(r.complete);$('textIndexStatus').textContent=r.complete?'Index pass complete.':'Indexed '+r.scanned+' records; continue to resume.';b.textContent=r.complete?'Rebuild text index':'Continue index maintenance'}catch(e){$('textIndexStatus').textContent=e.message}finally{b.disabled=false}};
  browser.addEventListener('close',()=>{epoch++;$('textSearch').disabled=false;$('textQuery').value=''});
 }
