@@ -1,3 +1,4 @@
+import {encryptBackup,decryptBackup,isEncryptedBackup} from './encrypted-backup.js';
 import {wireSubjects,SUBJECTS} from './subject-vision.js';
 import {wireOcr} from './local-ocr.js';
 import {wireDocumentText,textEligible} from './document-text.js';
@@ -460,30 +461,35 @@ fitViewport();
 
 $('settingsBackup').onclick=()=>{$('settingsOverview').close();$('backupStatus').textContent='';present('backupDialog')};
 function backupBusy(value){
- busy=value;for(const id of ['saveBackup','chooseBackup','closeBackup','backupRecognition'])$(id).disabled=value;
+ busy=value;for(const id of ['saveBackup','chooseBackup','closeBackup','backupRecognition','backupEncrypt','backupPassword','backupConfirm'])$(id).disabled=value;
 }
 $('backupDialog').addEventListener('cancel',e=>{if(busy)e.preventDefault()});
+$('backupDialog').addEventListener('close',()=>{$('backupPassword').value='';$('backupConfirm').value='';$('backupEncrypt').checked=false;$('backupRecognition').checked=false});
 $('saveBackup').onclick=async()=>{
  if(busy)return;backupBusy(true);
  try{
   $('backupStatus').textContent='Reading library…';
+  const encrypted=$('backupEncrypt').checked,password=$('backupPassword').value;
+  if(encrypted&&(password!==$('backupConfirm').value||[...password].length<12))throw Error('Enter matching passwords of at least 12 characters');
   const snapshot=await backupSnapshot(db,{includeRecognition:$('backupRecognition').checked});
-  const archive=await encodeBackup(snapshot,(n,total)=>{$('backupStatus').textContent='Verifying '+n+' / '+total});
-  const url=URL.createObjectURL(archive),a=document.createElement('a');a.href=url;a.download='mnemosyne-'+new Date().toISOString().slice(0,10)+'.mnbweb';a.click();setTimeout(()=>URL.revokeObjectURL(url),60000);
+  const plain=await encodeBackup(snapshot,(n,total)=>{$('backupStatus').textContent='Verifying '+n+' / '+total});
+  const archive=encrypted?await encryptBackup(plain,password,(n,total)=>{$('backupStatus').textContent='Encrypting '+n+' / '+total}):plain;
+  const url=URL.createObjectURL(archive),a=document.createElement('a');a.href=url;a.download='mnemosyne-'+new Date().toISOString().slice(0,10)+(encrypted?'.mnbenc':'.mnbweb');a.click();setTimeout(()=>URL.revokeObjectURL(url),60000);
   $('backupStatus').textContent='Verified backup download started.';
- }catch(e){$('backupStatus').textContent='Backup failed: '+e.message}finally{backupBusy(false)}
+ }catch(e){$('backupStatus').textContent='Backup failed: '+e.message}finally{$('backupPassword').value='';$('backupConfirm').value='';backupBusy(false)}
 };
 $('chooseBackup').onclick=()=>{if(!busy){$('backupFile').value='';$('backupFile').click()}};
 $('backupFile').onchange=async()=>{
  const file=$('backupFile').files[0];if(!file||busy)return;backupBusy(true);
  try{
   $('backupStatus').textContent='Checking archive…';
-  const snapshot=await decodeBackup(file,(n,total)=>{$('backupStatus').textContent='Verifying '+n+' / '+total});
+  const archive=await isEncryptedBackup(file)?await decryptBackup(file,$('backupPassword').value,(n,total)=>{$('backupStatus').textContent='Authenticating '+n+' / '+total}):file;
+  const snapshot=await decodeBackup(archive,(n,total)=>{$('backupStatus').textContent='Verifying '+n+' / '+total});
   if(snapshot.recognition!==undefined&&!confirm('Restore private recognition records, including hidden transcriptions and face-region names, from this archive?')){ $('backupStatus').textContent='Restore cancelled; library unchanged.';return; }
   await restoreEmptyLibrary(db,snapshot);
   selected.clear();view='all';home=true;pageIndex=0;$('search').value='';await reload();
   $('backupStatus').textContent='Restored '+snapshot.items.length+' originals and '+snapshot.albums.length+' albums.';
- }catch(e){$('backupStatus').textContent='Restore failed: '+e.message}finally{backupBusy(false);$('backupFile').value=''}
+ }catch(e){$('backupStatus').textContent='Restore failed: '+e.message}finally{$('backupPassword').value='';$('backupConfirm').value='';backupBusy(false);$('backupFile').value=''}
 };
 
 
