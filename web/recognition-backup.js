@@ -40,9 +40,9 @@ export function validateRecognition(rows,photos){
  });
 }
 export async function collectRecognition(store,photos){
- const rows=[];
+ const rows=[];let bytes=0;const media=new Map(photos.map(p=>[p.id,p]));
  for(const [kind,prefix] of Object.entries(RECOGNITION_PREFIXES)){
-  await new Promise((resolve,reject)=>{const r=store.openCursor(IDBKeyRange.bound(prefix,prefix+'\uffff'));r.onerror=()=>reject(r.error);r.onsuccess=()=>{const c=r.result;if(!c){resolve();return}try{if(rows.length>=MAX_RECORDS)fail();const id=String(c.key).slice(prefix.length);rows.push({id,kind,record:c.value});c.continue()}catch(e){reject(e)}}});
+  await new Promise((resolve,reject)=>{const r=store.openCursor(IDBKeyRange.bound(prefix,prefix+'\uffff'));r.onerror=()=>reject(r.error);r.onsuccess=()=>{const c=r.result;if(!c){resolve();return}try{if(rows.length>=MAX_RECORDS)fail();const id=String(c.key).slice(prefix.length);if(!hex(id)||!media.has(id)||media.get(id).kind==='video')fail();const row={id,kind,record:cleanRecognition(kind,c.value)};bytes+=new TextEncoder().encode(JSON.stringify(row)).byteLength;if(bytes>MAX_JSON_BYTES)fail();rows.push(row);c.continue()}catch(e){reject(e)}}});
  }
  return validateRecognition(rows,photos);
 }
