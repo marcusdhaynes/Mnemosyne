@@ -443,16 +443,24 @@ const inspector=$('inspector'),shell=document.querySelector('.app-shell'),storag
 $('openInspector').onclick=()=>present('inspectorDialog');
 function fitViewport(){
  const viewport=window.visualViewport;
- // Pinch zoom is an accessibility magnifier, not a layout-density control.
- const height=Math.floor(viewport&&Math.abs(viewport.scale-1)<.01?viewport.height:innerHeight);
- const width=document.documentElement.clientWidth||innerWidth;
- const compact=width<560;
- const density=Math.max(.76,Math.min(1.4,width/1440,height/900));
- document.documentElement.style.setProperty('--visible-height',height+'px');
- document.documentElement.style.setProperty('--unit',density.toFixed(4)+'px');
- document.body.classList.toggle('compact-screen',compact);
- if(compact&&inspector.parentNode!==$('inspectorHost')){$('inspectorHost').append(inspector);$('compactStorage').append($('storage'))}
- if(!compact&&inspector.parentNode!==shell){$('inspectorDialog').close();shell.append(inspector);storageParent.insertBefore($('storage'),storageParent.querySelector('.storage-track'))}
+ // Native pinch magnification is left intact; fit the CSS layout viewport.
+ const height=Math.max(1,Math.floor(viewport&&Math.abs(viewport.scale-1)<.01?viewport.height:innerHeight));
+ const width=Math.max(1,document.documentElement.clientWidth||innerWidth);
+ const portrait=width/height<1.12;
+ const minimumWidth=portrait?570:820,minimumHeight=portrait?850:500;
+ const scale=Math.min(1,width/minimumWidth,height/minimumHeight);
+ const logicalWidth=width/scale,logicalHeight=height/scale;
+ const density=Math.max(.76,Math.min(1.4,logicalWidth/1440,logicalHeight/900));
+ const root=document.documentElement;
+ root.style.setProperty('--visible-height',height+'px');
+ root.style.setProperty('--unit',density.toFixed(4)+'px');
+ root.style.setProperty('--workspace-scale',String(scale));
+ root.style.setProperty('--workspace-width',logicalWidth+'px');
+ root.style.setProperty('--workspace-height',logicalHeight+'px');
+ document.body.classList.remove('compact-screen');
+ document.body.classList.toggle('portrait-workspace',portrait);
+ document.body.classList.add('fit-workspace');
+ if(inspector.parentNode!==shell){$('inspectorDialog').close();shell.append(inspector);storageParent.insertBefore($('storage'),storageParent.querySelector('.storage-track'))}
  for(const list of document.querySelectorAll('dialog[open] .dialog-list, #detail[open] #membership'))paginateList(list);
  renderNav();
 }

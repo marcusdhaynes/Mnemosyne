@@ -701,3 +701,100 @@ body .sidebar #albums:not(:empty){display:flex;flex-direction:column;flex-shrink
  body .library .quick{min-height:20px}
  body .library .dashboard-header h1{font-size:14px}
 }
+
+/* Single-screen workspace. The logical canvas is fitted uniformly to the
+   available CSS viewport; portrait reflows the inspector below the library,
+   never into a drawer. No dashboard panel uses a scroll container. */
+body.fit-workspace .app-shell{
+ display:grid;position:relative;zoom:var(--workspace-scale,1);
+ width:var(--workspace-width,100vw);height:var(--workspace-height,100dvh);
+ max-width:none;max-height:none;min-height:0;margin:0;border:0;border-radius:0;
+ grid-template-columns:var(--nav-width) minmax(0,1fr) var(--inspector-width);
+ grid-template-rows:minmax(0,1fr);gap:0;overflow:hidden;
+}
+body.fit-workspace .app-shell>.sidebar{
+ grid-column:1;grid-row:1;overflow:hidden;padding:2px;gap:2px;
+}
+body.fit-workspace .sidebar #views{overflow:hidden;flex:0 0 auto}
+body.fit-workspace .sidebar #albums{overflow:hidden;flex:0 0 auto}
+body.fit-workspace .sidebar .brand{display:flex}
+body.fit-workspace .sidebar .brand img{display:block}
+body.fit-workspace .app-shell>.library{
+ grid-column:2;grid-row:1;display:flex;flex-direction:column;min-width:0;min-height:0;
+ padding:4px;gap:3px;overflow:hidden;
+}
+body.fit-workspace .app-shell>.inspector{
+ grid-column:3;grid-row:1;margin:2px;padding:3px;gap:3px;
+ min-height:0;min-width:0;overflow:hidden;
+}
+body.fit-workspace .inspector .highlight-card{display:block}
+body.fit-workspace .inspector .highlight-image{max-height:76px;min-height:36px}
+body.fit-workspace .inspector h2{font-size:12px;line-height:1.15;margin:1px 0}
+body.fit-workspace .inspector .action-list{gap:2px}
+body.fit-workspace .inspector .action-list button,body.fit-workspace .inspector .source-row{
+ min-height:21px;padding:2px 3px;gap:3px;font-size:10px;line-height:1.12;
+}
+body.fit-workspace .inspector .source-row small{font-size:10px;white-space:normal;overflow-wrap:anywhere}
+body.fit-workspace .inspector .storage{margin-top:3px;gap:2px;padding-top:3px}
+body.fit-workspace .inspector .storage-track{height:4px}
+body.fit-workspace .library .dashboard-header{min-height:20px;gap:3px}
+body.fit-workspace .library .dashboard-header h1{font-size:clamp(15px,calc(20 * var(--unit)),28px)}
+body.fit-workspace .library .workflow-pill{font-size:10px;min-height:20px;padding:1px 3px;gap:2px}
+body.fit-workspace .library .workflow-pill span:last-child{display:inline}
+body.fit-workspace .library .search-bar{padding:1px 3px;gap:3px;min-height:0}
+body.fit-workspace .library .search-bar input{min-height:20px;padding:1px 2px;font-size:11px}
+body.fit-workspace .library #advancedOpen{min-height:20px;padding:1px 3px}
+body.fit-workspace .library .search-bar kbd{display:block;font-size:9px;padding:1px 2px}
+body.fit-workspace .library #mediaFilters{display:flex;gap:2px;flex-wrap:wrap}
+body.fit-workspace .library #mediaFilters button{min-height:20px;font-size:10px;padding:1px 3px}
+body.fit-workspace .library .quick-actions{display:flex;gap:3px;flex-wrap:wrap}
+body.fit-workspace .library .quick{flex:0 0 auto;min-height:23px;padding:2px 4px;gap:3px;flex-direction:row;align-items:center}
+body.fit-workspace .library .quick-icon{width:15px;height:15px}
+body.fit-workspace .library .quick strong{font-size:11px;white-space:nowrap}
+body.fit-workspace .library .section-heading{gap:3px}
+body.fit-workspace .library .section-heading h2{font-size:13px}
+body.fit-workspace .library #empty{padding:3px;gap:3px;justify-content:flex-start}
+body.fit-workspace .library #empty p{display:block;font-size:10px;line-height:1.15}
+body.fit-workspace .library #empty img{width:17px;height:17px}
+body.fit-workspace .library #empty button{min-height:20px;padding:1px 3px}
+body.fit-workspace .library #dashboardExtras:not([hidden]){
+ display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:auto auto;
+ flex:0 0 auto;min-height:0;max-height:none;overflow:hidden;gap:3px;align-items:stretch;
+}
+body.fit-workspace .library #dashboardExtras .glass-card{min-height:0;overflow:hidden;padding:3px;gap:2px}
+body.fit-workspace .library #peopleCards{display:flex;min-height:0;max-height:none;gap:3px}
+body.fit-workspace .library #peopleCards .person-face{max-width:29px}
+body.fit-workspace .library #albumCards{display:grid;gap:2px}
+body.fit-workspace .library #albumCards .album-cover{height:25px}
+body.fit-workspace .library #smartCards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px}
+body.fit-workspace .library #smartCards .smart-card{min-height:28px;padding:2px;gap:1px}
+body.fit-workspace .library .duplicate-summary strong,body.fit-workspace .library .duplicate-summary span{display:block}
+body.fit-workspace .library .viewport-footer{min-height:18px;gap:3px;flex-wrap:nowrap}
+body.fit-workspace .library #openInspector,body.fit-workspace .library #compactStorage{display:none}
+body.fit-workspace .library #grid{min-height:0;overflow:hidden}
+body.fit-workspace .library:has(#empty[hidden]) #grid{min-height:28px}
+body.fit-workspace .library:has(#empty:not([hidden])) #grid{flex:0 0 0;min-height:0}
+body.fit-workspace .library:has(#empty:not([hidden])) .viewport-footer{margin-top:auto}
+body.fit-workspace.portrait-workspace .app-shell{
+ grid-template-columns:var(--nav-width) minmax(0,1fr);
+ grid-template-rows:minmax(0,1fr) 224px;
+}
+body.fit-workspace.portrait-workspace .app-shell>.sidebar{grid-row:1/3}
+body.fit-workspace.portrait-workspace .app-shell>.library{grid-column:2;grid-row:1}
+body.fit-workspace.portrait-workspace .app-shell>.inspector{
+ grid-column:2;grid-row:2;display:grid;
+ grid-template-columns:minmax(0,.85fr) minmax(0,1fr) minmax(0,1.15fr);
+ grid-template-rows:16px minmax(0,1fr) repeat(3,auto);
+ align-content:stretch;align-items:start;gap:3px;
+}
+body.fit-workspace.portrait-workspace .inspector .highlight-card{grid-column:1;grid-row:1/4}
+body.fit-workspace.portrait-workspace .inspector>h2:nth-child(2){grid-column:2;grid-row:1}
+body.fit-workspace.portrait-workspace .inspector .action-list{grid-column:2;grid-row:2/5}
+body.fit-workspace.portrait-workspace .inspector>h2:nth-child(4){grid-column:3;grid-row:1}
+body.fit-workspace.portrait-workspace .inspector>.source-row:nth-child(5){grid-column:3;grid-row:2}
+body.fit-workspace.portrait-workspace .inspector>.source-row:nth-child(6){grid-column:3;grid-row:3}
+body.fit-workspace.portrait-workspace .inspector>.source-row:nth-child(7){grid-column:3;grid-row:4}
+body.fit-workspace.portrait-workspace .inspector>.storage{grid-column:1/-1;grid-row:5;margin:0;gap:2px}
+body.fit-workspace.portrait-workspace .inspector .highlight-image{max-height:60px}
+body.fit-workspace.portrait-workspace .inspector .action-list button{white-space:normal}
+body.fit-workspace.portrait-workspace .inspector .source-row{width:100%}
