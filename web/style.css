@@ -425,3 +425,67 @@ fieldset{margin:3px 0;padding:3px 5px}
 @media(max-width:650px) and (max-height:500px) and (pointer:fine){
  .compact-screen .sidebar #views button{min-height:23px}
 }
+
+/* Content-fit workspace: compact controls at the actual zoomed window size.
+   No full-width dashboard action cards on pointer-driven desktop. */
+@media(pointer:fine) and (min-width:651px){
+ :root{
+  --nav-width:clamp(82px,calc(85 * var(--unit)),119px);
+  --control:clamp(20px,calc(21 * var(--unit)),29px);
+  --space:2px;
+ }
+ .sidebar,.compact-screen .sidebar{padding:2px;gap:2px}
+ .sidebar .brand{display:flex;justify-content:center;padding:1px 0 2px;gap:2px}
+ .sidebar .brand img{display:none}
+ .sidebar .brand strong{font-size:clamp(10px,calc(11 * var(--unit)),14px);letter-spacing:-.3px}
+ .sidebar #views{gap:1px}
+ .sidebar #views button,.compact-screen .sidebar #views button{
+  min-height:var(--control);padding:1px 2px;gap:2px;font-size:clamp(11px,calc(11.5 * var(--unit)),15px);line-height:1.1;
+ }
+ .sidebar #views .nav-icon{width:12px;flex:0 0 12px}
+ .sidebar #views .nav-icon svg{width:12px;height:12px}
+ .sidebar #views button:nth-child(5),.sidebar #views button:nth-child(9){margin:0;padding-top:1px;border-top-color:transparent}
+ .compact-screen .sidebar #views button:focus-visible{outline-offset:-1px}
+ .library,.compact-screen .library{padding:3px;gap:3px}
+ .dashboard-header{min-height:22px}
+ .workflow-pill{min-height:20px;padding:1px 4px;border-radius:6px}
+ .workflow-pill span:first-child{font-size:12px}
+ .search-bar{min-height:0;padding:1px 3px;gap:3px;border-radius:6px}
+ .search-bar input,.search-bar select,#advancedOpen{min-height:var(--control);padding:1px 3px}
+ .quick-actions{display:flex;flex-wrap:wrap;gap:3px;align-items:center;justify-content:flex-start}
+ .quick{flex:0 0 auto;max-width:none;min-height:23px;padding:2px 4px;gap:3px;border-radius:5px}
+ .quick-icon{width:15px;height:15px;background:none;box-shadow:none}
+ .quick-icon svg{width:14px;height:14px}
+ .quick strong{font-size:var(--body-type);line-height:1.1}
+ .quick small{display:none}
+ #mediaFilters button,#selection button,#pager button,.text-button{min-height:var(--control);padding:1px 3px}
+ .section-heading h2{font-size:clamp(12px,calc(14 * var(--unit)),19px)}
+ .section-heading small{line-height:1.1}
+ #empty{justify-content:flex-start;text-align:left;padding:3px 5px;gap:4px;border-radius:6px}
+ #empty img{width:17px;height:17px}#empty h2{font-size:12px}#empty p{font-size:var(--small-type);margin:0}
+ #empty button{min-height:var(--control);padding:1px 4px}
+ .compact-screen .dashboard-extras{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-start;gap:3px}
+ .compact-screen .dashboard-extras[hidden]{display:none!important}
+ .compact-screen .dashboard-extras .glass-card{flex:0 0 auto;display:flex;flex-direction:row;align-items:center;gap:3px;padding:2px 4px;min-height:24px;border-radius:5px}
+ .compact-screen .dashboard-extras .section-heading{flex-direction:row;align-items:center;gap:3px;margin:0}
+ .compact-screen .dashboard-extras .section-heading h2{font-size:11px;white-space:nowrap}
+ .compact-screen .dashboard-extras .text-button,.compact-screen .duplicate-summary button{min-height:20px;padding:1px 3px;font-size:10px}
+ .compact-screen .duplicate-summary{margin:0;gap:0}
+ .compact-screen .viewport-footer{min-height:20px;gap:3px}
+ .compact-screen .viewport-footer #openInspector{min-height:20px;padding:1px 4px}
+ /* When no media are present, keep all tools adjacent rather than pinning
+    four large empty collection panels to the bottom of the screen. */
+ .dashboard-home .library:has(#empty:not([hidden])) #grid{flex:0 0 0;min-height:0}
+ .dashboard-home .library:has(#empty:not([hidden])) .viewport-footer{margin-top:auto}
+}
+@media(pointer:fine) and (min-width:651px) and (max-height:500px){
+ .compact-screen .sidebar .brand{display:none}
+ .compact-screen .dashboard-extras{display:flex}
+ .compact-screen .dashboard-extras[hidden]{display:none!important}
+}
+@media(pointer:fine) and (min-width:651px) and (max-height:390px){
+ .compact-screen .sidebar #views{display:grid;grid-template-columns:1fr}
+ .compact-screen .sidebar #views button{flex-direction:row;white-space:nowrap;min-height:20px}
+ .compact-screen .sidebar #views .nav-icon{display:block}
+ .quick-actions{display:flex}
+}
