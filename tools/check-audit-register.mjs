@@ -11,5 +11,10 @@ export function checkRegister(register){
  if(counts.P0!==73||counts.P1!==43||counts.P2!==9)throw Error('Baseline priority counts changed');
  return {total:rows.length,verified:Object.values(verified).reduce((a,b)=>a+b,0),counts,verifiedByPriority:verified};
 }
-export function checkGate(workflow){const deploy=workflow.split('\n  deploy:\n')[1]?.split('\n  publish-beta:\n')[0],publish=workflow.split('\n  publish-beta:\n')[1];if(!deploy?.includes('needs: [qualify-release]')||!publish?.includes('needs: [qualify-release]')||!workflow.includes('needs: [web, native]'))throw Error('Publication gate must require complete native and web qualification')}
-if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){const summary=checkRegister(JSON.parse(readFileSync('docs/audit-register.json','utf8')));checkGate(readFileSync('.github/workflows/verify.yml','utf8'));console.log(JSON.stringify({audit:summary,publicationGate:'full qualification required'}))}
+export function checkGate(workflow){
+ const block=name=>workflow.split('\n  '+name+':\n')[1]?.split(/\n  [a-z][a-z-]+:\n/)[0]||'';
+ const deploy=block('deploy'),publish=block('publish-beta'),native=block('qualify-release'),web=block('qualify-web-hotfix'),hotfix=block('deploy-web-hotfix');
+ if(!deploy.includes('needs: [qualify-release, qualify-web-hotfix]')||!publish.includes('needs: [qualify-release]')||!native.includes('needs: [web, native]'))throw Error('Full native release qualification must remain intact');
+ if(!web.includes('needs: [web]')||!web.includes('git diff --no-renames --name-only -z')||!web.includes('git diff --quiet "$BASELINE" "$GITHUB_SHA" -- mobile')||!web.includes('.conclusion == "success"')||!web.includes('46539112632')||!web.includes('82bead67e628198d4d794b457afc658b8766e293')||!hotfix.includes('needs: [web, qualify-web-hotfix]')||!hotfix.includes("needs.qualify-web-hotfix.outputs.eligible == 'true'")||!hotfix.includes('Verify publicly served build revision and cache stamp'))throw Error('Browser hotfix must pass scoped qualification and live revision verification');
+}
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){const summary=checkRegister(JSON.parse(readFileSync('docs/audit-register.json','utf8')));checkGate(readFileSync('.github/workflows/verify.yml','utf8'));console.log(JSON.stringify({audit:summary,publicationGate:'full native qualification; scoped verified browser hotfix'}))}

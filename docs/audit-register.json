@@ -40,7 +40,7 @@
       "acceptance": "Failed check cannot promote any release; deployed version matches SHA.",
       "status": "implemented-unverified",
       "evidence": [],
-      "remaining": "Round 101 makes Pages depend on full qualification. Prove failed checks block production and verify served SHA."
+      "remaining": "Full native package qualification remains mandatory. Round 118 introduces a scoped browser-only hotfix gate against previously fully qualified R113 native baseline, exact changed-path allowlist and current web checks, with served SHA verification. Original all-platform acceptance criterion remains unverified; web hotfix gate is an intentional policy change."
     },
     {
       "id": "01.04",

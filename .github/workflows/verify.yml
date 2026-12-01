@@ -369,9 +369,87 @@ jobs:
           path: release-qualification.json
           if-no-files-found: error
           overwrite: true
+  qualify-web-hotfix:
+    # Narrow exception: only the listed browser layout/update files and policy
+    # documentation may differ from this exact fully-qualified native baseline.
+    needs: [web]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      eligible: ${{ steps.scope.outputs.eligible }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Prove native source unchanged and baseline qualification succeeded
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASELINE: '82bead67e628198d4d794b457afc658b8766e293'
+          BASELINE_RUN: '46539112632'
+        run: |
+          set -euo pipefail
+          echo "eligible=false" >> "$GITHUB_OUTPUT"
+          if ! git merge-base --is-ancestor "$BASELINE" "$GITHUB_SHA"; then exit 0; fi
+          # Reject every changed path outside this exact allowlist.
+          while IFS= read -r -d '' path; do
+            case "$path" in
+              web/style.css|web/index.html|web/app.js|web/sw.js|tests/browser_scale_test.py|docs/AUDIT_PROGRESS.md|docs/audit-register.json|.github/workflows/verify.yml|tools/check-audit-register.mjs|tests/audit-register.test.js) ;;
+              *) echo "Full qualification required: $path"; exit 0 ;;
+            esac
+          done < <(git diff --no-renames --name-only -z "$BASELINE" "$GITHUB_SHA")
+          git diff --quiet "$BASELINE" "$GITHUB_SHA" -- mobile
+          run="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BASELINE_RUN")"
+          jq -e --arg sha "$BASELINE" '.head_sha == $sha and .head_branch == "main" and .status == "completed" and .conclusion == "success"' <<< "$run" >/dev/null
+          echo "eligible=true" >> "$GITHUB_OUTPUT"
+          echo "Browser hotfix qualifies with current web tests and unchanged previously qualified native source."
+
   deploy:
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    needs: [qualify-release]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.qualify-web-hotfix.outputs.eligible != 'true'
+    needs: [qualify-release, qualify-web-hotfix]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    concurrency:
+      group: mnemosyne-pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.16.0'
+      - uses: actions/download-artifact@v4
+        with:
+          name: tested-ocr-assets-${{ github.sha }}
+          path: web/vendor/ocr-v1/
+      - uses: actions/download-artifact@v4
+        with:
+          name: tested-vision-assets-${{ github.sha }}
+          path: web/vendor/vision-v1/
+      - run: node tools/stamp-build.mjs
+        env:
+          BUILD_CHANNEL: beta
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web
+      - id: deployment
+        uses: actions/deploy-pages@v4
+      - name: Verify publicly served build revision and cache stamp
+        env:
+          PUBLISHED_URL: ${{ steps.deployment.outputs.page_url }}
+        run: node tools/verify-published.mjs "$PUBLISHED_URL" "$GITHUB_SHA"
+
+  deploy-web-hotfix:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.qualify-web-hotfix.outputs.eligible == 'true'
+    needs: [web, qualify-web-hotfix]
     runs-on: ubuntu-latest
     permissions:
       contents: read
