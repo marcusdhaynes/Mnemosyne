@@ -493,7 +493,7 @@ fieldset{margin:3px 0;padding:3px 5px}
    or move the inspector into its dialog, but NEVER rotate primary navigation. */
 :root{
  --nav-width:clamp(90px,calc(90 * var(--unit)),126px);
- --rail-row:clamp(21px,calc(22 * var(--unit)),31px);
+ --rail-row:clamp(21px,calc(21 * var(--unit)),29px);
  --rail-label:clamp(11px,calc(11.5 * var(--unit)),15px);
  --rail-icon:clamp(12px,calc(13 * var(--unit)),18px);
 }
@@ -576,4 +576,22 @@ body .sidebar #albums button{width:100%;white-space:nowrap;text-overflow:ellipsi
  :root{--rail-row:21px}
  body .sidebar #albums,body .sidebar .side-head,body .sidebar #moreAlbums,body .sidebar #buildInfo{display:none}
  body .sidebar .brand{padding:1px 0 2px}
+}
+
+/* Final rail sizing cannot exceed the desktop row budget; preserve readable
+   labels and brand. On tiny CSS viewports reserve usable media space. */
+body .sidebar #views{grid-template-columns:minmax(0,1fr);grid-template-rows:none;grid-auto-flow:row;grid-auto-rows:minmax(var(--rail-row),auto)}
+body .sidebar .brand{flex-shrink:0;min-height:17px}
+body .sidebar .brand strong{overflow-wrap:normal;word-break:normal}
+body .sidebar #views button{flex-wrap:nowrap;max-width:100%}
+body .sidebar #views button .nav-icon{align-self:center}
+#updateShell{min-height:22px;padding:1px 4px;font-size:11px;flex-shrink:0}
+@media(max-width:650px){
+ .compact-screen .library #mediaFilters{gap:2px}
+ .compact-screen .library #mediaFilters button{min-height:21px;padding:1px 3px}
+ .compact-screen .library #selection button,.compact-screen .library #pager button{min-height:21px;padding:1px 3px}
+ .compact-screen .library .section-heading small{display:none}
+ .compact-screen .library .workflow-pill{flex-shrink:0}
+ .compact-screen .library .viewport-footer #status{min-width:0;flex-basis:50px}
+ .compact-screen .library .dashboard-extras .glass-card{min-height:0}
 }

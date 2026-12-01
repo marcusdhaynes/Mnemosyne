@@ -14,11 +14,13 @@ with sync_playwright() as p:
         page.reload();page.get_by_text('Local library ready.').wait_for()
         for w,h in [(2560,1440),(1920,1080),(1440,900),(1152,720),(960,600),(957,508),(766,406),(720,450),(651,391),(650,390),(649,389),(640,340),(480,320),(390,844),(360,640),(320,480)]:
             page.set_viewport_size({'width':w,'height':h})
+            page.wait_for_function("([w,h])=>innerWidth===w&&innerHeight===h",arg=[w,h])
             page.locator('[data-view=all]').click()
             # Navigation is a left rail at EVERY breakpoint. Actual text geometry,
             # not mere DOM visibility: no wrapped letters, clipped word or top row.
             layout=page.evaluate("""()=>{const rail=document.querySelector('.sidebar').getBoundingClientRect(),main=document.querySelector('.library').getBoundingClientRect(),brand=document.querySelector('.brand').getBoundingClientRect(),logo=document.querySelector('.brand img'),name=document.querySelector('.brand strong'),bounds=e=>e.getBoundingClientRect(),visible=e=>{const r=bounds(e),s=getComputedStyle(e);return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden'},rows=[...document.querySelectorAll('#views button')];return {side:rail.right<=main.left+1&&Math.abs(rail.top-main.top)<=1,brand:visible(logo)&&logo.complete&&logo.naturalWidth>0&&visible(name)&&bounds(name).right<=rail.right+1&&brand.top>=rail.top&&brand.bottom<=bounds(rows[0]).top+1,rows:rows.every((b,i)=>{const r=bounds(b),icon=b.querySelector('.nav-icon'),text=[...b.childNodes].find(n=>n.nodeType===3&&n.textContent.trim());if(!text)return false;const range=document.createRange();range.selectNodeContents(text);const t=range.getBoundingClientRect();return visible(b)&&visible(icon)&&range.getClientRects().length===1&&t.left>=r.left-1&&t.right<=r.right+1&&t.top>=r.top-1&&t.bottom<=r.bottom+1&&r.left>=rail.left&&r.right<=rail.right&&r.bottom<=rail.bottom+1&&(i===0||r.top>=bounds(rows[i-1]).bottom-1)}),count:rows.length}}""")
             assert layout=={'side':True,'brand':True,'rows':True,'count':9},(w,h,dpr,layout)
+            assert page.locator('#views').evaluate("e=>getComputedStyle(e).gridTemplateColumns.split(' ').length===1"),(w,h,dpr)
             if w>=1000 and h>=620:
                 # Explicit compactness budgets at desktop reference size.
                 m=page.evaluate("""()=>{const r=s=>document.querySelector(s).getBoundingClientRect();return {nav:r('.sidebar').width,right:r('.inspector').width,main:r('.library').width,shell:r('.app-shell').width,row:r('#views button').height,quick:r('.quick').height}}""")
