@@ -446,8 +446,8 @@ function fitViewport(){
  // Pinch zoom is an accessibility magnifier, not a layout-density control.
  const height=Math.floor(viewport&&Math.abs(viewport.scale-1)<.01?viewport.height:innerHeight);
  const width=document.documentElement.clientWidth||innerWidth;
- const compact=width<1000||height<620;
- const density=compact?Math.max(.78,Math.min(1.04,height/740,width<650?width/400:width/900)):Math.max(.76,Math.min(1.4,width/1440,height/900));
+ const compact=width<560;
+ const density=Math.max(.76,Math.min(1.4,width/1440,height/900));
  document.documentElement.style.setProperty('--visible-height',height+'px');
  document.documentElement.style.setProperty('--unit',density.toFixed(4)+'px');
  document.body.classList.toggle('compact-screen',compact);

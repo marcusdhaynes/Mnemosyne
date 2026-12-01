@@ -595,3 +595,109 @@ body .sidebar #views button .nav-icon{align-self:center}
  .compact-screen .library .viewport-footer #status{min-width:0;flex-basis:50px}
  .compact-screen .library .dashboard-extras .glass-card{min-height:0}
 }
+
+/* Content continuity across zoom: density may vary; dashboard content may not.
+   Dock inspector at every usable desktop/tablet width, including short windows.
+   On genuinely narrow phones the exact same inspector remains accessible in
+   its drawer. Scroll only the individual panel when its minimum content
+   cannot fit; do not clip controls or hide collections at height breakpoints. */
+body:not(.compact-screen) .app-shell{
+ grid-template-columns:var(--nav-width) minmax(0,1fr) var(--inspector-width);
+}
+body .app-shell>.inspector{
+ display:flex;flex-direction:column;overflow:auto;overscroll-behavior:contain;
+ scrollbar-width:thin;min-height:0;min-width:0;gap:3px;
+ padding:3px;margin:2px 2px 2px 0;
+}
+body .app-shell>.inspector>*{flex-shrink:0}
+body .app-shell>.inspector .highlight-card{display:block}
+body .app-shell>.inspector .highlight-image{max-height:clamp(40px,10vh,100px)}
+body .app-shell>.inspector .storage{margin-top:3px}
+body .library #mediaFilters{
+ display:flex;flex-wrap:wrap;gap:2px;overflow:visible;
+}
+body .library #mediaFilters button{min-height:20px;padding:1px 3px;max-width:100%;white-space:normal}
+body .library .quick-actions{display:flex;flex-wrap:wrap;justify-content:flex-start;gap:3px}
+body .library .quick{flex:0 0 auto;max-width:100%;min-height:23px}
+body .library #selection button:not([hidden]){display:inline-flex}
+body .library #dashboardExtras:not([hidden]){
+ display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:auto auto;
+ align-content:start;align-items:start;gap:3px;
+ flex:0 1 auto;min-height:38px;max-height:37%;
+ overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;
+}
+body .library #dashboardExtras .glass-card{
+ display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;
+ min-width:0;min-height:0;padding:3px;gap:2px;
+ border:1px solid #d5b9ff25;border-radius:5px;background:linear-gradient(135deg,#ffffff13,#ffffff07);
+}
+body .library #dashboardExtras .section-heading{
+ flex-direction:row;align-items:center;justify-content:space-between;gap:2px;margin:0;
+}
+body .library #dashboardExtras .section-heading>div{min-width:0}
+body .library #dashboardExtras .section-heading h2{
+ font-size:clamp(11px,calc(13 * var(--unit)),17px);line-height:1.12;text-align:left;white-space:normal;overflow-wrap:normal;
+}
+body .library #dashboardExtras .section-heading small{display:none}
+body .library #dashboardExtras .text-button,body .library #dashboardExtras .duplicate-summary button{
+ min-height:20px;padding:1px 3px;white-space:nowrap;flex-shrink:0;font-size:10px;
+}
+body .library #peopleCards{display:flex;flex-wrap:nowrap;gap:3px;max-height:none;min-height:0}
+body .library #peopleCards .person-card{width:20%;min-width:0;padding:1px}
+body .library #peopleCards .person-face{max-width:clamp(22px,calc(35 * var(--unit)),48px)}
+body .library #albumCards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:2px}
+body .library #albumCards .album-card{min-height:0;max-height:none;gap:1px}
+body .library #albumCards .album-cover{height:clamp(19px,calc(30 * var(--unit)),42px)}
+body .library #albumCards .album-card strong,body .library #albumCards .album-card small{font-size:10px}
+body .library #albumCards .empty-album{min-height:24px;padding:2px}
+body .library #smartCards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px}
+body .library #smartCards .smart-card{min-height:28px;padding:2px;gap:1px;overflow:visible}
+body .library #smartCards .smart-card strong{font-size:10px;line-height:1.1;overflow-wrap:normal}
+body .library #smartCards .smart-icon{font-size:12px}
+body .library #smartCards .smart-card small{font-size:10px;line-height:1}
+body .library .duplicate-summary{display:flex;align-items:center;justify-content:flex-start;flex-wrap:wrap;gap:3px}
+body .library .duplicate-summary strong,body .library .duplicate-summary span{display:block}
+body .library .duplicate-summary strong{font-size:14px}
+body .library .duplicate-summary span{font-size:10px;flex:1;min-width:50px}
+body .library:has(#empty[hidden]) #grid{min-height:28px}
+body .library:has(#empty:not([hidden])) #grid{flex:0 0 0;min-height:0}
+body .library:has(#empty:not([hidden])) .viewport-footer{margin-top:auto}
+body .library .viewport-footer{min-width:0}
+body .sidebar #moreAlbums:not([hidden]){display:block;flex-shrink:0}
+body .sidebar #albums:not(:empty){display:flex;flex-direction:column;flex-shrink:1;min-height:0;overflow:auto}
+@media(max-height:460px){
+ body .library #dashboardExtras:not([hidden]){max-height:28%}
+ body .library #empty{padding:2px 3px;gap:3px}
+ body .library #empty p{display:none}
+ body .library #selection button{min-height:20px;padding:1px 3px}
+ body .library .section-heading small{display:none}
+ body .app-shell>.inspector .highlight-image{max-height:48px}
+}
+@media(max-width:850px){
+ body .library #smartCards{grid-template-columns:repeat(2,minmax(0,1fr))}
+ body .library .quick strong{font-size:11px}
+}
+@media(max-width:559px){
+ body .library #dashboardExtras:not([hidden]){grid-template-columns:minmax(0,1fr);max-height:35%}
+ body .library #smartCards{grid-template-columns:repeat(4,minmax(0,1fr))}
+ body .library .quick{min-height:21px;padding:1px 2px;gap:2px}
+ body .library .quick strong{font-size:10px}
+ body .library .quick-icon{width:12px;height:12px}
+ body .library .quick-icon svg{width:12px;height:12px}
+ body .library #mediaFilters button{font-size:10px;min-height:19px;padding:1px 2px}
+ body .library .search-bar kbd{display:none}
+ body .library #empty h2{font-size:11px}
+ body .library .viewport-footer{flex-wrap:wrap}
+ body .library .viewport-footer #openInspector{display:block;min-height:22px}
+ #inspectorDialog .inspector{overflow:visible}
+}
+@media(max-width:400px){
+ body .library #smartCards{grid-template-columns:repeat(2,minmax(0,1fr))}
+ body .library #dashboardExtras:not([hidden]){max-height:28%}
+}
+@media(max-height:360px){
+ body .library #dashboardExtras:not([hidden]){max-height:22%;min-height:32px}
+ body .library #selection{gap:1px}
+ body .library .quick{min-height:20px}
+ body .library .dashboard-header h1{font-size:14px}
+}
