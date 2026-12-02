@@ -10,6 +10,26 @@ with sync_playwright() as p:
         errors=[]
         page.on('pageerror',lambda e:errors.append(str(e)))
         page.goto(URL);page.get_by_text('Local library ready.').wait_for()
+        # Protected folder rejection, picker cancellation and explicit snapshot fallback.
+        page.evaluate("""()=>{window.originalPicker=window.showDirectoryPicker;window.folderInputClicks=0;window.originalFolderClick=document.getElementById('folder').click;document.getElementById('folder').click=()=>window.folderInputClicks++;window.showDirectoryPicker=async()=>{throw new DOMException('Protected folder','SecurityError')}}""")
+        page.locator('#import').click()
+        page.locator('#chooseFolder').click()
+        expect(page.locator('#folderNotice')).to_contain_text('Protected system folders')
+        expect(page.locator('#importDialog')).to_be_visible()
+        assert page.evaluate('window.folderInputClicks')==0
+        page.evaluate("""()=>{window.showDirectoryPicker=async()=>{throw new DOMException('No selection','AbortError')}}""")
+        page.locator('#chooseFolder').click()
+        expect(page.locator('#folderNotice')).to_contain_text('No folder was connected')
+        assert page.evaluate('window.folderInputClicks')==0
+        page.evaluate('window.showDirectoryPicker=undefined')
+        page.locator('#chooseFolder').click()
+        expect(page.locator('#folderNotice')).to_contain_text('not supported')
+        page.locator('#chooseFolderCopy').click()
+        assert page.evaluate('window.folderInputClicks')==1
+        expect(page.locator('#importDialog')).to_be_visible()
+        page.evaluate("""()=>{window.showDirectoryPicker=window.originalPicker;document.getElementById('folder').click=window.originalFolderClick}""")
+        page.locator('#importDialog [data-close]').click()
+        print('PASS protected-folder error, cancellation, unsupported API and explicit one-time import selection')
         def dashboard(w,h):
             page.set_viewport_size({'width':w,'height':h})
             page.locator('[data-view=all]').click()
