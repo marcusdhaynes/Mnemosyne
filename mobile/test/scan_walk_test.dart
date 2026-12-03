@@ -24,6 +24,21 @@ void main(){
       expect(items.single.error,isNotNull);
     }finally{await root.delete(recursive:true);}
   });
+  test('device image scan excludes video, managed data and private directories while preserving nested paths',()async{
+    final root=await Directory.systemTemp.createTemp();
+    try{
+      final nested=await Directory(p.join(root.path,'Pictures','Travel')).create(recursive:true);
+      final private=await Directory(p.join(root.path,'AppData')).create();
+      final excluded=await Directory(p.join(root.path,'internal')).create();
+      await File(p.join(nested.path,'camera.CR3')).writeAsString('raw');
+      await File(p.join(nested.path,'design.PSD')).writeAsString('psd');
+      await File(p.join(nested.path,'clip.MOV')).writeAsString('video');
+      await File(p.join(private.path,'cache.png')).writeAsString('private');
+      await File(p.join(excluded.path,'original.jpg')).writeAsString('managed');
+      final items=await walkPhotos(root,excludedRoot:excluded.path,cancelled:()=>false,imagesOnly:true,skipDirectory:(dir)=>p.basename(dir)=='AppData').toList();
+      expect(items.map((x)=>p.relative(x.path,from:root.path)).toSet(),{p.join('Pictures','Travel','camera.CR3'),p.join('Pictures','Travel','design.PSD')});
+    }finally{await root.delete(recursive:true);}
+  });
   test('cancelled walk does not enumerate files',()async{
     final root=await Directory.systemTemp.createTemp();
     try{
