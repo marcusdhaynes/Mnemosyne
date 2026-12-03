@@ -66,5 +66,21 @@ export function createBusinessDrive({getAccessToken, expectedOwner, rootId, appr
     }
     return {deviceFolderId:device,sessionFolderId:session,customerFolders:ids};
   }
-  return {verify,ensureBackupPath};
+  // Call from a trusted backend after authenticating the customer, checking current consent,
+  // reserving capacity and taking a durable per-device/session lock. Never expose tokens or
+  // arbitrary Drive folder IDs to the client. Keep the input path relative to the selected source.
+  async function ensureOriginalParent(context, relativeFolders = []) {
+    if (!Array.isArray(relativeFolders) || relativeFolders.length > 64) throw new Error('Invalid relative path');
+    const labels = relativeFolders.map(segment);
+    const path = await ensureBackupPath({...context,customerFolders:[]});
+    let parent = path.sessionFolderId;
+    const sessionKey = hash('session',context.accountId,context.deviceId,context.sessionId);
+    const chain = [];
+    for (const label of labels) {
+      chain.push(label);
+      parent = await ensure(parent,label,hash('relative-folder',sessionKey,...chain));
+    }
+    return parent;
+  }
+  return {verify,ensureBackupPath,ensureOriginalParent};
 }
