@@ -21,7 +21,7 @@ import 'package:image/image.dart' as im;
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart' as ffi;
-bool isPhoto(String name) => RegExp(r'\.(jpe?g|png|gif|webp|heic|heif|avif|bmp|tiff?|dng|cr2|cr3|nef|arw|raf|orf|rw2)$', caseSensitive:false).hasMatch(name);
+bool isPhoto(String name) => RegExp(r'\.(jpe?g|png|gif|webp|heic|heif|avif|bmp|tiff?|dng|cr2|cr3|nef|arw|raf|orf|rw2|jxl|j2k|jp2|jpf|jpx|psd|psb|exr|hdr|ico|cur|svg|svgz|eps|tga|pcx|pnm|pbm|pgm|ppm|pam|wbmp|dds|ktx|ktx2|qoi|jfif|jpe|sr2|srf|nrw|pef|rwl|3fr|iiq|mos|mef|mrw|x3f|erf|kdc|dcr|raw)$', caseSensitive:false).hasMatch(name);
 Future<String> digestFile(File f) async => (await sha256.bind(f.openRead()).first).toString();
 String? choosePrimary(List<String> members,String? requested) => members.contains(requested) ? requested : (members.isEmpty?null:members.first);
 // Conservative limits: unsupported or oversized photos remain indexed, with
