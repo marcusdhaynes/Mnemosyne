@@ -601,9 +601,20 @@ window.addEventListener('resize',()=>{fitViewport();fitGrid()});
 window.visualViewport?.addEventListener('resize',()=>{fitViewport();fitGrid()});
 new ResizeObserver(fitGrid).observe($('grid'));
 fitViewport();
+// Check for a newer shell independently of catalog initialization. Never
+// reload automatically while an import or unsaved dialog may be active.
+if('serviceWorker'in navigator){
+ const sw=navigator.serviceWorker;let previousController=sw.controller,updatePending=false;
+ const reveal=()=>{updatePending=true;$('updateShell').hidden=false};
+ sw.addEventListener('controllerchange',()=>{if(previousController&&sw.controller!==previousController)reveal();previousController=sw.controller});
+ $('updateShell').onclick=()=>{if(updatePending&&confirm('Reload to use the updated application? Saved library items remain on this device. Finish active imports or unsaved edits first.'))location.reload()};
+ sw.register('./sw.js',{updateViaCache:'none'}).then(reg=>{
+  reg.update().catch(()=>{});
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)reg.update().catch(()=>{})});
+ }).catch(console.warn);
+}
 
-
-$('settingsBackup').onclick=()=>{$('settingsOverview').close();$('backupStatus').textContent='';present('backupDialog')};
+$('settingsBackup'.onclick=()=>{$('settingsOverview').close();$('backupStatus').textContent='';present('backupDialog')};
 let legacyPlan=null;
 function backupBusy(value){
  busy=value;for(const id of ['saveBackup','chooseBackup','closeBackup','backupRecognition','backupEncrypt','backupPassword','backupConfirm','legacyPreview','legacyMigrate'])$(id).disabled=value;
@@ -831,16 +842,7 @@ $('savePeopleGroup').onclick=()=>{if(!$('peopleGroupName').value.trim()){$('peop
 $('deletePeopleGroup').onclick=()=>{if(peopleEditing&&confirm('Delete this group? Original media and person tags will remain.'))writePeopleGroup({type:'delete',id:peopleEditing})};
 
 document.getElementById('buildInfo').textContent='v0.3.2 · '+(await import('./build-info.js')).build.commit.slice(0,12)+' · schema '+db.version+' · '+(await import('./build-info.js')).build.channel;
-folderHandle=await get(db,'settings','folder').catch(()=>null);importSession=await get(db,'settings',IMPORT_KEY);updateImportStatus();visualJob=await get(db,'settings',VISUAL_JOB_KEY);await reload();visualScanStatus();say('Local library ready.');navigator.storage?.persist?.().catch(()=>{});if('serviceWorker'in navigator){
- const sw=navigator.serviceWorker;let previousController=sw.controller,updatePending=false;
- const reveal=()=>{updatePending=true;$('updateShell').hidden=false};
- sw.addEventListener('controllerchange',()=>{if(previousController&&sw.controller!==previousController)reveal();previousController=sw.controller});
- $('updateShell').onclick=()=>{if(updatePending&&confirm('Reload to use the updated application? Saved library items remain on this device. Finish active imports or unsaved edits first.'))location.reload()};
- sw.register('./sw.js',{updateViaCache:'none'}).then(reg=>{
-  reg.update().catch(()=>{});
-  document.addEventListener('visibilitychange',()=>{if(!document.hidden)reg.update().catch(()=>{})});
- }).catch(console.warn);
-}
+folderHandle=await get(db,'settings','folder').catch(()=>null);importSession=await get(db,'settings',IMPORT_KEY);updateImportStatus();visualJob=await get(db,'settings',VISUAL_JOB_KEY);await reload();visualScanStatus();say('Local library ready.');navigator.storage?.persist?.().catch(()=>{});
 wireIntegrity(db);
 
 wireRecovery(db,()=>reload(true));

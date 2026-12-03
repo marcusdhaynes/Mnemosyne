@@ -4,6 +4,19 @@ SIZES=[(2560,1440),(1920,1080),(1440,900),(1001,508),(1000,508),(957,508),(820,4
 CHECK="""()=>{const ids=['heading','search','advancedOpen','headerSettings','import','createAlbumQuick','smartQuick','mediaFilters','mediaHeading','viewAll','peopleCards','albumCards','smartCards','duplicateCount','peopleQuick','albumQuick','smartViewAll','duplicatesQuick','highlightImage','highlightTitle','highlightMeta','inspectPhoto','inspectSlideshow','inspectShare','inspectFavorite','sourceQuick','cloudQuick','storage','quotaInfo','status'];const elements=ids.map(id=>document.getElementById(id)).concat([...document.querySelectorAll('.brand img,.brand strong,#views button,#mediaFilters button,#smartCards button,#peopleCards button,#albumCards button,.inspector-group h2,.inspector .source-row,.storage-track')]);const errors=[];for(const e of elements){const r=e.getBoundingClientRect(),s=getComputedStyle(e);if(s.display==='none'||s.visibility==='hidden'||r.width<=0||r.height<=0||r.left< -1||r.right>innerWidth+1)errors.push((e.id||e.className||e.textContent)+' bounds '+JSON.stringify([r.x,r.y,r.width,r.height]));for(let a=e.parentElement;a&&a!==document.body;a=a.parentElement){const q=a.getBoundingClientRect(),style=getComputedStyle(a);if(/hidden|clip/.test(style.overflowX+' '+style.overflowY)&&(r.left<q.left-1||r.right>q.right+1||r.top<q.top-1||r.bottom>q.bottom+1)){errors.push((e.id||e.className)+' clipped by '+(a.id||a.className));break}}}const shell=document.querySelector('.app-shell');if(getComputedStyle(shell).zoom!=='1'||getComputedStyle(shell).transform!=='none')errors.push('zoom compensated');return errors}"""
 with sync_playwright() as p:
     browser=p.chromium.launch()
+    # Verify the responsive layout BEFORE app.js executes. A slow library
+    # initialization must not swap an old fixed-size shell onto the page.
+    startup=browser.new_context(viewport={'width':957,'height':508},service_workers='block')
+    startup_page=startup.new_page()
+    startup_page.route('**/app.js',lambda route:route.abort())
+    startup_page.goto(URL)
+    for width,height,columns in [(1440,900,3),(957,508,2),(288,180,2),(180,120,1)]:
+        startup_page.set_viewport_size({'width':width,'height':height})
+        assert startup_page.locator('body').evaluate("e=>e.classList.contains('responsive-workspace')")
+        assert startup_page.locator('.app-shell').evaluate("e=>getComputedStyle(e).gridTemplateColumns.split(' ').length")==columns
+        assert startup_page.locator('.app-shell').evaluate("e=>getComputedStyle(e).zoom==='1'&&getComputedStyle(e).transform==='none'")
+    startup.close()
+    print('PASS adaptive layout active before app initialization at four viewport widths')
     # Simulate the trusted native message stream in a separate disposable library.
     native=browser.new_context(viewport={'width':1440,'height':900})
     native.add_init_script("""(()=>{window.__minternetMnemosyne=true;window.open=url=>{window.nativeToken=new URL(url).searchParams.get('token');return null}})()""")
