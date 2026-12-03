@@ -561,13 +561,52 @@ class _LibraryState extends State<Library> with WidgetsBindingObserver{
  }
  Future<void> importDevicePhotos()async{
    if(!ready||busy||libraryLocked.value)return;
-   if(mobile){await scanLibrary(prompt:true,imagesOnly:true);return;}
+   if(Platform.isAndroid||Platform.isIOS){await scanLibrary(prompt:true,imagesOnly:true);return;}
+   // Desktop: start one cancellable scan across the current profile and fixed local
+   // data drives. Never elevate privileges, scan other user profiles, or traverse links.
    final env=Platform.environment;
    final home=Platform.isWindows?env['USERPROFILE']:env['HOME'];
    if(home==null||home.trim().isEmpty||!p.isAbsolute(home)||!await Directory(home).exists()){
      message('Device photo folder unavailable. Select a folder in import options.');return;
    }
-   await importDirectory(home,imagesOnly:true);
+   await runScan((count)async{
+     final fixed=await fixedWindowsPhotoRoots();
+     final roots=<String>[home,...fixed];
+     final normalizedHome=p.normalize(p.absolute(home)).toLowerCase();
+     for(final root in roots){
+       if(cancel||!mounted||libraryLocked.value)break;
+       final rootKey=p.normalize(p.absolute(root)).toLowerCase();
+       final profile=rootKey==normalizedHome;
+       final mode=referenceFolders?'reference':'copy';
+       final job=await cat.beginScan(root,mode);
+       final before=scanErrors;
+       await cat.startScan(job,root);
+       try{
+         await for(final entry in walkPhotos(Directory(root),excludedRoot:cat.root.path,cancelled:()=>cancel||libraryLocked.value,imagesOnly:true,skipDirectory:(dir){
+           final key=p.normalize(p.absolute(dir)).toLowerCase();
+           if(key==rootKey)return false;
+           final name=p.basename(dir).toLowerCase();
+           if(name.startsWith('.')||name=='appdata'||name=='node_modules')return true;
+           if(Platform.isMacOS&&profile&&p.dirname(dir)==home&&name=='library')return true;
+           if(Platform.isWindows&&!profile){
+             if(key==normalizedHome||key.startsWith(normalizedHome+p.separator))return true;
+             if(p.dirname(key)==rootKey&&const {'windows','users','documents and settings','program files','program files (x86)','programdata','system volume information',r'$recycle.bin','recovery','perflogs'}.contains(name))return true;
+           }
+           return false;
+         })){
+           if(cancel||libraryLocked.value)break;
+           if(entry.error!=null){scanErrors++;await cat.recordScanError(job);continue;}
+           final file=entry.file!;
+           try{
+             final stat=await file.stat(),modified=stat.modified.millisecondsSinceEpoch;
+             final fresh=await (referenceFolders?cat.reference:cat.ingest)(file,name:p.basename(file.path),source:'file:'+file.path,modified:modified,date:modified);
+             await cat.recordScanEntry(job,file.path,stat,fresh);count(fresh);
+           }catch(_){scanErrors++;await cat.recordScanError(job);}
+         }
+         await cat.setScanState(job,cancel||libraryLocked.value?'paused':scanErrors>before?'errors':'finished');
+       }catch(e){await cat.setScanState(job,'interrupted');scanErrors++;debugPrint('Device scan interrupted: ${e.runtimeType}');}
+     }
+   });
  }
  Future<void> scanFolder()async{try{final folder=await FilePicker.getDirectoryPath();if(folder==null)return;await importDirectory(folder);}catch(e){message('Folder access unavailable: $e');}}
  Future<void> importDirectory(String folder,{int? resumeJob,String? previousMode,String? expectedVolume,bool requireTrust=true,bool imagesOnly=false})async{
