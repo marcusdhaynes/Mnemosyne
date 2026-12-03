@@ -222,7 +222,7 @@ dialog>button{margin:calc(3 * var(--unit))}.detail-actions,.settings-tools,.sett
  .dashboard-home #mediaFilters{display:none}
  .compact-screen .dashboard-extras{display:none}
  .section-heading small{display:none}
- #selection:has(#bulkAlbum[hidden]) #selectPage,#selection:has(#bulkAlbum[hidden]) #selectMatches{display:none}
+
  .search-bar kbd{display:none}
 }
 @media(max-width:360px){.quick{flex-direction:column;justify-content:center;text-align:center}.quick small{display:none}.search-bar kbd{display:none}.compact-screen .dashboard-extras{grid-template-columns:repeat(2,minmax(0,1fr))}}
@@ -749,7 +749,10 @@ body.responsive-workspace .library .section-heading{margin:0;gap:3px;flex-wrap:w
 body.responsive-workspace .library .section-heading h2{font-size:13px;white-space:normal;overflow-wrap:anywhere}
 body.responsive-workspace .library .section-heading button{white-space:normal}
 body.responsive-workspace .library #selection{display:flex;flex-wrap:wrap;gap:2px}
-body.responsive-workspace.dashboard-home .library #selection:has(#bulkAlbum[hidden]){display:none}
+/* Selection visibility is controlled by selection() and the hidden attribute,
+   never by a dashboard or screen-size rule. */
+body.responsive-workspace .library #selection[hidden]{display:none!important}
+body.responsive-workspace .library #selection:not([hidden]) #selectPage,body.responsive-workspace .library #selection:not([hidden]) #selectMatches{display:inline-flex}
 body.responsive-workspace .library #empty{flex-wrap:wrap;justify-content:flex-start;text-align:left;padding:3px;gap:3px}
 body.responsive-workspace .library #empty p{display:block;flex:1 1 100px;min-width:0;font-size:10px;overflow-wrap:anywhere}
 body.responsive-workspace .library #empty h2{font-size:12px;overflow-wrap:anywhere}

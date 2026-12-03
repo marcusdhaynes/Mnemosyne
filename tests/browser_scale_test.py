@@ -78,6 +78,10 @@ with sync_playwright() as p:
         page.reload();page.get_by_text('Local library ready.').wait_for()
         for w,h in SIZES:
             dashboard(w,h)
+            # Populated dashboard must expose bulk controls, including the
+            # initial unselected state and persistent Undo without a selection.
+            expect(page.locator('#selectMatches')).to_be_visible()
+            expect(page.locator('#selectPage')).to_be_visible()
             page.locator('#viewAll').click()
             page.wait_for_function("""()=>{const g=document.querySelector('#grid'),r=g.getBoundingClientRect();return r.height>0&&g.children.length>0&&[...g.children].every(t=>{const b=t.getBoundingClientRect();return b.width>0&&b.height>0&&b.bottom<=r.bottom+1&&b.right<=r.right+1})}""")
             page.locator('#navSettings').click()
