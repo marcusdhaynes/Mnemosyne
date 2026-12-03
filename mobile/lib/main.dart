@@ -562,6 +562,7 @@ class _LibraryState extends State<Library> with WidgetsBindingObserver{
  Future<void> importDevicePhotos()async{
    if(!ready||busy||libraryLocked.value)return;
    if(Platform.isAndroid||Platform.isIOS){await scanLibrary(prompt:true,imagesOnly:true);return;}
+   if(Platform.isMacOS){await scanLibrary(prompt:true,imagesOnly:true);if(cancel||!mounted||libraryLocked.value)return;}
    // Desktop: start one cancellable scan across the current profile and fixed local
    // data drives. Never elevate privileges, scan other user profiles, or traverse links.
    final env=Platform.environment;
@@ -570,10 +571,10 @@ class _LibraryState extends State<Library> with WidgetsBindingObserver{
      message('Device photo folder unavailable. Select a folder in import options.');return;
    }
    await runScan((count)async{
-     final fixed=await fixedWindowsPhotoRoots();
-     final roots=<String>[home,...fixed];
+     final fixed=fixedWindowsPhotoRoots();
+     Stream<String> roots()async*{yield home;yield* Stream.fromIterable(await fixed);}
      final normalizedHome=p.normalize(p.absolute(home)).toLowerCase();
-     for(final root in roots){
+     await for(final root in roots()){
        if(cancel||!mounted||libraryLocked.value)break;
        final rootKey=p.normalize(p.absolute(root)).toLowerCase();
        final profile=rootKey==normalizedHome;
