@@ -607,7 +607,7 @@ if('serviceWorker'in navigator){
  }).catch(console.warn);
 }
 
-$('settingsBackup'.onclick=()=>{$('settingsOverview').close();$('backupStatus').textContent='';present('backupDialog')};
+$('settingsBackup').onclick=()=>{$('settingsOverview').close();$('backupStatus').textContent='';present('backupDialog')};
 let legacyPlan=null;
 function backupBusy(value){
  busy=value;for(const id of ['saveBackup','chooseBackup','closeBackup','backupRecognition','backupEncrypt','backupPassword','backupConfirm','legacyPreview','legacyMigrate'])$(id).disabled=value;

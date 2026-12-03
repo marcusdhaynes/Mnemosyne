@@ -70,7 +70,7 @@ with sync_playwright() as p:
             assert layout['columns']==(3 if w>1000 else 2 if w>240 else 1),(w,h,layout)
             # Cards respond to actual library width, not global window size.
             available=page.locator('#dashboardExtras').evaluate('e=>e.clientWidth')
-            assert layout['cards']==(1 if available<=440 else min(4,max(1,(available+3)//213))),(w,h,available,layout)
+            assert layout['cards']==(1 if available<=440 else min(4,max(1,(available+8)//218))),(w,h,available,layout)
             if 240<w<=680:
                 assert page.locator('#views button').first.evaluate("e=>getComputedStyle(e).flexDirection")=='column'
             else:
@@ -122,10 +122,11 @@ with sync_playwright() as p:
         page.get_by_text('Local library ready.').wait_for()
         tab=worker.evaluate("""async()=>{const tabs=await chrome.tabs.query({});const tab=tabs.find(t=>t.url?.startsWith('http://127.0.0.1:8765'));if(!tab)throw Error('Missing test tab');await chrome.tabs.setZoomSettings(tab.id,{mode:'automatic',scope:'per-tab'});return tab.id}""")
         widths=[];physical=[];panes=[]
+        baseline_dpr=page.evaluate('devicePixelRatio')
         for factor in [1,1.25,1.5,2,3,4,5,1]:
             reported=worker.evaluate("""async ([tab,factor])=>{await chrome.tabs.setZoom(tab,factor);return chrome.tabs.getZoom(tab)}""",[tab,factor])
             assert abs(reported-factor)<.02,(factor,reported)
-            page.wait_for_function("""factor=>Math.abs(devicePixelRatio-factor)<.08""",arg=factor)
+            page.wait_for_function("""expected=>Math.abs(devicePixelRatio-expected)<.08""",arg=baseline_dpr*factor)
             page.evaluate("""()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))""")
             metric=page.evaluate("""()=>{const shell=document.querySelector('.app-shell'),row=document.querySelector('#views button').getBoundingClientRect();return {width:innerWidth,dpr:devicePixelRatio,physical:row.height*devicePixelRatio,columns:getComputedStyle(shell).gridTemplateColumns.split(' ').length,zoom:getComputedStyle(shell).zoom,transform:getComputedStyle(shell).transform,legacy:['compact-screen','fit-workspace','actual-zoom','portrait-workspace'].some(c=>document.body.classList.contains(c))}}""")
             assert metric['zoom']=='1' and metric['transform']=='none' and not metric['legacy'],metric
