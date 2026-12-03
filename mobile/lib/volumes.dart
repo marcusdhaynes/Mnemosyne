@@ -74,3 +74,14 @@ Future<Map<String,MountedVolume>> discoverVolumes() async {
 }
 
 Future<Set<String>> mountedVolumes() async=>(await discoverVolumes()).keys.toSet();
+
+/// Enumerate fixed local Windows disks, never mapped network drives or removable media.
+/// Discovery failure falls back to the current user's profile in the caller.
+Future<List<String>> fixedWindowsPhotoRoots() async {
+  if(!Platform.isWindows)return [];
+  try{
+    final r=await Process.run('powershell.exe',['-NoProfile','-NonInteractive','-Command',r'Get-CimInstance Win32_LogicalDisk -Filter "DriveType=3" | Select-Object -ExpandProperty DeviceID']).timeout(const Duration(seconds:8));
+    if(r.exitCode!=0)return [];
+    return r.stdout.toString().split(RegExp(r'\r?\n')).map((s)=>s.trim()).where((s)=>RegExp(r'^[A-Za-z]:$').hasMatch(s)).map((s)=>s+r'\').toSet().toList()..sort();
+  }catch(_){return [];}
+}
