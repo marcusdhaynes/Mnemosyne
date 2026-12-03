@@ -1,7 +1,7 @@
 from playwright.sync_api import sync_playwright, expect
 URL='http://127.0.0.1:8765'
-SIZES=[(2560,1440),(1920,1080),(1440,900),(957,508),(766,406),(720,450),(651,391),(650,390),(649,389),(560,390),(559,390),(480,320),(390,844),(360,640),(320,480),(844,390),(240,320),(320,240),(180,120)]
-CHECK="""()=>{const ids=['heading','search','advancedOpen','headerSettings','import','createAlbumQuick','smartQuick','mediaFilters','mediaHeading','viewAll','peopleCards','albumCards','smartCards','duplicateCount','peopleQuick','albumQuick','smartViewAll','duplicatesQuick','highlightImage','highlightTitle','highlightMeta','inspectPhoto','inspectSlideshow','inspectShare','inspectFavorite','sourceQuick','cloudQuick','storage','quotaInfo','status'];const elements=ids.map(id=>document.getElementById(id)).concat([...document.querySelectorAll('.brand img,.brand strong,#views button,#mediaFilters button,#smartCards button,#peopleCards button,#albumCards button,.inspector>h2,.inspector>.source-row,.storage-track')]);const errors=[];for(const e of elements){const r=e.getBoundingClientRect(),s=getComputedStyle(e);if(s.display==='none'||s.visibility==='hidden'||r.width<=0||r.height<=0||r.left< -1||r.top< -1||r.right>innerWidth+1||r.bottom>innerHeight+1)errors.push((e.id||e.className||e.textContent)+' bounds '+JSON.stringify([r.x,r.y,r.width,r.height]));for(let a=e.parentElement;a&&a!==document.body;a=a.parentElement){const q=a.getBoundingClientRect(),style=getComputedStyle(a);if(/hidden|clip|auto|scroll/.test(style.overflowX+' '+style.overflowY)&&(r.left<q.left-1||r.right>q.right+1||r.top<q.top-1||r.bottom>q.bottom+1)){errors.push((e.id||e.className)+' clipped by '+(a.id||a.className));break}}}for(const e of document.querySelectorAll('.app-shell,.sidebar,.library,#views,#dashboardExtras,.inspector')){if(e.scrollHeight>e.clientHeight+2||e.scrollWidth>e.clientWidth+2)errors.push((e.id||e.className)+' overflow '+[e.scrollWidth,e.clientWidth,e.scrollHeight,e.clientHeight]);if(/auto|scroll/.test(getComputedStyle(e).overflowY))errors.push((e.id||e.className)+' scrollable')}const rail=document.querySelector('.sidebar').getBoundingClientRect(),lib=document.querySelector('.library').getBoundingClientRect(),rows=[...document.querySelectorAll('#views button')];if(rail.right>lib.left+1||Math.abs(rail.top-lib.top)>1||rows.some((b,i)=>i&&b.getBoundingClientRect().top<rows[i-1].getBoundingClientRect().bottom-1))errors.push('rail orientation');return errors}"""
+SIZES=[(2560,1440),(1920,1080),(1440,900),(957,508),(820,450),(800,450),(799,450),(766,406),(651,391),(560,390),(481,390),(480,390),(390,844),(360,640),(320,480),(288,180),(240,320),(180,120)]
+CHECK="""()=>{const ids=['heading','search','advancedOpen','headerSettings','import','createAlbumQuick','smartQuick','mediaFilters','mediaHeading','viewAll','peopleCards','albumCards','smartCards','duplicateCount','peopleQuick','albumQuick','smartViewAll','duplicatesQuick','highlightImage','highlightTitle','highlightMeta','inspectPhoto','inspectSlideshow','inspectShare','inspectFavorite','sourceQuick','cloudQuick','storage','quotaInfo','status'];const elements=ids.map(id=>document.getElementById(id)).concat([...document.querySelectorAll('.brand img,.brand strong,#views button,#mediaFilters button,#smartCards button,#peopleCards button,#albumCards button,.inspector-group h2,.inspector .source-row,.storage-track')]);const errors=[];for(const e of elements){const r=e.getBoundingClientRect(),s=getComputedStyle(e);if(s.display==='none'||s.visibility==='hidden'||r.width<=0||r.height<=0||r.left< -1||r.right>innerWidth+1)errors.push((e.id||e.className||e.textContent)+' bounds '+JSON.stringify([r.x,r.y,r.width,r.height]));for(let a=e.parentElement;a&&a!==document.body;a=a.parentElement){const q=a.getBoundingClientRect(),style=getComputedStyle(a);if(/hidden|clip/.test(style.overflowX+' '+style.overflowY)&&(r.left<q.left-1||r.right>q.right+1||r.top<q.top-1||r.bottom>q.bottom+1)){errors.push((e.id||e.className)+' clipped by '+(a.id||a.className));break}}}const shell=document.querySelector('.app-shell');if(getComputedStyle(shell).zoom!=='1'||getComputedStyle(shell).transform!=='none')errors.push('zoom compensated');return errors}"""
 with sync_playwright() as p:
     browser=p.chromium.launch()
     # Simulate the trusted native message stream in a separate disposable library.
@@ -42,37 +42,37 @@ with sync_playwright() as p:
         page.locator('#importDialog [data-close]').click()
         print('PASS protected-folder error, cancellation, unsupported API and explicit one-time import selection')
 
-        # Compare physical-size equivalent layouts at 100% through 500%:
-        # reduce CSS viewport and increase device scale together; not page pinch.
+        def dashboard(w,h):
+            page.set_viewport_size({'width':w,'height':h})
+            page.locator('[data-view=all]').click()
+            page.evaluate('scrollTo(0,0)')
+            page.wait_for_function("""()=>document.body.classList.contains('responsive-workspace')&&document.querySelector('#smartCards').children.length===4""")
+            assert page.evaluate(CHECK)==[],(w,h,dpr,page.evaluate(CHECK))
+            assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"),(w,h,dpr)
+            layout=page.evaluate("""()=>{const s=document.querySelector('.app-shell'),i=document.querySelector('#inspector'),g=document.querySelector('#dashboardExtras');return {columns:getComputedStyle(s).gridTemplateColumns.split(' ').length,inspector:getComputedStyle(i).display,cards:getComputedStyle(g).gridTemplateColumns.split(' ').length}}""")
+            assert layout['columns']==(3 if w>800 else 2 if w>240 else 1),(w,h,layout)
+            assert layout['cards']==(4 if w>=1200 else 2 if w>480 else 1),(w,h,layout)
+            print('Responsive layout:',w,h,dpr,layout)
         cdp=context.new_cdp_session(page)
+        physical=[]
         for factor in [1,1.25,1.5,2,3,4,5]:
             w=round(1440/factor);h=round(900/factor)
             cdp.send('Emulation.setDeviceMetricsOverride',{'width':w,'height':h,'deviceScaleFactor':dpr*factor,'mobile':False})
             page.wait_for_function("w=>Math.abs(innerWidth-w)<=1",arg=w)
             page.evaluate('scrollTo(0,0)')
-            page.wait_for_function("document.body.classList.contains('actual-zoom')")
-            metrics=page.evaluate("""()=>{const s=document.querySelector('.app-shell'),b=document.querySelector('#views button'),r=b.getBoundingClientRect();return {zoom:getComputedStyle(s).zoom,transform:getComputedStyle(s).transform,physical:r.height*devicePixelRatio,row:r.height,visible:[...document.querySelectorAll('#views button,.brand img,.brand strong,#mediaFilters button,.quick-actions button,#dashboardExtras .glass-card,#smartCards button,.inspector .source-row,.inspector .action-list button:not([hidden]),#storage,#quotaInfo')].every(e=>{const x=e.getBoundingClientRect();return x.width>0&&x.height>0&&getComputedStyle(e).visibility==='visible'})}}""")
-            assert metrics['zoom']=='1' and metrics['transform']=='none' and metrics['visible'],(factor,dpr,metrics)
-            assert metrics['row']>=21 and metrics['physical']>=20*dpr*factor,(factor,dpr,metrics)
-            print('Actual zoom equivalent:',factor,dpr,metrics)
+            metric=page.evaluate("""()=>{const s=document.querySelector('.app-shell'),r=document.querySelector('#views button').getBoundingClientRect();return {zoom:getComputedStyle(s).zoom,transform:getComputedStyle(s).transform,physical:r.height*devicePixelRatio}}""")
+            assert metric['zoom']=='1' and metric['transform']=='none'
+            assert metric['physical']>=22*dpr*factor,(factor,metric)
+            physical.append(metric['physical'])
+        assert physical[-1]>physical[0]*4,(dpr,physical)
         cdp.send('Emulation.clearDeviceMetricsOverride')
-        page.set_viewport_size({'width':1440,'height':900})
-        page.locator('#workspaceFit').click()
-        assert page.locator('#workspaceFit').get_attribute('aria-pressed')=='true'
-        def dashboard(w,h):
-            page.set_viewport_size({'width':w,'height':h})
-            page.locator('[data-view=all]').click()
-            page.wait_for_function("""()=>document.body.classList.contains('fit-workspace')&&document.querySelector('#smartCards').children.length===4""")
-            assert page.evaluate(CHECK)==[],(w,h,dpr,page.evaluate(CHECK))
-            assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+1 && document.documentElement.scrollHeight<=innerHeight+1"),(w,h,dpr)
         for w,h in SIZES: dashboard(w,h)
         page.evaluate("""async()=>{const {openLibrary,put}=await import('./db.js');const db=await openLibrary();for(let i=0;i<45;i++)await put(db,'photos',{id:'scale-'+i,name:'Scale '+i+'.png',size:10,type:'image/png',date:i,dateSource:'fixture',sources:[],albums:[],primary:null,tags:[],favorite:false,trashed:false,kind:'photo'});db.close()}""")
-        page.reload();page.get_by_text('Local library ready.').wait_for();page.locator('#workspaceFit').click()
+        page.reload();page.get_by_text('Local library ready.').wait_for()
         for w,h in SIZES:
             dashboard(w,h)
             page.locator('#viewAll').click()
             page.wait_for_function("""()=>{const g=document.querySelector('#grid'),r=g.getBoundingClientRect();return r.height>0&&g.children.length>0&&[...g.children].every(t=>{const b=t.getBoundingClientRect();return b.width>0&&b.height>0&&b.bottom<=r.bottom+1&&b.right<=r.right+1})}""")
-            assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+1 && document.documentElement.scrollHeight<=innerHeight+1'),(w,h,dpr)
             page.locator('#navSettings').click()
             dialog=page.locator('#settingsOverview')
             expect(dialog).to_be_visible()
@@ -80,4 +80,4 @@ with sync_playwright() as p:
             assert not errors,errors
         context.close()
     browser.close()
-    print('PASS single-screen dashboard: 114 empty/populated viewport and DPR cases, no scroll or missing sections')
+    print('PASS responsive reflow, 108 empty/populated viewport/DPR combinations and 21 simulated magnification cases')

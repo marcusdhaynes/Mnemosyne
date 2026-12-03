@@ -547,32 +547,14 @@ function setPhotoPane(pane){$('detail').dataset.pane=pane;$('photoPreviewTab').s
 $('photoPreviewTab').onclick=()=>setPhotoPane('preview');$('photoOrganizeTab').onclick=()=>setPhotoPane('organize');
 const inspector=$('inspector'),shell=document.querySelector('.app-shell'),storageParent=$('storage').parentNode;
 $('openInspector').onclick=()=>present('inspectorDialog');
-let workspaceFit=false;
-// Explicit session choice only. Reload always restores native zoom.
-const fitButton=$('workspaceFit');
-function updateFitButton(){fitButton.textContent=workspaceFit?'Actual zoom':'Fit workspace';fitButton.setAttribute('aria-pressed',String(workspaceFit));fitButton.title=workspaceFit?'Restore normal browser zoom':'Fit the complete workspace into one screen'}
-fitButton.onclick=()=>{workspaceFit=!workspaceFit;updateFitButton();fitViewport();fitGrid()};
-updateFitButton();
 function fitViewport(){
- const viewport=window.visualViewport;
- // Native pinch magnification is left intact; fit the CSS layout viewport.
- const height=Math.max(1,Math.floor(viewport&&Math.abs(viewport.scale-1)<.01?viewport.height:innerHeight));
- const width=Math.max(1,document.documentElement.clientWidth||innerWidth);
- const portrait=width/height<1.12||(!workspaceFit&&width<560);
- const minimumWidth=portrait?570:820,minimumHeight=portrait?850:500;
- const scale=workspaceFit?Math.min(1,width/minimumWidth,height/minimumHeight):1;
- const logicalWidth=width/scale,logicalHeight=height/scale;
- const density=workspaceFit?Math.max(.76,Math.min(1.4,logicalWidth/1440,logicalHeight/900)):1;
- const root=document.documentElement;
- root.style.setProperty('--visible-height',height+'px');
- root.style.setProperty('--unit',density.toFixed(4)+'px');
- root.style.setProperty('--workspace-scale',String(scale));
- root.style.setProperty('--workspace-width',logicalWidth+'px');
- root.style.setProperty('--workspace-height',logicalHeight+'px');
- document.body.classList.remove('compact-screen');
- document.body.classList.toggle('portrait-workspace',portrait);
- document.body.classList.add('fit-workspace');
- document.body.classList.toggle('actual-zoom',!workspaceFit);
+ // Browser zoom is owned exclusively by the browser. No logical canvas,
+ // inverse zoom, transform, or fixed-layout lock.
+ const height=Math.max(1,Math.floor(window.innerHeight));
+ document.documentElement.style.setProperty('--visible-height',height+'px');
+ document.documentElement.style.setProperty('--unit','1px');
+ document.body.classList.remove('compact-screen','portrait-workspace','fit-workspace','actual-zoom');
+ document.body.classList.add('responsive-workspace');
  if(inspector.parentNode!==shell){$('inspectorDialog').close();shell.append(inspector);storageParent.insertBefore($('storage'),storageParent.querySelector('.storage-track'))}
  for(const list of document.querySelectorAll('dialog[open] .dialog-list, #detail[open] #membership'))paginateList(list);
  renderNav();
