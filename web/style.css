@@ -799,30 +799,118 @@ body.responsive-workspace .inspector .source-row>div{min-width:0}
 body.responsive-workspace .inspector .source-row small{white-space:normal;overflow-wrap:anywhere}
 body.responsive-workspace .inspector .storage{margin:0;min-width:0;overflow-wrap:anywhere}
 body.responsive-workspace dialog{max-width:calc(100vw - 8px);max-height:calc(100dvh - 8px);overflow:auto}
-@media(min-width:1200px){
- body.responsive-workspace .app-shell{grid-template-columns:94px minmax(0,1fr) 168px}
- body.responsive-workspace .library #dashboardExtras:not([hidden]){grid-template-columns:repeat(4,minmax(0,1fr))}
+
+/* Adaptive pane layout, based on available content width, not on device type.
+   Inspired by Fluent reflow, Apple split views and Material supporting panes.
+   Keep native magnification, meaningful target sizes and the library first. */
+body.responsive-workspace .app-shell{
+ grid-template-columns:104px minmax(0,1fr) 176px;
+ align-items:start;min-height:100dvh
 }
-@media(max-width:800px){
- body.responsive-workspace .app-shell{grid-template-columns:90px minmax(0,1fr);grid-template-rows:auto auto}
+body.responsive-workspace .app-shell>.sidebar{align-self:stretch}
+body.responsive-workspace .sidebar .nav-label{min-width:0;white-space:nowrap;line-height:1.2}
+body.responsive-workspace .sidebar #views button{min-height:26px;gap:4px;padding:2px 4px}
+body.responsive-workspace .sidebar .brand strong{font-size:11px}
+body.responsive-workspace .library{container-type:inline-size;align-self:stretch}
+body.responsive-workspace .library .dashboard-header h1{font-size:20px}
+body.responsive-workspace .library .quick{min-height:28px}
+body.responsive-workspace .library #mediaFilters button{min-height:24px}
+body.responsive-workspace .library .search-bar input{min-height:25px}
+body.responsive-workspace .library #dashboardExtras:not([hidden]){
+ grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));
+ align-items:stretch
+}
+body.responsive-workspace .library #dashboardExtras .glass-card{min-height:0;gap:4px;padding:5px}
+body.responsive-workspace .library #dashboardExtras .section-heading h2{font-size:13px}
+body.responsive-workspace .library #smartCards .smart-card{min-height:36px}
+body.responsive-workspace .library #smartCards{grid-template-columns:repeat(2,minmax(0,1fr))}
+body.responsive-workspace .library #peopleCards .person-card{flex:0 1 72px}
+body.responsive-workspace .library #albumCards .album-cover{height:34px}
+body.responsive-workspace .library .section-heading>div{min-width:0}
+body.responsive-workspace .library .viewport-footer{margin-top:auto}
+body.responsive-workspace .inspector .inspector-group,body.responsive-workspace .inspector .storage{
+ border:1px solid var(--line);border-radius:6px;padding:4px;min-width:0
+}
+body.responsive-workspace .inspector .action-list button,body.responsive-workspace .inspector .source-row{min-height:26px}
+body.responsive-workspace .inspector .highlight-image{max-height:110px}
+body.responsive-workspace .inspector .source-row{width:100%}
+body.responsive-workspace .inspector .source-row strong{overflow-wrap:anywhere}
+body.responsive-workspace .library .tile>button{min-height:0}
+body.responsive-workspace .library #grid{min-height:100px}
+body.responsive-workspace.dashboard-home .library #grid{min-height:90px}
+body.responsive-workspace .library:has(#empty:not([hidden])) #grid{min-height:0}
+@media(min-width:1440px){
+ body.responsive-workspace .app-shell{grid-template-columns:116px minmax(0,1fr) 204px}
+ body.responsive-workspace .library{padding:8px;gap:6px}
+ body.responsive-workspace .app-shell>.inspector{padding:6px;gap:6px}
+}
+@media(max-width:1000px){
+ body.responsive-workspace .app-shell{grid-template-columns:98px minmax(0,1fr);grid-template-rows:minmax(min-content,1fr) auto}
  body.responsive-workspace .app-shell>.sidebar{grid-row:1/3}
  body.responsive-workspace .app-shell>.library{grid-column:2;grid-row:1}
  body.responsive-workspace .app-shell>.inspector{
-  grid-column:2;grid-row:2;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:auto;align-items:start;margin:2px
+  grid-column:2;grid-row:2;display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));
+  grid-template-rows:none;grid-auto-rows:auto;align-items:start;margin:2px
  }
- body.responsive-workspace .inspector .highlight-image{max-height:58px}
+ body.responsive-workspace .inspector .highlight-image{max-height:64px}
  body.responsive-workspace .library .search-bar kbd{display:none}
 }
-@media(max-width:480px){
+@media(max-width:680px){
+ body.responsive-workspace .app-shell{grid-template-columns:76px minmax(0,1fr)}
+ body.responsive-workspace .sidebar .brand{flex-direction:column;align-items:center;text-align:center}
+ body.responsive-workspace .sidebar .brand img{width:22px;height:22px}
+ body.responsive-workspace .sidebar .brand strong{font-size:10px;letter-spacing:-.25px}
+ body.responsive-workspace .sidebar #views{grid-auto-rows:minmax(43px,auto)}
+ body.responsive-workspace .sidebar #views button{flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:43px;padding:3px 1px;font-size:10px;text-align:center}
+ body.responsive-workspace .sidebar #views .nav-icon{width:18px;height:18px;flex:0 0 18px}
+ body.responsive-workspace .sidebar #views .nav-label{white-space:nowrap}
+ body.responsive-workspace .sidebar .side-head{flex-wrap:wrap;justify-content:center;font-size:9px}
+ body.responsive-workspace .sidebar #moreAlbums:not([hidden]){white-space:normal}
+ body.responsive-workspace .sidebar #albums button{white-space:normal;overflow-wrap:anywhere}
+ body.responsive-workspace .library .dashboard-header h1{font-size:18px}
+ body.responsive-workspace .library .quick{flex:1 1 112px;justify-content:flex-start;min-height:30px}
+ body.responsive-workspace .library .quick strong{font-size:12px}
+ body.responsive-workspace .library .workflow-pill{font-size:10px}
+ body.responsive-workspace .library .viewport-footer{margin-top:0}
+}
+@container (max-width:440px){
  body.responsive-workspace .library #dashboardExtras:not([hidden]){grid-template-columns:minmax(0,1fr)}
+ body.responsive-workspace .library #smartCards{grid-template-columns:repeat(2,minmax(0,1fr))}
+ body.responsive-workspace .library #empty{align-items:center}
+ body.responsive-workspace .library .search-bar input{flex-basis:95px}
+}
+@container (max-width:220px){
+ body.responsive-workspace .library .quick{flex-basis:100%}
+ body.responsive-workspace .library #smartCards{grid-template-columns:minmax(0,1fr)}
+ body.responsive-workspace .library .search-bar{flex-wrap:wrap}
+ body.responsive-workspace .library .search-bar input{flex:1 1 75%}
+ body.responsive-workspace .library .search-bar #advancedOpen{flex:1 1 auto}
+}
+@media(max-width:480px){
+ body.responsive-workspace .app-shell{grid-template-columns:70px minmax(0,1fr)}
  body.responsive-workspace .app-shell>.inspector{grid-template-columns:minmax(0,1fr)}
- body.responsive-workspace .library .quick{padding:2px 3px}
+ body.responsive-workspace .library{padding:3px;gap:4px}
+ body.responsive-workspace .library .quick{padding:3px;gap:3px}
+ body.responsive-workspace .library .dashboard-header h1{font-size:17px}
+ body.responsive-workspace .sidebar #views .nav-label{font-size:9px}
 }
 @media(max-width:240px){
- /* At extreme zoom there is no useful room beside a full labeled rail.
-    Keep all navigation vertical and the brand first, then stack the sections. */
+ /* Extreme magnification: full-width reading flow. Vertical navigation
+    stays labeled and never turns into a squeezed horizontal toolbar. */
  body.responsive-workspace .app-shell{grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto auto}
  body.responsive-workspace .app-shell>.sidebar{grid-column:1;grid-row:1}
  body.responsive-workspace .app-shell>.library{grid-column:1;grid-row:2}
  body.responsive-workspace .app-shell>.inspector{grid-column:1;grid-row:3}
+ body.responsive-workspace .sidebar .brand{flex-direction:row;justify-content:flex-start;text-align:left}
+ body.responsive-workspace .sidebar #views{grid-auto-rows:minmax(26px,auto)}
+ body.responsive-workspace .sidebar #views button{flex-direction:row;justify-content:flex-start;min-height:26px;padding:2px 4px;font-size:11px}
+ body.responsive-workspace .sidebar #views .nav-label{font-size:11px}
+ body.responsive-workspace .sidebar #views .nav-icon{width:15px;height:15px;flex-basis:15px}
+ body.responsive-workspace .sidebar .side-head{justify-content:flex-start}
+}
+@media(max-height:400px) and (min-width:1001px){
+ body.responsive-workspace .app-shell>.inspector{gap:3px}
+ body.responsive-workspace .inspector .highlight-image{max-height:45px}
+ body.responsive-workspace .library .dashboard-header{min-height:20px}
 }

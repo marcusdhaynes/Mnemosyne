@@ -1,13 +1,14 @@
 from playwright.sync_api import sync_playwright, expect
 URL='http://127.0.0.1:8765'
-SIZES=[(2560,1440),(1920,1080),(1440,900),(957,508),(820,450),(800,450),(799,450),(766,406),(651,391),(560,390),(481,390),(480,390),(390,844),(360,640),(320,480),(288,180),(240,320),(180,120)]
+SIZES=[(2560,1440),(1920,1080),(1440,900),(1001,508),(1000,508),(957,508),(820,450),(800,450),(799,450),(766,406),(681,391),(680,390),(651,391),(560,390),(481,390),(480,390),(390,844),(360,640),(320,480),(288,180),(240,320),(180,120)]
 CHECK="""()=>{const ids=['heading','search','advancedOpen','headerSettings','import','createAlbumQuick','smartQuick','mediaFilters','mediaHeading','viewAll','peopleCards','albumCards','smartCards','duplicateCount','peopleQuick','albumQuick','smartViewAll','duplicatesQuick','highlightImage','highlightTitle','highlightMeta','inspectPhoto','inspectSlideshow','inspectShare','inspectFavorite','sourceQuick','cloudQuick','storage','quotaInfo','status'];const elements=ids.map(id=>document.getElementById(id)).concat([...document.querySelectorAll('.brand img,.brand strong,#views button,#mediaFilters button,#smartCards button,#peopleCards button,#albumCards button,.inspector-group h2,.inspector .source-row,.storage-track')]);const errors=[];for(const e of elements){const r=e.getBoundingClientRect(),s=getComputedStyle(e);if(s.display==='none'||s.visibility==='hidden'||r.width<=0||r.height<=0||r.left< -1||r.right>innerWidth+1)errors.push((e.id||e.className||e.textContent)+' bounds '+JSON.stringify([r.x,r.y,r.width,r.height]));for(let a=e.parentElement;a&&a!==document.body;a=a.parentElement){const q=a.getBoundingClientRect(),style=getComputedStyle(a);if(/hidden|clip/.test(style.overflowX+' '+style.overflowY)&&(r.left<q.left-1||r.right>q.right+1||r.top<q.top-1||r.bottom>q.bottom+1)){errors.push((e.id||e.className)+' clipped by '+(a.id||a.className));break}}}const shell=document.querySelector('.app-shell');if(getComputedStyle(shell).zoom!=='1'||getComputedStyle(shell).transform!=='none')errors.push('zoom compensated');return errors}"""
 with sync_playwright() as p:
     browser=p.chromium.launch()
     # Simulate the trusted native message stream in a separate disposable library.
     native=browser.new_context(viewport={'width':1440,'height':900})
-    native.add_init_script("""()=>{window.__minternetMnemosyne=true;window.open=url=>{window.nativeToken=new URL(url).searchParams.get('token');return null}}""")
+    native.add_init_script("""(()=>{window.__minternetMnemosyne=true;window.open=url=>{window.nativeToken=new URL(url).searchParams.get('token');return null}})()""")
     n=native.new_page();n.goto(URL);n.get_by_text('Local library ready.').wait_for()
+    assert n.evaluate('window.__minternetMnemosyne===true')
     n.locator('#import').click();n.locator('#chooseNativeFolder').click()
     assert n.evaluate("""()=>!window.__mnemosyneNativeReceive('wrong',{type:'begin'})&&window.__mnemosyneNativeReceive(window.nativeToken,{type:'begin'})""")
     assert n.evaluate("""()=>{const call=m=>window.__mnemosyneNativeReceive(window.nativeToken,m),data='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==',size=atob(data).length;return call({type:'ready'})&&call({type:'file',name:'native.png',path:'Photos/native.png',size,modified:1700000000000})&&call({type:'chunk',data})&&call({type:'end'})&&call({type:'finish',skipped:0})}""")
@@ -49,9 +50,15 @@ with sync_playwright() as p:
             page.wait_for_function("""()=>document.body.classList.contains('responsive-workspace')&&document.querySelector('#smartCards').children.length===4""")
             assert page.evaluate(CHECK)==[],(w,h,dpr,page.evaluate(CHECK))
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"),(w,h,dpr)
-            layout=page.evaluate("""()=>{const s=document.querySelector('.app-shell'),i=document.querySelector('#inspector'),g=document.querySelector('#dashboardExtras');return {columns:getComputedStyle(s).gridTemplateColumns.split(' ').length,inspector:getComputedStyle(i).display,cards:getComputedStyle(g).gridTemplateColumns.split(' ').length}}""")
-            assert layout['columns']==(3 if w>800 else 2 if w>240 else 1),(w,h,layout)
-            assert layout['cards']==(4 if w>=1200 else 2 if w>480 else 1),(w,h,layout)
+            layout=page.evaluate("""()=>{const s=document.querySelector('.app-shell'),i=document.querySelector('#inspector'),g=document.querySelector('#dashboardExtras');return {columns:getComputedStyle(s).gridTemplateColumns.split(' ').length,inspector:getComputedStyle(i).display,cards:getComputedStyle(g).gridTemplateColumns.split(' ').filter(x=>parseFloat(x)>0).length}}""")
+            assert layout['columns']==(3 if w>1000 else 2 if w>240 else 1),(w,h,layout)
+            # Cards respond to actual library width, not global window size.
+            available=page.locator('#dashboardExtras').evaluate('e=>e.clientWidth')
+            assert layout['cards']==(1 if available<=440 else min(4,max(1,(available+3)//213))),(w,h,available,layout)
+            if 240<w<=680:
+                assert page.locator('#views button').first.evaluate("e=>getComputedStyle(e).flexDirection")=='column'
+            else:
+                assert page.locator('#views button').first.evaluate("e=>getComputedStyle(e).flexDirection")=='row'
             print('Responsive layout:',w,h,dpr,layout)
         cdp=context.new_cdp_session(page)
         physical=[]
@@ -62,7 +69,7 @@ with sync_playwright() as p:
             page.evaluate('scrollTo(0,0)')
             metric=page.evaluate("""()=>{const s=document.querySelector('.app-shell'),r=document.querySelector('#views button').getBoundingClientRect();return {zoom:getComputedStyle(s).zoom,transform:getComputedStyle(s).transform,physical:r.height*devicePixelRatio}}""")
             assert metric['zoom']=='1' and metric['transform']=='none'
-            assert metric['physical']>=22*dpr*factor,(factor,metric)
+            assert metric['physical']>=25*dpr*factor,(factor,metric)
             physical.append(metric['physical'])
         assert physical[-1]>physical[0]*4,(dpr,physical)
         cdp.send('Emulation.clearDeviceMetricsOverride')
@@ -80,4 +87,4 @@ with sync_playwright() as p:
             assert not errors,errors
         context.close()
     browser.close()
-    print('PASS responsive reflow, 108 empty/populated viewport/DPR combinations and 21 simulated magnification cases')
+    print('PASS responsive reflow, 132 empty/populated viewport/DPR combinations and 21 simulated magnification cases')
