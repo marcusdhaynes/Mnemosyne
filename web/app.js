@@ -547,15 +547,8 @@ function setPhotoPane(pane){$('detail').dataset.pane=pane;$('photoPreviewTab').s
 $('photoPreviewTab').onclick=()=>setPhotoPane('preview');$('photoOrganizeTab').onclick=()=>setPhotoPane('organize');
 const inspector=$('inspector'),shell=document.querySelector('.app-shell'),storageParent=$('storage').parentNode;
 $('openInspector').onclick=()=>present('inspectorDialog');
-function fitViewport(){
- // Browser zoom is owned exclusively by the browser. No logical canvas,
- // inverse zoom, transform, or fixed-layout lock.
- const height=Math.max(1,Math.floor(window.innerHeight));
- document.documentElement.style.setProperty('--visible-height',height+'px');
- document.documentElement.style.setProperty('--unit','1px');
- document.body.classList.remove('compact-screen','portrait-workspace','fit-workspace','actual-zoom');
- document.body.classList.add('responsive-workspace');
- if(inspector.parentNode!==shell){$('inspectorDialog').close();shell.append(inspector);storageParent.insertBefore($('storage'),storageParent.querySelector('.storage-track'))}
+function measureViewport(){
+ document.documentElement.style.setProperty('--visible-height',Math.max(1,Math.floor(innerHeight))+'px');
  for(const list of document.querySelectorAll('dialog[open] .dialog-list, #detail[open] #membership'))paginateList(list);
  renderNav();
 }
@@ -597,10 +590,10 @@ document.addEventListener('visibilitychange',()=>{
  checkCacheOnReturn(true);
 });
 window.addEventListener('focus',()=>checkCacheOnReturn());
-window.addEventListener('resize',()=>{fitViewport();fitGrid()});
-window.visualViewport?.addEventListener('resize',()=>{fitViewport();fitGrid()});
+window.addEventListener('resize',()=>{measureViewport();fitGrid()});
+window.visualViewport?.addEventListener('resize',()=>{measureViewport();fitGrid()});
 new ResizeObserver(fitGrid).observe($('grid'));
-fitViewport();
+measureViewport();
 // Check for a newer shell independently of catalog initialization. Never
 // reload automatically while an import or unsaved dialog may be active.
 if('serviceWorker'in navigator){

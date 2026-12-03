@@ -1,4 +1,7 @@
 from playwright.sync_api import sync_playwright, expect
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import json
 URL='http://127.0.0.1:8765'
 SIZES=[(2560,1440),(1920,1080),(1440,900),(1001,508),(1000,508),(957,508),(820,450),(800,450),(799,450),(766,406),(681,391),(680,390),(651,391),(560,390),(481,390),(480,390),(390,844),(360,640),(320,480),(288,180),(240,320),(180,120)]
 CHECK="""()=>{const ids=['heading','search','advancedOpen','headerSettings','import','createAlbumQuick','smartQuick','mediaFilters','mediaHeading','viewAll','peopleCards','albumCards','smartCards','duplicateCount','peopleQuick','albumQuick','smartViewAll','duplicatesQuick','highlightImage','highlightTitle','highlightMeta','inspectPhoto','inspectSlideshow','inspectShare','inspectFavorite','sourceQuick','cloudQuick','storage','quotaInfo','status'];const elements=ids.map(id=>document.getElementById(id)).concat([...document.querySelectorAll('.brand img,.brand strong,#views button,#mediaFilters button,#smartCards button,#peopleCards button,#albumCards button,.inspector-group h2,.inspector .source-row,.storage-track')]);const errors=[];for(const e of elements){const r=e.getBoundingClientRect(),s=getComputedStyle(e);if(s.display==='none'||s.visibility==='hidden'||r.width<=0||r.height<=0||r.left< -1||r.right>innerWidth+1)errors.push((e.id||e.className||e.textContent)+' bounds '+JSON.stringify([r.x,r.y,r.width,r.height]));for(let a=e.parentElement;a&&a!==document.body;a=a.parentElement){const q=a.getBoundingClientRect(),style=getComputedStyle(a);if(/hidden|clip/.test(style.overflowX+' '+style.overflowY)&&(r.left<q.left-1||r.right>q.right+1||r.top<q.top-1||r.bottom>q.bottom+1)){errors.push((e.id||e.className)+' clipped by '+(a.id||a.className));break}}}const shell=document.querySelector('.app-shell');if(getComputedStyle(shell).zoom!=='1'||getComputedStyle(shell).transform!=='none')errors.push('zoom compensated');return errors}"""
@@ -104,4 +107,33 @@ with sync_playwright() as p:
             assert not errors,errors
         context.close()
     browser.close()
+    # Actual native Chromium tab zoom, independent of CSS and viewport emulation.
+    with TemporaryDirectory(prefix='mnemosyne-real-zoom-') as tmp:
+        ext=Path(tmp)/'extension'
+        ext.mkdir()
+        (ext/'manifest.json').write_text(json.dumps({'manifest_version':3,'name':'Mnemosyne zoom acceptance','version':'1.0','permissions':['tabs'],'background':{'service_worker':'worker.js'}}))
+        (ext/'worker.js').write_text('chrome.runtime.onInstalled.addListener(()=>{});')
+        ctx=p.chromium.launch_persistent_context(str(Path(tmp)/'profile'),channel='chromium',headless=True,viewport={'width':1440,'height':900},args=['--disable-extensions-except='+str(ext),'--load-extension='+str(ext)])
+        worker=next((w for w in ctx.service_workers if w.url.startswith('chrome-extension://')),None)
+        if worker is None:
+            worker=ctx.wait_for_event('serviceworker',predicate=lambda w:w.url.startswith('chrome-extension://'))
+        page=ctx.new_page()
+        page.goto(URL)
+        page.get_by_text('Local library ready.').wait_for()
+        tab=worker.evaluate("""async()=>{const tabs=await chrome.tabs.query({});const tab=tabs.find(t=>t.url?.startsWith('http://127.0.0.1:8765'));if(!tab)throw Error('Missing test tab');await chrome.tabs.setZoomSettings(tab.id,{mode:'automatic',scope:'per-tab'});return tab.id}""")
+        widths=[];physical=[];panes=[]
+        for factor in [1,1.25,1.5,2,3,4,5,1]:
+            reported=worker.evaluate("""async ([tab,factor])=>{await chrome.tabs.setZoom(tab,factor);return chrome.tabs.getZoom(tab)}""",[tab,factor])
+            assert abs(reported-factor)<.02,(factor,reported)
+            page.wait_for_function("""factor=>Math.abs(devicePixelRatio-factor)<.08""",arg=factor)
+            page.evaluate("""()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))""")
+            metric=page.evaluate("""()=>{const shell=document.querySelector('.app-shell'),row=document.querySelector('#views button').getBoundingClientRect();return {width:innerWidth,dpr:devicePixelRatio,physical:row.height*devicePixelRatio,columns:getComputedStyle(shell).gridTemplateColumns.split(' ').length,zoom:getComputedStyle(shell).zoom,transform:getComputedStyle(shell).transform,legacy:['compact-screen','fit-workspace','actual-zoom','portrait-workspace'].some(c=>document.body.classList.contains(c))}}""")
+            assert metric['zoom']=='1' and metric['transform']=='none' and not metric['legacy'],metric
+            assert metric['columns']==(3 if metric['width']>1000 else 2 if metric['width']>240 else 1),metric
+            widths.append(metric['width']);physical.append(metric['physical']);panes.append(metric['columns'])
+            print('Actual Chromium tab zoom:',factor,metric)
+        assert widths[6]<widths[0]/4 and physical[6]>physical[0]*4 and panes[6]<panes[0],(widths,physical,panes)
+        assert abs(widths[-1]-widths[0])<=2 and panes[-1]==panes[0]
+        ctx.close()
+    print('PASS native Chromium tab zoom 100–500% and back, after initialization')
     print('PASS responsive reflow, 132 empty/populated viewport/DPR combinations and 21 simulated magnification cases')
