@@ -547,51 +547,35 @@ function setPhotoPane(pane){$('detail').dataset.pane=pane;$('photoPreviewTab').s
 $('photoPreviewTab').onclick=()=>setPhotoPane('preview');$('photoOrganizeTab').onclick=()=>setPhotoPane('organize');
 const inspector=$('inspector'),shell=document.querySelector('.app-shell'),storageParent=$('storage').parentNode;
 $('openInspector').onclick=()=>present('inspectorDialog');
-let workspaceFit=false,workspaceFrame=0;
-try{workspaceFit=localStorage.getItem('mnemosyne.workspace-fit')==='true'}catch{}
+let workspaceFit=false;
+// Explicit session choice only. Reload always restores native zoom.
 const fitButton=$('workspaceFit');
-function updateFitButton(){fitButton.textContent=workspaceFit?'Actual zoom':'Fit workspace';fitButton.setAttribute('aria-pressed',String(workspaceFit));fitButton.title=workspaceFit?'Stop fitting; use actual browser zoom':'Fit all sections into the current window'}
-fitButton.onclick=()=>{workspaceFit=!workspaceFit;try{localStorage.setItem('mnemosyne.workspace-fit',String(workspaceFit))}catch{}updateFitButton();fitViewport();fitGrid()};
+function updateFitButton(){fitButton.textContent=workspaceFit?'Actual zoom':'Fit workspace';fitButton.setAttribute('aria-pressed',String(workspaceFit));fitButton.title=workspaceFit?'Restore normal browser zoom':'Fit the complete workspace into one screen'}
+fitButton.onclick=()=>{workspaceFit=!workspaceFit;updateFitButton();fitViewport();fitGrid()};
 updateFitButton();
 function fitViewport(){
  const viewport=window.visualViewport;
+ // Native pinch magnification is left intact; fit the CSS layout viewport.
  const height=Math.max(1,Math.floor(viewport&&Math.abs(viewport.scale-1)<.01?viewport.height:innerHeight));
- const width=Math.max(1,innerWidth);
- const portrait=width<560||width/height<1.12;
+ const width=Math.max(1,document.documentElement.clientWidth||innerWidth);
+ const portrait=width/height<1.12||(!workspaceFit&&width<560);
+ const minimumWidth=portrait?570:820,minimumHeight=portrait?850:500;
+ const scale=workspaceFit?Math.min(1,width/minimumWidth,height/minimumHeight):1;
+ const logicalWidth=width/scale,logicalHeight=height/scale;
+ const density=workspaceFit?Math.max(.76,Math.min(1.4,logicalWidth/1440,logicalHeight/900)):1;
  const root=document.documentElement;
  root.style.setProperty('--visible-height',height+'px');
- root.style.setProperty('--unit','1px');
- document.body.classList.remove('compact-screen','natural-overflow');
+ root.style.setProperty('--unit',density.toFixed(4)+'px');
+ root.style.setProperty('--workspace-scale',String(scale));
+ root.style.setProperty('--workspace-width',logicalWidth+'px');
+ root.style.setProperty('--workspace-height',logicalHeight+'px');
+ document.body.classList.remove('compact-screen');
  document.body.classList.toggle('portrait-workspace',portrait);
- document.body.classList.toggle('tight-workspace',width<820||height<460);
  document.body.classList.add('fit-workspace');
- document.body.classList.toggle('manual-fit',workspaceFit);
- if(workspaceFit){
-  const scale=Math.min(1,width/(portrait?570:820),height/(portrait?850:500));
-  root.style.setProperty('--workspace-scale',String(scale));
-  root.style.setProperty('--workspace-width',(width/scale)+'px');
-  root.style.setProperty('--workspace-height',(height/scale)+'px');
- }else{
-  root.style.removeProperty('--workspace-scale');root.style.removeProperty('--workspace-width');root.style.removeProperty('--workspace-height');
- }
+ document.body.classList.toggle('actual-zoom',!workspaceFit);
  if(inspector.parentNode!==shell){$('inspectorDialog').close();shell.append(inspector);storageParent.insertBefore($('storage'),storageParent.querySelector('.storage-track'))}
  for(const list of document.querySelectorAll('dialog[open] .dialog-list, #detail[open] #membership'))paginateList(list);
- renderNav();checkWorkspace();
-}
-function checkWorkspace(){
- cancelAnimationFrame(workspaceFrame);
- workspaceFrame=requestAnimationFrame(()=>{
-  if(workspaceFit)return;
-  // The default never cancels magnification. Grow only when the actual
-  // contents cannot fit the viewport; the separate fit button is opt-in.
-  const panels=[document.querySelector('.library'),inspector,document.querySelector('.sidebar')];
-  const extra=Math.max(0,...panels.map(p=>p.scrollHeight-p.clientHeight));
-  if(extra>2){
-   const h=Math.ceil(shell.getBoundingClientRect().height+extra+3);
-   document.documentElement.style.setProperty('--required-height',h+'px');
-   document.body.classList.add('natural-overflow');
-  }
- });
+ renderNav();
 }
 let fitFrame=0;
 function fitGrid(){
@@ -633,7 +617,7 @@ document.addEventListener('visibilitychange',()=>{
 window.addEventListener('focus',()=>checkCacheOnReturn());
 window.addEventListener('resize',()=>{fitViewport();fitGrid()});
 window.visualViewport?.addEventListener('resize',()=>{fitViewport();fitGrid()});
-new ResizeObserver(()=>{fitGrid();checkWorkspace()}).observe($('grid'));
+new ResizeObserver(fitGrid).observe($('grid'));
 fitViewport();
 
 

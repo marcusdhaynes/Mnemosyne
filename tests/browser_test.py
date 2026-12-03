@@ -14,6 +14,8 @@ with sync_playwright() as p:
  page.locator('#navSearch').click();assert page.locator('#search').evaluate('(e)=>document.activeElement===e')
  page.locator('[data-view=all]').click()
  assert page.locator('#settingsOverview').is_hidden()
+ page.locator('#workspaceFit').click()
+ assert page.locator('#workspaceFit').get_attribute('aria-pressed')=='true'
  def fit():
   page.wait_for_function('document.documentElement.scrollHeight <= innerHeight && document.documentElement.scrollWidth <= innerWidth && document.querySelector(".app-shell").getBoundingClientRect().bottom <= innerHeight+1')
   assert page.evaluate('document.documentElement.scrollHeight <= innerHeight && document.documentElement.scrollWidth <= innerWidth'),page.evaluate('({viewport:[innerWidth,innerHeight],document:[document.documentElement.scrollWidth,document.documentElement.scrollHeight]})')
@@ -32,7 +34,7 @@ with sync_playwright() as p:
   page.locator('#createAlbumQuick').click();page.locator('#albumName').fill(name);page.locator('#saveAlbum').click();page.locator('#albums button').filter(has_text=name).first.wait_for()
  page.get_by_role('button',name='Open first.png').click();page.locator('#membership input').nth(0).check();page.locator('#membership input').nth(1).check();page.locator('#savePhoto').click();page.locator('#albums button').nth(0).click();assert page.locator('#grid article').count()==1;page.locator('#albums button').nth(1).click();assert page.locator('#grid article').count()==1
  assert page.evaluate('''async()=>{const db=await new Promise((r,j)=>{const q=indexedDB.open('iris-library-v1');q.onsuccess=()=>r(q.result);q.onerror=j});return await new Promise(r=>{const q=db.transaction('originals').objectStore('originals').count();q.onsuccess=()=>r(q.result)})}''')==1
- page.reload();page.get_by_text('Local library ready.').wait_for();assert page.locator('#grid article').count()==1
+ page.reload();page.get_by_text('Local library ready.').wait_for();page.locator('#workspaceFit').click();assert page.locator('#grid article').count()==1
  page.get_by_role('button',name='Open first.png').click();page.locator('#trashPhoto').click();page.get_by_text('Nothing here yet.').wait_for();page.locator('[data-view=trash]').click();page.get_by_role('button',name='Open first.png').click();page.locator('#trashPhoto').click();page.locator('[data-view=all]').click();page.get_by_role('button',name='Open first.png').wait_for()
  page.get_by_role('button',name='Open first.png').click();page.locator('#trashPhoto').click();page.locator('[data-view=trash]').click();page.get_by_role('button',name='Open first.png').click();page.on('dialog',lambda d:d.accept());page.locator('#purgePhoto').click();page.get_by_text('0 unique originals',exact=False).wait_for();assert not errors,errors
  with tempfile.TemporaryDirectory() as directory:
@@ -61,7 +63,7 @@ with sync_playwright() as p:
 
  # Populate a synthetic catalog only in this disposable browser context.
  page.evaluate("""async()=>{const {openLibrary,put}=await import('./db.js');const db=await openLibrary();for(let i=0;i<30;i++)await put(db,'albums',{id:'viewport-album-'+i,name:'Viewport album '+String(i).padStart(2,'0')});for(let i=0;i<45;i++)await put(db,'photos',{id:'viewport-photo-'+i,name:'Viewport photo '+i+'.png',size:12,type:'image/png',date:1700000000000+i,dateSource:'fixture',sources:[{label:'fixture',path:'photo'+i}],albums:[],primary:null,tags:[],favorite:false,trashed:false,kind:'photo'});db.close()}""")
- page.reload();page.get_by_text('Local library ready.').wait_for()
+ page.reload();page.get_by_text('Local library ready.').wait_for();page.locator('#workspaceFit').click()
  for width,height in [(390,844),(360,640),(768,1024),(1280,720),(1440,900)]:
   page.set_viewport_size({'width':width,'height':height})
   page.locator('[data-view=all]').click();page.locator('#viewAll').click()

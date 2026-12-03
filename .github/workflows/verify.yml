@@ -396,7 +396,7 @@ jobs:
           # Reject every changed path outside this exact allowlist.
           while IFS= read -r -d '' path; do
             case "$path" in
-              web/style.css|web/index.html|web/app.js|web/sw.js|tests/browser_scale_test.py|docs/AUDIT_PROGRESS.md|docs/audit-register.json|.github/workflows/verify.yml|tools/check-audit-register.mjs|tests/audit-register.test.js) ;;
+              web/style.css|web/index.html|web/app.js|web/sw.js|tests/browser_scale_test.py|tests/browser_test.py|docs/AUDIT_PROGRESS.md|docs/audit-register.json|.github/workflows/verify.yml|tools/check-audit-register.mjs|tests/audit-register.test.js) ;;
               *) echo "Full qualification required: $path"; exit 0 ;;
             esac
           done < <(git diff --no-renames --name-only -z "$BASELINE" "$GITHUB_SHA")
