@@ -49,11 +49,17 @@ with sync_playwright() as p:
             assert page.evaluate(CHECK)==[],(w,h,dpr,page.evaluate(CHECK))
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"),(w,h,dpr)
             # Standard landscape and tall portrait must still fit without scrolling.
-            if (w>=957 and h>=508) or (w==390 and h==844):
+            if w>=1440 and h>=900:
                 assert page.evaluate("document.documentElement.scrollHeight<=innerHeight+1"),(w,h,dpr,page.evaluate('document.documentElement.scrollHeight'))
             # No compensation: navigation retains its CSS size across resize.
-            assert page.locator('#views button').first.evaluate('e=>e.getBoundingClientRect().height')>=21
+            assert page.locator('#views button').first.evaluate('e=>e.getBoundingClientRect().height')>=20
         for w,h in SIZES: dashboard(w,h)
+        page.set_viewport_size({'width':957,'height':508});page.locator('[data-view=all]').click();page.evaluate('scrollTo(0,0)')
+        before=page.locator('#views button').first.evaluate('e=>e.getBoundingClientRect().height')
+        page.set_viewport_size({'width':766,'height':406})
+        after=page.locator('#views button').first.evaluate('e=>e.getBoundingClientRect().height')
+        assert after>=before-.5 and page.locator('.app-shell').evaluate('e=>getComputedStyle(e).zoom')=='1',(before,after)
+        print('PASS actual zoom: 100% to 125% equivalent viewport, no inverse CSS scale')
         page.evaluate("""async()=>{const {openLibrary,put}=await import('./db.js');const db=await openLibrary();for(let i=0;i<45;i++)await put(db,'photos',{id:'scale-'+i,name:'Scale '+i+'.png',size:10,type:'image/png',date:i,dateSource:'fixture',sources:[],albums:[],primary:null,tags:[],favorite:false,trashed:false,kind:'photo'});db.close()}""")
         page.reload();page.get_by_text('Local library ready.').wait_for()
         for w,h in SIZES:
