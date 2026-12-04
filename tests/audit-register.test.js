@@ -25,3 +25,7 @@ test('asset integrity gates are mandatory before qualification and publication',
 test('native dependency evidence and manifest-aware cache remain mandatory',()=>{const w=readFileSync('.github/workflows/verify.yml','utf8');assert.throws(()=>checkGate(w.replace('python tool/dependency_provenance.py --target','true #')));assert.throws(()=>checkGate(w.replace("hashFiles('mobile/pubspec.yaml', 'mobile/tool/bootstrap.sh', 'mobile/tool/configure.py')","hashFiles('mobile/pubspec.lock')")))});
 
 test('web hotfix scope fixture tests cannot be omitted',()=>{const w=readFileSync('.github/workflows/verify.yml','utf8');assert.throws(()=>checkGate(w.replace('run: python3 tests/test-web-hotfix-scope.py','run: true')))});
+
+test('native Linux provisioning remains bounded',()=>{const w=readFileSync('.github/workflows/verify.yml','utf8');assert.throws(()=>checkGate(w.replace('timeout-minutes: 15\n        run: bash ../tools/install-linux-ci-deps.sh build','run: bash ../tools/install-linux-ci-deps.sh build')));assert.throws(()=>checkGate(w.replace('run: bash ../tools/install-linux-ci-deps.sh smoke','run: true')))});
+
+test('post-build native dependency verification remains mandatory',()=>{const w=readFileSync('.github/workflows/verify.yml','utf8');assert.throws(()=>checkGate(w.replace('run: python tool/verify_dependency_provenance.py --target','run: true #')));assert.throws(()=>checkGate(w.replace('run: python3 tests/test-post-build-dependency.py','run: true')))});

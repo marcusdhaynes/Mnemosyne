@@ -24,6 +24,13 @@ export function checkGate(workflow){
  }
  const nativeEvidenceBlock=block('native');
  if(!nativeEvidenceBlock.includes("hashFiles('mobile/pubspec.yaml', 'mobile/tool/bootstrap.sh', 'mobile/tool/configure.py')")||!nativeEvidenceBlock.includes('flutter --version --machine | python tool/dependency_provenance.py --target')||!nativeEvidenceBlock.includes('name: dependency-evidence-'))throw Error('Native dependency provenance or manifest-aware cache key missing');
+ const linuxProvision=block('native');
+ for(const phase of ['build','smoke'])if(!linuxProvision.includes('timeout-minutes: 15\n        run: bash ../tools/install-linux-ci-deps.sh '+phase))throw Error('Unbounded Linux dependency provisioning: '+phase);
+ if(!preflight.includes('run: python3 tests/test-linux-ci-deps.py'))throw Error('Missing Linux provisioning regression tests');
+ const finalDependency=block('native');
+ const finalCheck=finalDependency.indexOf('run: python tool/verify_dependency_provenance.py --target');
+ const finalArtifact=finalDependency.indexOf('name: mnemosyne-beta-');
+ if(finalCheck<0||finalArtifact<=finalCheck||!finalDependency.includes('name: post-build-dependency-')||!preflight.includes('run: python3 tests/test-post-build-dependency.py'))throw Error('Missing final native dependency verification');
  const pinnedActions=["actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09","actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444","actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1","actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961","actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f","actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131","subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2","android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407","reactivecircus/android-emulator-runner@b530d96654c385303d652368551fb075bc2f0b6b","actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b","actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa","actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e"];
  const usedActions=[...workflow.matchAll(/^[ \t]*(?:- )?uses:\s+([^\s#]+)/gm)].map(m=>m[1]);
  if(usedActions.some(action=>!pinnedActions.includes(action))||pinnedActions.some(action=>!usedActions.includes(action)))throw Error('Workflow action pin inventory changed; review upstream provenance before changing the allowlist');

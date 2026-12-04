@@ -24,6 +24,8 @@ jobs:
       - run: node tools/stage-vision.mjs
       - run: python3 tests/test-staged-assets.py
       - run: python3 tests/test-dependency-provenance.py
+      - run: python3 tests/test-linux-ci-deps.py
+      - run: python3 tests/test-post-build-dependency.py
       - run: python3 tests/test-web-hotfix-scope.py
       - run: python3 tools/verify-staged-assets.py --with-fixture
       - run: node tools/check-audit-register.mjs
@@ -256,7 +258,8 @@ jobs:
           cache: true
           pub-cache-key: "flutter-pub-:os:-:channel:-:version:-:arch:-:hash:-${{ hashFiles('mobile/pubspec.yaml', 'mobile/tool/bootstrap.sh', 'mobile/tool/configure.py') }}"
       - if: matrix.target == 'linux'
-        run: sudo apt-get update && sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libsqlite3-dev
+        timeout-minutes: 15
+        run: bash ../tools/install-linux-ci-deps.sh build
       - if: matrix.target == 'apk'
         uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
         with:
@@ -405,7 +408,8 @@ jobs:
           overwrite: true
       - name: Install Linux UI smoke test dependencies
         if: matrix.target == 'linux'
-        run: sudo apt-get update && sudo apt-get install -y xvfb xauth openbox xdotool scrot gdb gsettings-desktop-schemas
+        timeout-minutes: 15
+        run: bash ../tools/install-linux-ci-deps.sh smoke
       - name: Launch actual Linux release package and exercise album UI
         if: matrix.target == 'linux'
         run: xvfb-run -a -s '-screen 0 1280x900x24' python tool/linux_package_smoke.py --qualified qualified --output smoke-results
@@ -426,6 +430,16 @@ jobs:
           name: linux-ui-smoke-${{ github.sha }}
           path: mobile/smoke-results/
           if-no-files-found: ignore
+          overwrite: true
+      - name: Verify unchanged native dependency inputs after acceptance
+        timeout-minutes: 2
+        run: python tool/verify_dependency_provenance.py --target ${{ matrix.target }} --evidence dependency-evidence --output post-build-dependency.json
+      - name: Preserve final native dependency verification
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: post-build-dependency-${{ matrix.target }}-${{ github.sha }}
+          path: mobile/post-build-dependency.json
+          if-no-files-found: error
           overwrite: true
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
