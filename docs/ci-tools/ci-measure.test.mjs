@@ -1,0 +1,12 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {measure} from './ci-measure.mjs';
+const sha='a'.repeat(40);
+const run={id:1,run_attempt:1,head_sha:sha,head_branch:'main',status:'completed',conclusion:'success',created_at:'2026-01-01T00:00:00Z',run_started_at:'2026-01-01T00:00:01Z',updated_at:'2026-01-01T00:01:00Z'};
+const job={id:1,run_id:1,run_attempt:1,head_sha:sha,name:'web',status:'completed',conclusion:'success',started_at:'2026-01-01T00:00:02Z',completed_at:'2026-01-01T00:00:32Z',steps:[{name:'Run npm test',conclusion:'success',started_at:'2026-01-01T00:00:05Z',completed_at:'2026-01-01T00:00:10Z'}]};
+test('complete duration and phase',()=>{const m=measure(run,[{total_count:1,jobs:[job]}]);assert.equal(m.runner_wall_complete,true);assert.equal(m.observed_runner_wall_seconds,30);assert.equal(m.jobs[0].phases.test.seconds,5)});
+test('exclude skipped',()=>{const m=measure(run,[{total_count:2,jobs:[job,{...job,id:2,name:'deploy',conclusion:'skipped',completed_at:null}]}]);assert.equal(m.runner_wall_complete,true);assert.equal(m.publication_runner_wall_seconds,0)});
+test('pending duration is incomplete',()=>{const m=measure({...run,status:'in_progress'},[{total_count:1,jobs:[{...job,completed_at:null}]}]);assert.equal(m.runner_wall_complete,false);assert.equal(m.run_created_to_updated_seconds,null);assert.deepEqual(m.missing_job_durations,[1])});
+test('reject incomplete pages',()=>assert.throws(()=>measure(run,[{total_count:2,jobs:[job]}])));
+test('reject duplicates',()=>assert.throws(()=>measure(run,[{total_count:2,jobs:[job,job]}])));
+test('reject wrong attempt',()=>assert.throws(()=>measure(run,[{total_count:1,jobs:[{...job,run_attempt:2}]}])));
