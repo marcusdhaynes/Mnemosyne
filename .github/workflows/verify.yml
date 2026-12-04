@@ -274,7 +274,10 @@ jobs:
           flutter doctor -v
       - run: bash tool/bootstrap.sh
       - name: Record resolved native dependency provenance
-        run: python tool/dependency_provenance.py --target ${{ matrix.target }} --output dependency-evidence
+        timeout-minutes: 2
+        run: |
+          set -o pipefail
+          flutter --version --machine | python tool/dependency_provenance.py --target ${{ matrix.target }} --output dependency-evidence
       - name: Preserve resolved native dependency evidence
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:

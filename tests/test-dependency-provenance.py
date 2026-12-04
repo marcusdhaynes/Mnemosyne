@@ -1,4 +1,8 @@
 import hashlib
+import json
+import os
+import subprocess
+import sys
 import importlib.util
 from pathlib import Path
 import tempfile
@@ -42,4 +46,19 @@ class EvidenceTests(unittest.TestCase):
         self.out.mkdir()
         with self.assertRaises(FileExistsError): self.run_snapshot()
 
+    def invoke_cli(self, data):
+        return subprocess.run([sys.executable, str(Path(p.__file__).resolve()), '--target', 'windows', '--output', str(self.out)],
+                              input=data, text=True, capture_output=True, cwd=self.root,
+                              env=dict(os.environ, GITHUB_SHA='a'*40, GITHUB_RUN_ID='1', GITHUB_RUN_ATTEMPT='1'), timeout=15)
+    def test_cli_reads_sdk_from_stdin(self):
+        result = self.invoke_cli(json.dumps(self.sdk))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)['target'], 'windows')
+        self.assertTrue((self.out/'dependency-provenance.json').is_file())
+    def test_invalid_stdin_fails(self):
+        for data in ('', 'not json', '[]', '{"frameworkVersion":"wrong"}'):
+            self.assertNotEqual(self.invoke_cli(data).returncode, 0)
+            self.assertFalse(self.out.exists())
+
 if __name__ == '__main__': unittest.main()
+

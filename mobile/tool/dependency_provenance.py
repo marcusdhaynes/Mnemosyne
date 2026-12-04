@@ -5,7 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
-import subprocess
+import sys
 
 TARGETS = ('apk', 'ios', 'macos', 'windows', 'linux')
 
@@ -39,7 +39,9 @@ def main():
     parser.add_argument('--target', choices=TARGETS, required=True)
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
-    sdk = json.loads(subprocess.check_output(['bash','-c','flutter --version --machine'], text=True, timeout=90))
+    sdk = json.load(sys.stdin)
+    if not isinstance(sdk, dict):
+        raise ValueError('Expected Flutter SDK metadata object')
     print(json.dumps(snapshot(Path('.'), args.output, args.target, os.environ['GITHUB_SHA'],
                              os.environ['GITHUB_RUN_ID'], os.environ['GITHUB_RUN_ATTEMPT'], sdk), indent=2))
 
