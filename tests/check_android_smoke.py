@@ -152,3 +152,28 @@ with patch.object(smoke,'command',return_value='0') as cmd,patch.object(smoke,'w
     smoke.establish_root(['adb','-s','emulator-5554'])
     assert cmd.call_count==1 and ready.call_count==1
 print('PASS fresh accessibility evidence, failed dump rejection and preflight root establishment')
+
+# Actual emulator disconnect messages can include a quoted serial.
+for detail, expected in [
+    ("adb: device 'emulator-5554' not found", True),
+    ("adb: error: failed to get feature set: device 'emulator-5554' not found", True),
+    ('device "emulator-5556" not found', True),
+    ('error: device offline', True),
+    ('Permission denied', False),
+    ('remote object catalog.db does not exist', False),
+    ("device 'physical-device' not found", False),
+]:
+    error = subprocess.CalledProcessError(1, ['adb', 'pull'], stderr=detail)
+    assert transient_adb_error(error) == expected, detail
+    calls = []
+    def acquire_quoted(attempt):
+        calls.append(attempt)
+        if attempt == 0:
+            raise error
+        return ['verified album']
+    try:
+        assert retry_transport(acquire_quoted, lambda: calls.append('reconnect')) == ['verified album']
+        assert expected and calls == [0, 'reconnect', 1]
+    except subprocess.CalledProcessError:
+        assert not expected and calls == [0]
+print('PASS quoted emulator disconnect classification and fail-closed negative cases')

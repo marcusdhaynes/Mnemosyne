@@ -181,7 +181,7 @@ def transient_adb_error(error):
     return any(message in detail for message in (
         'device offline', 'device still connecting', 'transport is closing',
         'connection reset by peer', 'closed transport', 'device not found'
-    ))
+    )) or bool(re.search(r"\bdevice ['\"]emulator-\d+['\"] not found\b", detail))
 
 
 def retry_transport(operation, reconnect, attempts=4):
