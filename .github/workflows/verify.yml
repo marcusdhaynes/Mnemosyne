@@ -27,6 +27,7 @@ jobs:
       - run: python3 tests/test-linux-ci-deps.py
       - run: python3 tests/test-post-build-dependency.py
       - run: python3 tests/test-web-hotfix-scope.py
+      - run: python3 tests/test-select-web-hotfix.py
       - run: python3 tools/verify-staged-assets.py --with-fixture
       - run: node tools/check-audit-register.mjs
       - run: bash tests/ci-publication-guard.test.sh
@@ -226,6 +227,8 @@ jobs:
     steps:
       - run: echo "All web preflight checks and all three browser shards passed."
   native:
+    needs: [qualify-web-hotfix]
+    if: needs.qualify-web-hotfix.outputs.eligible != 'true'
     timeout-minutes: 95
     strategy:
       fail-fast: false
@@ -472,10 +475,10 @@ jobs:
           if-no-files-found: error
           overwrite: true
   qualify-web-hotfix:
-    # Narrow exception: only the listed browser layout/update files and policy
-    # documentation may differ from this exact fully-qualified native baseline.
-    needs: [web]
+    # Only main pushes with a proven earlier full qualification can skip native.
+    # Scope is decided before native starts; web remains mandatory on both paths.
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
       actions: read
@@ -485,13 +488,11 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           fetch-depth: 0
-      - name: Prove native source unchanged and baseline qualification succeeded
+      - name: Discover and verify exact native-qualified baseline
         id: scope
         env:
           GH_TOKEN: ${{ github.token }}
-          BASELINE: '82bead67e628198d4d794b457afc658b8766e293'
-          BASELINE_RUN: '46539112632'
-        run: bash tools/check-web-hotfix-scope.sh
+        run: python3 tools/select-web-hotfix.py
 
   deploy:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.qualify-web-hotfix.outputs.eligible != 'true'
