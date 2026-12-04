@@ -1,16 +1,16 @@
 # Mnemosyne CI/CD completion register
 
-Round 1 — 2026-12-03 (US Eastern). Scope: Universal GitHub CI/CD Master Directive + Continuous Development & Completion Directive. This is the authoritative tracked checklist; do not delete tasks or relax acceptance criteria. Register is stored on the dedicated `ci-completion-register` branch to keep the active main qualification untouched; documentation-only updates on this branch use [skip ci], not on application or deployment changes. Each category has four equally weighted measurable requirements. Only VERIFIED contributes credit; pending, unverified and blocked contribute zero. Evidence must be refreshed when relevant code/config changes. No N/A exclusions currently. New discovered requirements must be recorded and scoring adjusted transparently; no arbitrary completion claims.
+Round 2 — 2026-12-03 (US Eastern). Scope: Universal GitHub CI/CD Master Directive + Continuous Development & Completion Directive. This is the authoritative tracked checklist; do not delete tasks or relax acceptance criteria. Register is stored on the dedicated `ci-completion-register` branch to keep the active main qualification untouched; documentation-only updates on this branch use [skip ci], not on application or deployment changes. Each category has four equally weighted measurable requirements. Only VERIFIED contributes credit; pending, unverified and blocked contribute zero. Evidence must be refreshed when relevant code/config changes. No N/A exclusions currently. New discovered requirements must be recorded and scoring adjusted transparently; no arbitrary completion claims.
 
-Baseline: `c0a0aab013299d87ab793a3a545c26ee1556e443`, [successful run 47236833101](https://github.com/marcusdhaynes/Mnemosyne/actions/runs/47236833101), 29m37s (creation to last update). Optimized: `fe30e834fcf10ae0597651a452659be09d0cb104`, [active run 47242534796](https://github.com/marcusdhaynes/Mnemosyne/actions/runs/47242534796). Previous failed run [47159206169](https://github.com/marcusdhaynes/Mnemosyne/actions/runs/47159206169). Previous verified score: not established. Current verified score: **25.00%**. First measured register, not a claimed improvement from zero. Totals: 14 verified, 28 unverified, 9 pending, 1 blocked.
+Baseline: `c0a0aab013299d87ab793a3a545c26ee1556e443`, [successful run 47236833101](https://github.com/marcusdhaynes/Mnemosyne/actions/runs/47236833101), 29m37s (creation to last update). Optimized: `fe30e834fcf10ae0597651a452659be09d0cb104`, [active run 47242534796](https://github.com/marcusdhaynes/Mnemosyne/actions/runs/47242534796). Previous failed run [47159206169](https://github.com/marcusdhaynes/Mnemosyne/actions/runs/47159206169). Previous verified score: 25.00%. Current verified score: **33.75%**. Round gain: 8.75 percentage points. Totals: 18 verified, 26 unverified, 7 pending, 1 blocked.
 
 | Category | Weight | Verified | Completion | Contribution |
 |---|---:|---:|---:|---:|
 | Comprehensive Infrastructure Audit | 5% | 2/4 | 50% | 2.50 |
 | Root-Cause Failure Resolution | 15% | 1/4 | 25% | 3.75 |
-| Build Speed Optimization | 15% | 1/4 | 25% | 3.75 |
+| Build Speed Optimization | 15% | 2/4 | 50% | 7.50 |
 | Independent Platform Qualification | 10% | 1/4 | 25% | 2.50 |
-| Test Reliability and Coverage | 10% | 1/4 | 25% | 2.50 |
+| Test Reliability and Coverage | 10% | 2/4 | 50% | 5.00 |
 | Infrastructure Resilience and Recovery | 10% | 0/4 | 0% | 0.00 |
 | Dependency and Toolchain Stability | 5% | 0/4 | 0% | 0.00 |
 | Queue and Concurrency Management | 5% | 1/4 | 25% | 1.25 |
@@ -18,7 +18,7 @@ Baseline: `c0a0aab013299d87ab793a3a545c26ee1556e443`, [successful run 4723683310
 | Live Deployment and Cache Verification | 5% | 1/4 | 25% | 1.25 |
 | Security and Permission Integrity | 5% | 2/4 | 50% | 2.50 |
 | Application Preservation Verification | 5% | 1/4 | 25% | 1.25 |
-| Rollback and Regression Prevention | 5% | 1/4 | 25% | 1.25 |
+| Rollback and Regression Prevention | 5% | 3/4 | 75% | 3.75 |
 
 ## Tasks
 
@@ -37,7 +37,7 @@ Baseline: `c0a0aab013299d87ab793a3a545c26ee1556e443`, [successful run 4723683310
 |---|---|---|---|---|---|---|---|
 | ROOT-01 | P0 | Correct obsolete import selector failure | Replacement acceptance test passes and release workflow succeeds | VERIFIED | Browser acceptance test repaired; exact corrective commit full run succeeded | c0a0aab013299d87ab793a3a545c26ee1556e443 / run 47236833101 | None for known obsolete selector |
 | ROOT-02 | P0 | Resolve active workflow failures | Inspect each new failed job and demonstrate its resolution without bypassing checks | PENDING | Parallel workflow in progress; no result yet | fe30e834fcf10ae0597651a452659be09d0cb104 / run 47242534796 | Collect terminal job results |
-| ROOT-03 | P1 | Resolve recurrent cancellation/queue inefficiency | Prove superseded verification does not consume redundant runners or interrupt publication | UNVERIFIED | Five cancellations in recent run history; existing retire-stale job inspected | fe30e834fcf10ae0597651a452659be09d0cb104 / run 47242534796 | Design and measure safe supersession |
+| ROOT-03 | P1 | Resolve recurrent cancellation/queue inefficiency | Prove superseded verification does not consume redundant runners or interrupt publication | UNVERIFIED | Redundant run 47243659629 confirmed; detached candidate removes redundant retire-stale job and excludes documentation branch | 7c420523c6f5421db735905a56df9a9ea50c8f98 / run 47243659629 (diagnosis) | Apply and measure safe supersession |
 | ROOT-04 | P0 | Separate genuine application defects from CI failures | Classify every remaining failure with logs; leave application defects untouched | UNVERIFIED | Known prior import test classified; remaining platform/infrastructure audit incomplete | 04e9e91d2809b9c8f8b0e73b7e91492f1c5db674 / run 47159206169 | Complete cross-platform failure review |
 
 ### Build Speed Optimization (15%)
@@ -45,7 +45,7 @@ Baseline: `c0a0aab013299d87ab793a3a545c26ee1556e443`, [successful run 4723683310
 | ID | Priority | Requirement | Acceptance criterion | Status | Implementation / verification evidence | Commit / run | Remaining |
 |---|---|---|---|---|---|---|---|
 | SPEED-01 | P0 | Establish total workflow baseline | Record exact revision, successful workflow wall time and timestamp source | VERIFIED | Run created 00:31:13Z and updated 01:00:50Z; 1777 seconds | c0a0aab013299d87ab793a3a545c26ee1556e443 / run 47236833101 | None for aggregate baseline; separate timings below |
-| SPEED-02 | P0 | Parallel browser tests and reuse verified staged assets | All 45 scripts run across three mandatory shards using same-revision artifacts; successful execution | PENDING | Three shards of 15, mandatory aggregate and reusable OCR/vision/fixture assets committed | fe30e834fcf10ae0597651a452659be09d0cb104 / run 47242534796 | Await shard results |
+| SPEED-02 | P0 | Parallel browser tests and reuse verified staged assets | All 45 scripts run across three mandatory shards using same-revision artifacts; successful execution | VERIFIED | All three same-SHA browser shards passed; logs enumerate 15 distinct scripts each; web aggregate and preflight passed; downloads use exact-SHA assets | fe30e834fcf10ae0597651a452659be09d0cb104 / run 47243659629 (same revision; documentation branch), jobs 144741314450, 144741314457, 144741314634; aggregate 144742520157 | Main run still active; end-to-end speed tracked separately |
 | SPEED-03 | P1 | Optimize cache, dependency installs, compiler reuse and affected-platform routing | Audit cache keys and hit rates; eliminate proven redundant work while preserving coverage | UNVERIFIED | Flutter cache enabled; repeated browser setup and broad native matrix identified | fe30e834fcf10ae0597651a452659be09d0cb104 / run 47242534796 | Measure and implement safe cache/path changes |
 | SPEED-04 | P0 | Benchmark end-to-end improvement and runner consumption | Compare queue, cold/warm, test, build, packaging, deploy, commit-to-live and runner-seconds across equivalent repeated runs | UNVERIFIED | Aggregate baseline available; per-job API request timed out | c0a0aab013299d87ab793a3a545c26ee1556e443 / run 47236833101; fe30e834fcf10ae0597651a452659be09d0cb104 / run 47242534796 | Comparable phase-level measurements and repetitions |
 
@@ -62,7 +62,7 @@ Baseline: `c0a0aab013299d87ab793a3a545c26ee1556e443`, [successful run 4723683310
 
 | ID | Priority | Requirement | Acceptance criterion | Status | Implementation / verification evidence | Commit / run | Remaining |
 |---|---|---|---|---|---|---|---|
-| TEST-01 | P0 | Retain browser and native regression coverage | Inventory all 45 browser scripts, confirm exactly once execution and native checks retained | PENDING | Static comparison confirmed same 45 scripts; new CI checks enforce inventory and aggregate gate | fe30e834fcf10ae0597651a452659be09d0cb104 / run 47242534796 | Runtime evidence for all shards |
+| TEST-01 | P0 | Retain browser and native regression coverage | Inventory all 45 browser scripts, confirm exactly once execution and native checks retained | VERIFIED | All 45 unique scripts present in three successful shard logs; native job definitions preserved; four main native jobs passed, iOS remains in progress | fe30e834fcf10ae0597651a452659be09d0cb104 / run 47243659629 (same revision; documentation branch), jobs 144741314450, 144741314457, 144741314634; aggregate 144742520157; main 47242534796 | Full platform qualification tracked separately |
 | TEST-02 | P0 | Correct stale expectations without lowering test strength | Known obsolete import selector replaced by direct import, protected folder and cancellation checks; successful run | VERIFIED | Corrective baseline passed full workflow | c0a0aab013299d87ab793a3a545c26ee1556e443 / run 47236833101 | None for identified test |
 | TEST-03 | P1 | Replace fragile readiness and timing assumptions | Use bounded readiness checks and deterministic fixtures; verify repeated execution | PENDING | Server readiness polling and cleanup committed | fe30e834fcf10ae0597651a452659be09d0cb104 / run 47242534796 | Repeated execution and other timing audit |
 | TEST-04 | P0 | Audit test completeness and regression coverage | Review all required test suites and failure modes, including negative tests and release gate integrity | UNVERIFIED | Existing audit gate and new negative checks inspected | fe30e834fcf10ae0597651a452659be09d0cb104 / run 47242534796 | Full coverage audit and repeat qualification |
@@ -90,8 +90,8 @@ Baseline: `c0a0aab013299d87ab793a3a545c26ee1556e443`, [successful run 4723683310
 | ID | Priority | Requirement | Acceptance criterion | Status | Implementation / verification evidence | Commit / run | Remaining |
 |---|---|---|---|---|---|---|---|
 | QUEUE-01 | P1 | Consolidate CI changes | Verify optimization is a single main commit with no unrelated edits | VERIFIED | Compare API reports one commit and three infrastructure files only | fe30e834fcf10ae0597651a452659be09d0cb104 / run 47242534796 | None for optimization round |
-| QUEUE-02 | P0 | Safe cancellation and publication ordering | Prove supersession cannot interrupt publication or allow old builds to overwrite newer output | UNVERIFIED | Existing workflow concurrency and retire-stale logic reviewed | fe30e834fcf10ae0597651a452659be09d0cb104 / run 47242534796 | Design stale revision checks and verify concurrency |
-| QUEUE-03 | P1 | Reduce redundant runs from documentation and unrelated paths | Scope changes safely without weakening any required checks | UNVERIFIED | All pushes currently trigger workflow; register branch isolates this round | fe30e834fcf10ae0597651a452659be09d0cb104 / run 47242534796 | Evaluate safe routing |
+| QUEUE-02 | P0 | Safe cancellation and publication ordering | Prove supersession cannot interrupt publication or allow old builds to overwrite newer output | PENDING | Prepared detached candidate removes redundant active-run cancellation, retains non-cancelling concurrency, and adds exact current-main guards before Pages and beta publication. Exact guard/test blob hashes matched; local five-case test passed | 7c420523c6f5421db735905a56df9a9ea50c8f98 / not on main yet | Apply after active main run finishes; end-to-end concurrency and publication tests pending |
+| QUEUE-03 | P1 | Reduce redundant runs from documentation and unrelated paths | Scope changes safely without weakening any required checks | PENDING | Documentation-branch creation triggered redundant run 47243659629; candidate excludes exact tracking branch from push CI, preserving other push, PR and manual triggers | 7c420523c6f5421db735905a56df9a9ea50c8f98 / not on main yet | Verify routing after applying candidate; other path routing still open |
 | QUEUE-04 | P1 | Measure queue and runner utilization | Collect comparable job start/end and queue times; establish actual reductions | UNVERIFIED | Recent cancellation pattern documented | fe30e834fcf10ae0597651a452659be09d0cb104 / run 47242534796 | Per-job timing API and repeat runs |
 
 ### Artifact and Release Management (5%)
@@ -108,7 +108,7 @@ Baseline: `c0a0aab013299d87ab793a3a545c26ee1556e443`, [successful run 4723683310
 | ID | Priority | Requirement | Acceptance criterion | Status | Implementation / verification evidence | Commit / run | Remaining |
 |---|---|---|---|---|---|---|---|
 | LIVE-01 | P0 | Preserve live revision and service-worker stamp gate | Exact expected build-info and cache revision checked by mandatory deploy steps | VERIFIED | Baseline full workflow success; deploy verification script validates expected revision and cache stamp | c0a0aab013299d87ab793a3a545c26ee1556e443 / run 47236833101 | Baseline CI evidence, not fresh live read |
-| LIVE-02 | P0 | Independently verify current publicly served revision | Retrieve live build metadata and worker stamp and confirm actual published commit | BLOCKED | Public endpoint inaccessible via available web tool; GitHub baseline deployment gate succeeded | c0a0aab013299d87ab793a3a545c26ee1556e443 / run 47236833101 | Independent live endpoint access |
+| LIVE-02 | P0 | Independently verify current publicly served revision | Retrieve live build metadata and worker stamp and confirm actual published commit | BLOCKED | Fresh independent retrieval of build-info.js and sw.js returned inaccessible; baseline workflow had succeeded | fe30e834fcf10ae0597651a452659be09d0cb104 / main 47242534796 pending | Independent live endpoint access remains unavailable |
 | LIVE-03 | P0 | Confirm optimized live deployment and no stale overwrite | New exact-SHA build must be published and verified | PENDING | Latest optimized run active | fe30e834fcf10ae0597651a452659be09d0cb104 / run 47242534796 | Await qualified publication |
 | LIVE-04 | P1 | Verify routing, assets, cache refresh and local-data preservation | Exercise production startup and refresh with non-destructive synthetic data; verify existing URL/domain | UNVERIFIED | Prior cache bump and rollback tests retained | fe30e834fcf10ae0597651a452659be09d0cb104 / run 47242534796 | Fresh browser/live acceptance |
 
@@ -135,8 +135,8 @@ Baseline: `c0a0aab013299d87ab793a3a545c26ee1556e443`, [successful run 4723683310
 | ID | Priority | Requirement | Acceptance criterion | Status | Implementation / verification evidence | Commit / run | Remaining |
 |---|---|---|---|---|---|---|---|
 | ROLL-01 | P0 | Preserve historical checkpoints | Confirm workflow uses exact original rollback fixture revisions and no release/tag overwritten | VERIFIED | Original three historical fixture SHAs retained; previous beta releases still listed; no tag mutation performed | fe30e834fcf10ae0597651a452659be09d0cb104 / run 47242534796; c0a0aab013299d87ab793a3a545c26ee1556e443 / run 47236833101 | None for preservation |
-| ROLL-02 | P0 | Exercise rollback and data recovery | Run rollback rehearsal, legacy migration and backup acceptance after optimization | PENDING | Tests retained in mandatory shards | fe30e834fcf10ae0597651a452659be09d0cb104 / run 47242534796 | Await results |
-| ROLL-03 | P0 | Prevent regression of qualification gate | New negative tests reject missing shards, test inventory or incorrect stride; verify execution | PENDING | Gate guard and tests committed | fe30e834fcf10ae0597651a452659be09d0cb104 / run 47242534796 | CI result |
+| ROLL-02 | P0 | Exercise rollback and data recovery | Run rollback rehearsal, legacy migration and backup acceptance after optimization | VERIFIED | Same-SHA browser shard logs show successful rollback rehearsal (schema upgrade, unsafe downgrade refusal, archive restore), legacy migration and backup tests; aggregate passed | fe30e834fcf10ae0597651a452659be09d0cb104 / run 47243659629 (same revision; documentation branch), jobs 144741314450, 144741314457, 144741314634; aggregate 144742520157 | Fresh main deployment still pending |
+| ROLL-03 | P0 | Prevent regression of qualification gate | New negative tests reject missing shards, test inventory or incorrect stride; verify execution | VERIFIED | New gate checks included in successful npm/node preflight on main and same-SHA tracking-branch run; existing mandatory gate retained | fe30e834fcf10ae0597651a452659be09d0cb104 / main job 144736655188; branch preflight 144740749108 | New publication guard separately pending |
 | ROLL-04 | P0 | Final repeat qualification and recovery documentation | Complete repeat runs, prove failure-safe publication, document recovery and final acceptance evidence | UNVERIFIED | Previous full success; optimized run active | c0a0aab013299d87ab793a3a545c26ee1556e443 / run 47236833101; fe30e834fcf10ae0597651a452659be09d0cb104 / run 47242534796 | Final repeat runs and recovery documentation |
 
 ## Performance baseline and comparison
@@ -150,8 +150,17 @@ Baseline: `c0a0aab013299d87ab793a3a545c26ee1556e443`, [successful run 4723683310
 | Test, packaging, deployment phase durations | Job list request timed out | Pending |
 | Commit-to-live publication | Not independently measured | Pending |
 | Aggregate runner-seconds | Not measured | Pending |
-| Browser script distribution | 45 sequential | 3 x 15 planned; actual time pending |
+| Browser script distribution | 45 sequential | 3 x 15 executed successfully on same-SHA branch run |
 
 Release inventory: [baseline beta](https://github.com/marcusdhaynes/Mnemosyne/releases/tag/beta-0.4.8-30-c0a0aab01329) contains five native packages and two evidence assets. iOS unsigned; do not claim physical-device signing. Public build-info.js and sw.js were inaccessible to the independent retrieval tool. No app files, data, credentials, release tags, checkpoints or billing settings modified in this round. Current main is not changed by this register. Next: inspect run 47242534796 terminal results, collect phase and runner times, repair actual failures, then audit cache/action pins and safe publication ordering without changing the application. Final acceptance requires all applicable tasks verified, repeated runs, actual live evidence and no open blockers.
 
-**INCOMPLETE — 25.00%**
+
+## Round 2 evidence and implementation
+
+- Main run 47242534796 still active: web preflight, browser shards 1/2, Windows/macOS/Linux/Android passed; iOS and shard 0 active at inspection. Publication not confirmed.
+- Same-revision [tracking branch run 47243659629](https://github.com/marcusdhaynes/Mnemosyne/actions/runs/47243659629): web preflight, all three browser shards and aggregate passed. Inspected all 45 script groups, exactly 15 per shard, no duplicate scripts. Individual shard logs spanned approximately 112, 75 and 86 seconds including setup/cleanup (first to last log timestamps); these are not a comparable baseline speed measurement or total runner consumption.
+- Redundant tracking-branch run revealed branch creation itself triggers full CI. Prepared [infrastructure candidate 7c42052](https://github.com/marcusdhaynes/Mnemosyne/commit/7c420523c6f5421db735905a56df9a9ea50c8f98) as a direct child of main fe30e834fcf10ae0597651a452659be09d0cb104, without moving main while its run is active. Candidate includes exact tracking-branch push exclusion, removal of redundant active-run cancellation and its write permission, finite Pages job timeouts, current-main checks immediately before Pages publish and beta draft creation/promotion, and negative tests for guards. Existing aggregate release gate and historical checkpoints remain unchanged. Stale draft may remain unpublished if main advances mid-release; no automatic deletion or overwrite. A head check cannot atomically lock a concurrent push, so serialized publication and concurrency behavior still require integration verification.
+- Candidate comparison: exactly five CI/test files changed, no application sources/assets. Local bash syntax and mock test succeeded for matching, stale, empty, transport-error and malformed SHA. Local test and helper bytes verified against Git blob SHAs bf75855ad9397e49930004f56913845488a7e6a2 and 3444f67bcb6a3b74f1f0c963c87721011f2f910b. Candidate workflow itself has not executed; no credit for unverified queue changes.
+- Next: confirm terminal main run, then fast-forward candidate only if main remains at its parent; otherwise rebase/review safely. Capture job timings and full live/qualification evidence. Do not trigger additional redundant full CI while active. No application files, data, security settings, credentials or rollback checkpoints changed.
+
+**INCOMPLETE — 33.75%**
