@@ -32,7 +32,7 @@ jobs:
                 }
               }
             }
-  web:
+  web-preflight:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -77,65 +77,6 @@ jobs:
       - run: python tests/check_android_smoke.py
       - run: python tests/check_android_build_retry.py
       - run: python tests/check_ios_smoke.py
-      - run: pip install playwright && python -m playwright install --with-deps chromium
-      - name: Prepare isolated historical browser fixtures
-        run: |
-          set -euo pipefail
-          mkdir -p web/rollback-fixtures/{baseline,prior,pre-replacement}
-          git fetch --no-tags --depth=1 origin c8e7aeaa359cae808247e98d2b5b6aa2498d9121 8cf9d41fd13023925e45be1d8e54636a4d21ef9b c504614d23e50884d8882bfccf0880f326d82959
-          git show c8e7aeaa359cae808247e98d2b5b6aa2498d9121:web/db.js > web/rollback-fixtures/baseline/db.js
-          git show c504614d23e50884d8882bfccf0880f326d82959:web/db.js > web/rollback-fixtures/pre-replacement/db.js
-          git archive 8cf9d41fd13023925e45be1d8e54636a4d21ef9b web | tar -x -C web/rollback-fixtures/prior --strip-components=1
-          printf '<!doctype html><title>Isolated rollback fixture</title>' > web/rollback-fixtures/blank.html
-      - run: command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
-      - run: |
-          python -m http.server 8765 --directory web &
-          sleep 2
-          python tests/browser_test.py
-          python tests/browser_scale_test.py
-          python tests/browser_backup_test.py
-          python tests/browser_rollback_rehearsal_test.py
-          python tests/browser_recognition_backup_test.py
-          python tests/browser_encrypted_backup_test.py
-          python tests/browser_legacy_migration_test.py
-          python tests/browser_thumbnail_cache_test.py
-          python tests/browser_persistent_thumbnail_budget_test.py
-          python tests/browser_album_tree_test.py
-          python tests/browser_bulk_test.py
-          python tests/browser_filing_rules_test.py
-          python tests/browser_smart_collections_test.py
-          python tests/browser_indexed_search_test.py
-          python tests/browser_catalog_journal_test.py
-          python tests/browser_deferred_index_test.py
-          python tests/browser_import_session_test.py
-          python tests/browser_image_metadata_test.py
-          python tests/browser_visual_duplicates_test.py
-          python tests/browser_visual_groups_test.py
-          python tests/browser_indexed_visual_groups_test.py
-          python tests/browser_visual_index_job_test.py
-          python tests/browser_timeline_test.py
-          python tests/browser_people_groups_test.py
-          python tests/browser_library_integrity_test.py
-          python tests/browser_library_recovery_test.py
-          python tests/browser_source_reconciliation_test.py
-          python tests/browser_source_sync_test.py
-          python tests/browser_storage_management_test.py
-          python tests/browser_advanced_search_test.py
-          python tests/browser_advanced_index_test.py
-          python tests/browser_related_media_test.py
-          python tests/browser_memory_collections_test.py
-          python tests/browser_media_classification_test.py
-          python tests/browser_visual_content_test.py
-          python tests/browser_content_index_test.py
-          python tests/browser_face_regions_test.py
-          python tests/browser_face_batch_test.py
-          python tests/browser_document_text_test.py
-          python tests/browser_local_ocr_test.py
-          python tests/browser_unified_search_test.py
-          python tests/browser_document_signatures_test.py
-          python tests/browser_document_relevance_test.py
-          python tests/browser_context_search_test.py
-          python tests/browser_subject_vision_test.py
       - uses: actions/upload-artifact@v4
         with:
           name: tested-ocr-assets-${{ github.sha }}
@@ -148,6 +89,130 @@ jobs:
           path: web/vendor/vision-v1/
           if-no-files-found: error
           overwrite: true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tested-browser-fixture-${{ github.sha }}
+          path: web/test-fixtures/mobilenet-cat.jpg
+          if-no-files-found: error
+          overwrite: true
+  web-browser:
+    needs: [web-preflight]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.16.0'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: tested-ocr-assets-${{ github.sha }}
+          path: web/vendor/ocr-v1/
+      - uses: actions/download-artifact@v4
+        with:
+          name: tested-vision-assets-${{ github.sha }}
+          path: web/vendor/vision-v1/
+      - uses: actions/download-artifact@v4
+        with:
+          name: tested-browser-fixture-${{ github.sha }}
+          path: web/test-fixtures/
+      - run: python -m pip install cryptography==46.0.4 playwright && python -m playwright install --with-deps chromium
+      - name: Prepare isolated historical browser fixtures
+        run: |
+          set -euo pipefail
+          mkdir -p web/rollback-fixtures/{baseline,prior,pre-replacement}
+          git fetch --no-tags --depth=1 origin c8e7aeaa359cae808247e98d2b5b6aa2498d9121 8cf9d41fd13023925e45be1d8e54636a4d21ef9b c504614d23e50884d8882bfccf0880f326d82959
+          git show c8e7aeaa359cae808247e98d2b5b6aa2498d9121:web/db.js > web/rollback-fixtures/baseline/db.js
+          git show c504614d23e50884d8882bfccf0880f326d82959:web/db.js > web/rollback-fixtures/pre-replacement/db.js
+          git archive 8cf9d41fd13023925e45be1d8e54636a4d21ef9b web | tar -x -C web/rollback-fixtures/prior --strip-components=1
+          printf '<!doctype html><title>Isolated rollback fixture</title>' > web/rollback-fixtures/blank.html
+      - run: command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+      - run: |
+          set -euo pipefail
+          python -m http.server 8765 --bind 127.0.0.1 --directory web > browser-server.log 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for attempt in {1..30}; do
+            if curl --silent --fail --max-time 2 http://127.0.0.1:8765/ >/dev/null; then break; fi
+            kill -0 "$server"
+            sleep 1
+          done
+          curl --silent --fail --max-time 2 http://127.0.0.1:8765/ >/dev/null
+          tests=(
+            tests/browser_test.py
+            tests/browser_scale_test.py
+            tests/browser_backup_test.py
+            tests/browser_rollback_rehearsal_test.py
+            tests/browser_recognition_backup_test.py
+            tests/browser_encrypted_backup_test.py
+            tests/browser_legacy_migration_test.py
+            tests/browser_thumbnail_cache_test.py
+            tests/browser_persistent_thumbnail_budget_test.py
+            tests/browser_album_tree_test.py
+            tests/browser_bulk_test.py
+            tests/browser_filing_rules_test.py
+            tests/browser_smart_collections_test.py
+            tests/browser_indexed_search_test.py
+            tests/browser_catalog_journal_test.py
+            tests/browser_deferred_index_test.py
+            tests/browser_import_session_test.py
+            tests/browser_image_metadata_test.py
+            tests/browser_visual_duplicates_test.py
+            tests/browser_visual_groups_test.py
+            tests/browser_indexed_visual_groups_test.py
+            tests/browser_visual_index_job_test.py
+            tests/browser_timeline_test.py
+            tests/browser_people_groups_test.py
+            tests/browser_library_integrity_test.py
+            tests/browser_library_recovery_test.py
+            tests/browser_source_reconciliation_test.py
+            tests/browser_source_sync_test.py
+            tests/browser_storage_management_test.py
+            tests/browser_advanced_search_test.py
+            tests/browser_advanced_index_test.py
+            tests/browser_related_media_test.py
+            tests/browser_memory_collections_test.py
+            tests/browser_media_classification_test.py
+            tests/browser_visual_content_test.py
+            tests/browser_content_index_test.py
+            tests/browser_face_regions_test.py
+            tests/browser_face_batch_test.py
+            tests/browser_document_text_test.py
+            tests/browser_local_ocr_test.py
+            tests/browser_unified_search_test.py
+            tests/browser_document_signatures_test.py
+            tests/browser_document_relevance_test.py
+            tests/browser_context_search_test.py
+            tests/browser_subject_vision_test.py
+          )
+          test "${#tests[@]}" -eq 45
+          for ((i=SHARD; i<${#tests[@]}; i+=3)); do
+            echo "::group::${tests[i]}"
+            python "${tests[i]}"
+            echo "::endgroup::"
+          done
+        env:
+          SHARD: ${{ matrix.shard }}
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: browser-server-shard-${{ matrix.shard }}-${{ github.sha }}
+          path: browser-server.log
+          if-no-files-found: ignore
+          overwrite: true
+  web:
+    needs: [web-preflight, web-browser]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "All web preflight checks and all three browser shards passed."
   native:
     timeout-minutes: 95
     strategy:
