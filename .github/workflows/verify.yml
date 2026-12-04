@@ -26,6 +26,7 @@ jobs:
       - run: bash tests/ci-publication-guard.test.sh
       - run: python3 tests/test-wait-pages-artifact.py
       - run: python3 tests/test-configure-browser-apt.py
+      - run: python3 tests/test-linux-smoke-focus.py
       - run: node --test tests/audit-register.test.js tests/recognition-backup.test.js tests/encrypted-backup.test.js tests/legacy-migration.test.js tests/thumbnail-cache.test.js tests/persistent-thumbnail-budget.test.js
       - run: npm test
       - run: node --test tests/published-build.test.js

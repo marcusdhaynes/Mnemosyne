@@ -26,7 +26,7 @@ def wait_for(fn, description, process=None, seconds=45):
     raise RuntimeError('Timed out: '+description)
 
 def xdo(*args):
-    return subprocess.check_output(['xdotool',*map(str,args)],text=True,stderr=subprocess.DEVNULL).strip()
+    return subprocess.check_output(['xdotool',*map(str,args)],text=True,stderr=subprocess.DEVNULL,timeout=15).strip()
 
 def window(pid):
     # In diagnostic mode GDB is the parent of the actual application.
@@ -53,6 +53,23 @@ def database(data):
 def names(path):
     with sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True,timeout=1) as db:
         return {r[0] for r in db.execute('SELECT name FROM albums')}
+
+def create_album_with_keyboard(wid, album, process, *, send=xdo, wait=wait_for, sleep=time.sleep):
+    # Never send input to a different application's window. A failed focus
+    # check is a test failure, not grounds to bypass the catalog assertion.
+    send('windowactivate','--sync',wid)
+    wait(lambda:send('getactivewindow')==wid,'active application window',process)
+    sleep(2)
+    def focused():
+        if process.poll() is not None or send('getactivewindow')!=wid:
+            raise RuntimeError('Application window lost focus during album creation')
+    focused()
+    send('key','--clearmodifiers','ctrl+n')
+    sleep(.6)
+    focused()
+    send('type','--clearmodifiers','--delay','25',album)
+    focused()
+    send('key','Return')
 
 def run(qualified,output):
     output.mkdir(parents=True,exist_ok=True)
@@ -92,12 +109,7 @@ def run(qualified,output):
                         report['checks'].append({'name':'album_persisted_after_restart','status':'passed'})
                     # Exercise compact toolbar layout during the second launch.
                     if phase==2:xdo('windowsize',wid,600,760)
-                    xdo('windowactivate','--sync',wid)
-                    time.sleep(2)
-                    xdo('key','--clearmodifiers','ctrl+n')
-                    time.sleep(.6)
-                    xdo('type','--clearmodifiers',album)
-                    xdo('key','Return')
+                    create_album_with_keyboard(wid,album,process)
                     wait_for(lambda:album in names(db),'album created through UI',process)
                     report['checks'].append({'name':f'create_album_ui_{phase}','status':'passed'})
                     # Let the route dismissal and redraw finish before capturing
@@ -117,6 +129,17 @@ def run(qualified,output):
             report['checks'].append({'name':'catalog_integrity','status':'passed'})
         except Exception as error:
             report['error']=str(error)
+            # Capture the original failure before killing the app or running GDB.
+            # Diagnostic errors must not replace the mandatory test failure.
+            try:
+                subprocess.run(['scrot','-o',str(output/'failure.png')],check=True,timeout=10)
+            except Exception as diagnostic:
+                report['screenshot_error']=str(diagnostic)
+            try:
+                report['active_window_on_failure']=xdo('getactivewindow')
+                report['keyboard_focus_on_failure']=xdo('getwindowfocus')
+            except Exception as diagnostic:
+                report['focus_diagnostic_error']=str(diagnostic)
             raise
         finally:
             if process is not None and process.poll() is None:
