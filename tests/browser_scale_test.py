@@ -25,7 +25,9 @@ with sync_playwright() as p:
     native.add_init_script("""(()=>{window.__minternetMnemosyne=true;window.open=url=>{window.nativeToken=new URL(url).searchParams.get('token');return null}})()""")
     n=native.new_page();n.goto(URL);n.get_by_text('Local library ready.').wait_for()
     assert n.evaluate('window.__minternetMnemosyne===true')
-    n.locator('#import').click();n.locator('#chooseNativeFolder').click()
+    n.locator('#import').click()
+    assert n.locator('#importDialog').count()==0
+    n.wait_for_function('typeof window.nativeToken === "string"')
     assert n.evaluate("""()=>!window.__mnemosyneNativeReceive('wrong',{type:'begin'})&&window.__mnemosyneNativeReceive(window.nativeToken,{type:'begin'})""")
     assert n.evaluate("""()=>{const call=m=>window.__mnemosyneNativeReceive(window.nativeToken,m),data='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==',size=atob(data).length;return call({type:'ready'})&&call({type:'file',name:'native.png',path:'Photos/native.png',size,modified:1700000000000})&&call({type:'chunk',data})&&call({type:'end'})&&call({type:'finish',skipped:0})}""")
     n.get_by_text('Finished: 1 new, 0 duplicates, 0 failed.',exact=False).wait_for()
@@ -41,23 +43,28 @@ with sync_playwright() as p:
         # Protected folder rejection, picker cancellation and explicit snapshot fallback.
         page.evaluate("""()=>{window.originalPicker=window.showDirectoryPicker;window.folderInputClicks=0;window.originalFolderClick=document.getElementById('folder').click;document.getElementById('folder').click=()=>window.folderInputClicks++;window.showDirectoryPicker=async()=>{throw new DOMException('Protected folder','SecurityError')}}""")
         page.locator('#import').click()
-        page.locator('#chooseFolder').click()
-        expect(page.locator('#folderNotice')).to_contain_text('Protected system folders')
-        expect(page.locator('#importDialog')).to_be_visible()
+        expect(page.locator('#status')).to_contain_text('Protected system folders')
+        assert page.locator('#importDialog').count()==0
         assert page.evaluate('window.folderInputClicks')==0
         page.evaluate("""()=>{window.showDirectoryPicker=async()=>{throw new DOMException('No selection','AbortError')}}""")
-        page.locator('#chooseFolder').click()
-        expect(page.locator('#folderNotice')).to_contain_text('No folder was connected')
+        page.locator('#navImports').click()
+        expect(page.locator('#status')).to_contain_text('No folder was connected')
         assert page.evaluate('window.folderInputClicks')==0
         page.evaluate('window.showDirectoryPicker=undefined')
+        page.locator('#import').click()
+        assert page.evaluate('window.folderInputClicks')==1
+        assert page.locator('dialog[open]').count()==0
+        # Manual folder options remain available only from Settings.
+        page.locator('#navSettings').click()
+        page.locator('#importSettings summary').click()
         page.locator('#chooseFolder').click()
         expect(page.locator('#folderNotice')).to_contain_text('not supported')
         page.locator('#chooseFolderCopy').click()
-        assert page.evaluate('window.folderInputClicks')==1
-        expect(page.locator('#importDialog')).to_be_visible()
+        assert page.evaluate('window.folderInputClicks')==2
+        expect(page.locator('#settingsOverview')).to_be_visible()
         page.evaluate("""()=>{window.showDirectoryPicker=window.originalPicker;document.getElementById('folder').click=window.originalFolderClick}""")
-        page.locator('#importDialog [data-close]').click()
-        print('PASS protected-folder error, cancellation, unsupported API and explicit one-time import selection')
+        page.locator('#settingsOverview [data-close]').click()
+        print('PASS direct import without modal; protected folder, cancellation, fallback and manual settings')
 
         def dashboard(w,h):
             page.set_viewport_size({'width':w,'height':h})
