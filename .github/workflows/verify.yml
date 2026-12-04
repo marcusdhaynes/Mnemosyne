@@ -1,5 +1,9 @@
 name: Mnemosyne verification and gated deployment
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+    branches-ignore: [ci-completion-register]
+  pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 # Keep active verification running; GitHub replaces older pending runs in this group.
@@ -7,31 +11,6 @@ concurrency:
   group: mnemosyne-verify-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: false
 jobs:
-  retire-stale:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      actions: write
-      contents: read
-    steps:
-      - uses: actions/github-script@v7
-        with:
-          script: |
-            const {owner, repo} = context.repo;
-            const current = await github.rest.actions.getWorkflowRun({owner, repo, run_id: context.runId});
-            for (const status of ['queued', 'in_progress', 'requested', 'waiting', 'pending']) {
-              const runs = await github.paginate(github.rest.actions.listWorkflowRuns, {owner, repo, workflow_id: current.data.workflow_id, branch: 'main', event: 'push', status, per_page: 100});
-              for (const run of runs) {
-                if (run.id === context.runId || run.run_number >= current.data.run_number) continue;
-                try {
-                  await github.rest.actions.cancelWorkflowRun({owner, repo, run_id: run.id});
-                  core.info('Cancelled obsolete verification run ' + run.id);
-                } catch (error) {
-                  core.warning('Could not cancel ' + run.id + ': ' + error.message);
-                }
-              }
-            }
   web-preflight:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -43,6 +22,8 @@ jobs:
       - run: node tools/stage-ocr.mjs
       - run: node tools/stage-vision.mjs
       - run: node tools/check-audit-register.mjs
+      - run: bash tests/ci-publication-guard.test.sh
+      - run: python3 tests/test-wait-pages-artifact.py
       - run: node --test tests/audit-register.test.js tests/recognition-backup.test.js tests/encrypted-backup.test.js tests/legacy-migration.test.js tests/thumbnail-cache.test.js tests/persistent-thumbnail-budget.test.js
       - run: npm test
       - run: node --test tests/published-build.test.js
@@ -97,8 +78,9 @@ jobs:
           overwrite: true
   web-browser:
     needs: [web-preflight]
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+    runs-on: ubuntu-24.04
+    # Bound individual network/setup phases; reserve time for mandatory tests.
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -123,7 +105,20 @@ jobs:
         with:
           name: tested-browser-fixture-${{ github.sha }}
           path: web/test-fixtures/
-      - run: python -m pip install cryptography==46.0.4 playwright && python -m playwright install --with-deps chromium
+      - name: Install verified browser test Python dependencies
+        timeout-minutes: 5
+        run: python -m pip install --timeout 30 --retries 3 cryptography==46.0.4 playwright==1.65.3
+      - name: Bound package manager network requests on disposable runner
+        run: |
+          printf '%s\n' 'Acquire::Retries "3";' 'Acquire::http::Timeout "30";' 'Acquire::https::Timeout "30";' | sudo tee /etc/apt/apt.conf.d/99-mnemosyne-ci >/dev/null
+      - name: Install Chromium system dependencies
+        timeout-minutes: 15
+        run: python -m playwright install-deps chromium
+      - name: Install matching Chromium browser
+        timeout-minutes: 8
+        env:
+          PLAYWRIGHT_DOWNLOAD_CONNECTION_TIMEOUT: '60000'
+        run: python -m playwright install chromium
       - name: Prepare isolated historical browser fixtures
         run: |
           set -euo pipefail
@@ -133,8 +128,12 @@ jobs:
           git show c504614d23e50884d8882bfccf0880f326d82959:web/db.js > web/rollback-fixtures/pre-replacement/db.js
           git archive 8cf9d41fd13023925e45be1d8e54636a4d21ef9b web | tar -x -C web/rollback-fixtures/prior --strip-components=1
           printf '<!doctype html><title>Isolated rollback fixture</title>' > web/rollback-fixtures/blank.html
-      - run: command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
-      - run: |
+      - name: Ensure FFmpeg fixture tool is available
+        timeout-minutes: 10
+        run: command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+      - name: Execute every assigned browser test
+        timeout-minutes: 15
+        run: |
           set -euo pipefail
           python -m http.server 8765 --bind 127.0.0.1 --directory web > browser-server.log 2>&1 &
           server=$!
@@ -475,8 +474,10 @@ jobs:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.qualify-web-hotfix.outputs.eligible != 'true'
     needs: [qualify-release, qualify-web-hotfix]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
+      actions: read
       pages: write
       id-token: write
     concurrency:
@@ -505,6 +506,12 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: web
+      - name: Wait for exact-run Pages artifact visibility
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/wait-pages-artifact.py
+      - name: Reject superseded main revision before Pages publication
+        run: bash tools/assert-current-main.sh "$GITHUB_SHA"
       - id: deployment
         uses: actions/deploy-pages@v4
       - name: Verify publicly served build revision and cache stamp
@@ -516,8 +523,10 @@ jobs:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.qualify-web-hotfix.outputs.eligible == 'true'
     needs: [web, qualify-web-hotfix]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
+      actions: read
       pages: write
       id-token: write
     concurrency:
@@ -546,6 +555,12 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: web
+      - name: Wait for exact-run Pages artifact visibility
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/wait-pages-artifact.py
+      - name: Reject superseded main revision before Pages publication
+        run: bash tools/assert-current-main.sh "$GITHUB_SHA"
       - id: deployment
         uses: actions/deploy-pages@v4
       - name: Verify publicly served build revision and cache stamp
@@ -591,9 +606,11 @@ jobs:
           # Never replace or modify an existing release or tag.
           if gh release view "$TAG" >/dev/null 2>&1; then echo "Release already exists; review manually"; exit 1; fi
           if git ls-remote --exit-code origin "refs/tags/$TAG" >/dev/null; then echo "Tag already exists"; exit 1; else rc=$?; test "$rc" -eq 2; fi
+          bash tools/assert-current-main.sh "$GITHUB_SHA"
           gh release create "$TAG" distribution/* --target "$GITHUB_SHA" --draft --prerelease --title "Mnemosyne $VERSION beta" --notes "Automated beta from commit $GITHUB_SHA. Includes five native packages, qualification report and SHA-256 checksums. iOS is unsigned; other signing and physical device acceptance are not established. Not a stable release."
           ID="$(gh release view "$TAG" --json databaseId --jq .databaseId)"
           gh api "repos/$GITHUB_REPOSITORY/releases/$ID" > remote-release.json
           python mobile/tool/distribution.py verify-remote --output distribution --remote remote-release.json --commit "$GITHUB_SHA" --tag "$TAG"
+          bash tools/assert-current-main.sh "$GITHUB_SHA"
           gh release edit "$TAG" --draft=false --prerelease --latest=false
           gh release view "$TAG" --json url,isDraft,isPrerelease

@@ -96,6 +96,23 @@ def logged(args, path, timeout):
                        check=True,timeout=timeout)
 
 
+def prepare_simulator_app(udid, defines, output, *, cmd=command, build=logged, clock=time.monotonic):
+    """Overlap independent simulator boot and generic simulator compilation.
+    The readiness gate still must pass before any device interaction.
+    """
+    start=clock()
+    cmd('xcrun','simctl','boot',udid)
+    build_start=clock()
+    build(['flutter','build','ios','--simulator','--debug',*defines],
+          output/'simulator-build.log',1200)
+    build_end=clock()
+    cmd('xcrun','simctl','bootstatus',udid,'-b',timeout=240)
+    end=clock()
+    return {'simulator_prepare_seconds':round(end-start,3),
+            'simulator_build_seconds':round(build_end-build_start,3),
+            'remaining_boot_wait_seconds':round(end-build_end,3)}
+
+
 def run(output, qualified, version, commit):
     if sys.platform!='darwin' or os.environ.get('GITHUB_ACTIONS')!='true':
         raise RuntimeError('Requires a disposable GitHub macOS runner')
@@ -124,21 +141,20 @@ def run(output, qualified, version, commit):
         if not re.fullmatch(r'[0-9A-Fa-f-]{36}',udid):
             raise ValueError('Unexpected simulator identifier')
         report.update({'simulator':udid,'runtime':runtime,'device_type':dtype})
-        command('xcrun','simctl','boot',udid)
-        command('xcrun','simctl','bootstatus',udid,'-b',timeout=240)
         defines=[f'--dart-define=BUILD_SHA={commit}','--dart-define=BUILD_CHANNEL=beta']
         with tempfile.TemporaryDirectory(prefix='mnemosyne-ios-normal-') as tmp:
-            logged(['flutter','build','ios','--simulator','--debug',*defines],
-                   output/'simulator-build.log',1200)
+            report['phase_timings']=prepare_simulator_app(udid,defines,output)
             normal=Path(tmp)/'Runner.app'
             shutil.copytree('build/ios/iphonesimulator/Runner.app',normal,symlinks=True)
             bid=bundle_identity(normal,version)
             report['bundle_id']=bid
             # Use the integration_test host driver; keep the application installed/running
             # until host-side persistence evidence is collected. Never reconstruct a catalog.
+            integration_start=time.monotonic()
             logged(['flutter','drive','--driver=test_driver/ios_integration_driver.dart',
                     '--target=integration_test/ios_library_test.dart','--keep-app-running',
                     '-d',udid,*defines],output/'integration-test.log',1200)
+            report['phase_timings']['integration_seconds']=round(time.monotonic()-integration_start,3)
             (output/'installed-apps-after-test.txt').write_text(command('xcrun','simctl','listapps',udid))
             report['checks'].append('simulator_widget_interaction_passed')
             container=Path(command('xcrun','simctl','get_app_container',udid,bid,'data'))
