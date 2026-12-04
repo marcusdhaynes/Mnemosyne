@@ -23,7 +23,8 @@ export function checkGate(workflow){
   if(guard<0||stamp<=guard)throw Error('Publication asset integrity guard missing: '+name);
  }
  const nativeEvidenceBlock=block('native');
- if(!nativeEvidenceBlock.includes("hashFiles('mobile/pubspec.yaml', 'mobile/tool/bootstrap.sh', 'mobile/tool/configure.py')")||!nativeEvidenceBlock.includes('flutter --version --machine | python tool/dependency_provenance.py --target')||!nativeEvidenceBlock.includes('name: dependency-evidence-'))throw Error('Native dependency provenance or manifest-aware cache key missing');
+ if(!nativeEvidenceBlock.includes("hashFiles('mobile/pubspec.yaml', 'mobile/pubspec.lock', 'mobile/tool/bootstrap.sh', 'mobile/tool/configure.py')")||!nativeEvidenceBlock.includes('flutter --version --machine | python tool/dependency_provenance.py --target')||!nativeEvidenceBlock.includes('name: dependency-evidence-'))throw Error('Native dependency provenance or manifest-aware cache key missing');
+ if((nativeEvidenceBlock.match(/run: git diff --exit-code -- pubspec\.lock/g)||[]).length!==2||!nativeEvidenceBlock.includes('Reject lockfile drift after native bootstrap')||!nativeEvidenceBlock.includes('Reject lockfile drift after native acceptance'))throw Error('Native committed lockfile drift checks missing');
  const linuxProvision=block('native');
  for(const phase of ['build','smoke'])if(!linuxProvision.includes('timeout-minutes: 15\n        run: bash ../tools/install-linux-ci-deps.sh '+phase))throw Error('Unbounded Linux dependency provisioning: '+phase);
  if(!preflight.includes('run: python3 tests/test-linux-ci-deps.py'))throw Error('Missing Linux provisioning regression tests');

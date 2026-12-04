@@ -259,7 +259,7 @@ jobs:
           flutter-version: '3.50.1'
           channel: stable
           cache: true
-          pub-cache-key: "flutter-pub-:os:-:channel:-:version:-:arch:-:hash:-${{ hashFiles('mobile/pubspec.yaml', 'mobile/tool/bootstrap.sh', 'mobile/tool/configure.py') }}"
+          pub-cache-key: "flutter-pub-:os:-:channel:-:version:-:arch:-:hash:-${{ hashFiles('mobile/pubspec.yaml', 'mobile/pubspec.lock', 'mobile/tool/bootstrap.sh', 'mobile/tool/configure.py') }}"
       - if: matrix.target == 'linux'
         timeout-minutes: 15
         run: bash ../tools/install-linux-ci-deps.sh build
@@ -279,6 +279,8 @@ jobs:
           sdkmanager 'platforms;android-36'
           flutter doctor -v
       - run: bash tool/bootstrap.sh
+      - name: Reject lockfile drift after native bootstrap
+        run: git diff --exit-code -- pubspec.lock
       - name: Record resolved native dependency provenance
         timeout-minutes: 2
         run: |
@@ -437,6 +439,8 @@ jobs:
       - name: Verify unchanged native dependency inputs after acceptance
         timeout-minutes: 2
         run: python tool/verify_dependency_provenance.py --target ${{ matrix.target }} --evidence dependency-evidence --output post-build-dependency.json
+      - name: Reject lockfile drift after native acceptance
+        run: git diff --exit-code -- pubspec.lock
       - name: Preserve final native dependency verification
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
