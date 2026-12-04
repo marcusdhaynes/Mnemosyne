@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from ios_dependency_guard import drive_with_resolved_dependencies, xcode_seconds
 
 
 def command(*args, timeout=90):
@@ -151,10 +152,11 @@ def run(output, qualified, version, commit):
             # Use the integration_test host driver; keep the application installed/running
             # until host-side persistence evidence is collected. Never reconstruct a catalog.
             integration_start=time.monotonic()
-            logged(['flutter','drive','--driver=test_driver/ios_integration_driver.dart',
-                    '--target=integration_test/ios_library_test.dart','--keep-app-running',
-                    '-d',udid,*defines],output/'integration-test.log',1200)
+            report['integration_dependency_sha256']=drive_with_resolved_dependencies(
+                Path('.'),udid,defines,output,logged=logged)
             report['phase_timings']['integration_seconds']=round(time.monotonic()-integration_start,3)
+            report['phase_timings']['normal_simulator_xcode_seconds']=xcode_seconds(output/'simulator-build.log')
+            report['phase_timings']['integration_xcode_seconds']=xcode_seconds(output/'integration-test.log')
             (output/'installed-apps-after-test.txt').write_text(command('xcrun','simctl','listapps',udid))
             report['checks'].append('simulator_widget_interaction_passed')
             container=Path(command('xcrun','simctl','get_app_container',udid,bid,'data'))

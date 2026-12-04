@@ -22,6 +22,10 @@ jobs:
           package-manager-cache: false
       - run: node tools/stage-ocr.mjs
       - run: node tools/stage-vision.mjs
+      - run: python3 tests/test-staged-assets.py
+      - run: python3 tests/test-dependency-provenance.py
+      - run: python3 tests/test-web-hotfix-scope.py
+      - run: python3 tools/verify-staged-assets.py --with-fixture
       - run: node tools/check-audit-register.mjs
       - run: bash tests/ci-publication-guard.test.sh
       - run: python3 tests/test-wait-pages-artifact.py
@@ -61,6 +65,7 @@ jobs:
       - run: python tests/check_android_smoke.py
       - run: python tests/check_android_build_retry.py
       - run: python tests/check_ios_smoke.py
+      - run: python tests/test-ios-dependency-guard.py
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: tested-ocr-assets-${{ github.sha }}
@@ -109,6 +114,7 @@ jobs:
         with:
           name: tested-browser-fixture-${{ github.sha }}
           path: web/test-fixtures/
+      - run: python3 tools/verify-staged-assets.py --with-fixture
       - name: Install verified browser test Python dependencies
         timeout-minutes: 5
         run: python -m pip install --timeout 30 --retries 3 cryptography==46.0.4 playwright==1.65.3
@@ -248,6 +254,7 @@ jobs:
           flutter-version: '3.50.1'
           channel: stable
           cache: true
+          pub-cache-key: "flutter-pub-:os:-:channel:-:version:-:arch:-:hash:-${{ hashFiles('mobile/pubspec.yaml', 'mobile/tool/bootstrap.sh', 'mobile/tool/configure.py') }}"
       - if: matrix.target == 'linux'
         run: sudo apt-get update && sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libsqlite3-dev
       - if: matrix.target == 'apk'
@@ -266,6 +273,15 @@ jobs:
           sdkmanager 'platforms;android-36'
           flutter doctor -v
       - run: bash tool/bootstrap.sh
+      - name: Record resolved native dependency provenance
+        run: python tool/dependency_provenance.py --target ${{ matrix.target }} --output dependency-evidence
+      - name: Preserve resolved native dependency evidence
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: dependency-evidence-${{ matrix.target }}-${{ github.sha }}
+          path: mobile/dependency-evidence/
+          if-no-files-found: error
+          overwrite: true
       - run: flutter analyze --no-fatal-infos --no-fatal-warnings
       - run: flutter test
       - name: Cross-feature and large-catalog acceptance
@@ -458,22 +474,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BASELINE: '82bead67e628198d4d794b457afc658b8766e293'
           BASELINE_RUN: '46539112632'
-        run: |
-          set -euo pipefail
-          echo "eligible=false" >> "$GITHUB_OUTPUT"
-          if ! git merge-base --is-ancestor "$BASELINE" "$GITHUB_SHA"; then exit 0; fi
-          # Reject every changed path outside this exact allowlist.
-          while IFS= read -r -d '' path; do
-            case "$path" in
-              web/style.css|web/index.html|web/app.js|web/sw.js|tests/browser_scale_test.py|tests/browser_test.py|docs/AUDIT_PROGRESS.md|docs/audit-register.json|.github/workflows/verify.yml|tools/check-audit-register.mjs|tests/audit-register.test.js) ;;
-              *) echo "Full qualification required: $path"; exit 0 ;;
-            esac
-          done < <(git diff --no-renames --name-only -z "$BASELINE" "$GITHUB_SHA")
-          git diff --quiet "$BASELINE" "$GITHUB_SHA" -- mobile
-          run="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BASELINE_RUN")"
-          jq -e --arg sha "$BASELINE" '.head_sha == $sha and .head_branch == "main" and .status == "completed" and .conclusion == "success"' <<< "$run" >/dev/null
-          echo "eligible=true" >> "$GITHUB_OUTPUT"
-          echo "Browser hotfix qualifies with current web tests and unchanged previously qualified native source."
+        run: bash tools/check-web-hotfix-scope.sh
 
   deploy:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.qualify-web-hotfix.outputs.eligible != 'true'
@@ -505,6 +506,7 @@ jobs:
         with:
           name: tested-vision-assets-${{ github.sha }}
           path: web/vendor/vision-v1/
+      - run: python3 tools/verify-staged-assets.py
       - run: node tools/stamp-build.mjs
         env:
           BUILD_CHANNEL: beta
@@ -555,6 +557,7 @@ jobs:
         with:
           name: tested-vision-assets-${{ github.sha }}
           path: web/vendor/vision-v1/
+      - run: python3 tools/verify-staged-assets.py
       - run: node tools/stamp-build.mjs
         env:
           BUILD_CHANNEL: beta
