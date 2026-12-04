@@ -15,22 +15,24 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: '22.16.0'
+          package-manager-cache: false
       - run: node tools/stage-ocr.mjs
       - run: node tools/stage-vision.mjs
       - run: node tools/check-audit-register.mjs
       - run: bash tests/ci-publication-guard.test.sh
       - run: python3 tests/test-wait-pages-artifact.py
+      - run: python3 tests/test-configure-browser-apt.py
       - run: node --test tests/audit-register.test.js tests/recognition-backup.test.js tests/encrypted-backup.test.js tests/legacy-migration.test.js tests/thumbnail-cache.test.js tests/persistent-thumbnail-budget.test.js
       - run: npm test
       - run: node --test tests/published-build.test.js
       - run: node --test tests/walk.test.js
       - run: node --check web/app.js
       - run: node --test tests/backup.test.js tests/album-tree.test.js tests/bulk-organize.test.js tests/filing-rules.test.js tests/smart-collections.test.js tests/indexed-library.test.js tests/catalog-journal.test.js tests/deferred-index.test.js tests/import-session.test.js tests/image-metadata.test.js tests/visual-fingerprint.test.js tests/visual-groups.test.js tests/indexed-visual-groups.test.js tests/visual-index-job.test.js tests/timeline.test.js tests/people-groups.test.js
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: '3.12'
       - run: python tests/check_migrations.py
@@ -58,19 +60,19 @@ jobs:
       - run: python tests/check_android_smoke.py
       - run: python tests/check_android_build_retry.py
       - run: python tests/check_ios_smoke.py
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: tested-ocr-assets-${{ github.sha }}
           path: web/vendor/ocr-v1/
           if-no-files-found: error
           overwrite: true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: tested-vision-assets-${{ github.sha }}
           path: web/vendor/vision-v1/
           if-no-files-found: error
           overwrite: true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: tested-browser-fixture-${{ github.sha }}
           path: web/test-fixtures/mobilenet-cat.jpg
@@ -86,22 +88,23 @@ jobs:
       matrix:
         shard: [0, 1, 2]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: '22.16.0'
-      - uses: actions/setup-python@v5
+          package-manager-cache: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: '3.12'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: tested-ocr-assets-${{ github.sha }}
           path: web/vendor/ocr-v1/
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: tested-vision-assets-${{ github.sha }}
           path: web/vendor/vision-v1/
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: tested-browser-fixture-${{ github.sha }}
           path: web/test-fixtures/
@@ -110,6 +113,7 @@ jobs:
         run: python -m pip install --timeout 30 --retries 3 cryptography==46.0.4 playwright==1.65.3
       - name: Bound package manager network requests on disposable runner
         run: |
+          sudo --preserve-env=GITHUB_ACTIONS python3 tools/configure-browser-apt.py
           printf '%s\n' 'Acquire::Retries "3";' 'Acquire::http::Timeout "30";' 'Acquire::https::Timeout "30";' | sudo tee /etc/apt/apt.conf.d/99-mnemosyne-ci >/dev/null
       - name: Install Chromium system dependencies
         timeout-minutes: 15
@@ -199,7 +203,7 @@ jobs:
           done
         env:
           SHARD: ${{ matrix.shard }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: failure()
         with:
           name: browser-server-shard-${{ matrix.shard }}-${{ github.sha }}
@@ -234,11 +238,11 @@ jobs:
         working-directory: mobile
         shell: bash
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: '3.12'
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         with:
           flutter-version: '3.50.1'
           channel: stable
@@ -246,12 +250,12 @@ jobs:
       - if: matrix.target == 'linux'
         run: sudo apt-get update && sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libsqlite3-dev
       - if: matrix.target == 'apk'
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
         with:
           distribution: temurin
           java-version: '17'
       - if: matrix.target == 'apk'
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
         with:
           packages: platform-tools
       - if: matrix.target == 'apk'
@@ -269,7 +273,7 @@ jobs:
           flutter test acceptance/library_acceptance_test.dart --machine | tee acceptance-results.jsonl
       - name: Preserve acceptance evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: acceptance-${{ matrix.target }}-${{ github.sha }}
           path: mobile/acceptance-results.jsonl
@@ -284,7 +288,7 @@ jobs:
         run: python tool/android_build_retry.py --commit "$GITHUB_SHA" --output android-build-results
       - name: Preserve Android dependency build evidence
         if: always() && matrix.target == 'apk'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: android-build-logs-${{ github.sha }}
           path: mobile/android-build-results/
@@ -301,7 +305,7 @@ jobs:
         run: python tool/qualify.py --target ${{ matrix.target }} --output qualified
       - name: Preserve unsigned iOS device candidate for troubleshooting
         if: matrix.target == 'ios'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: unqualified-ios-candidate-${{ github.sha }}
           path: mobile/qualified/
@@ -316,7 +320,7 @@ jobs:
           python tool/ios_simulator_smoke.py --qualified qualified --output ios-smoke-results --version "$VERSION" --commit "$GITHUB_SHA"
       - name: Preserve iOS simulator evidence
         if: always() && matrix.target == 'ios'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: ios-simulator-smoke-${{ github.sha }}
           path: mobile/ios-smoke-results/
@@ -324,7 +328,7 @@ jobs:
           overwrite: true
       - name: Preserve compiled Android candidate for troubleshooting
         if: matrix.target == 'apk'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: unqualified-android-candidate-${{ github.sha }}
           path: mobile/qualified/
@@ -338,7 +342,7 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - name: Install, interact with and verify catalog of exact qualified APK
         if: matrix.target == 'apk'
-        uses: reactivecircus/android-emulator-runner@v2.35.0
+        uses: reactivecircus/android-emulator-runner@b530d96654c385303d652368551fb075bc2f0b6b # v2.35.0
         with:
           api-level: 35
           target: google_apis
@@ -348,7 +352,7 @@ jobs:
           script: python mobile/tool/android_smoke.py --qualified mobile/qualified --output mobile/android-smoke-results
       - name: Preserve Android emulator interaction and persistence evidence
         if: always() && matrix.target == 'apk'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: android-ui-smoke-${{ github.sha }}
           path: mobile/android-smoke-results/
@@ -356,7 +360,7 @@ jobs:
           overwrite: true
       - name: Preserve compiled Windows candidate for troubleshooting
         if: matrix.target == 'windows'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: unqualified-windows-candidate-${{ github.sha }}
           path: mobile/qualified/
@@ -373,7 +377,7 @@ jobs:
           python tool/windows_package_smoke.py --qualified qualified --output windows-smoke-results --commit "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" --version "$VERSION"
       - name: Preserve Windows interaction and shutdown evidence
         if: always() && matrix.target == 'windows'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: windows-ui-smoke-${{ github.sha }}
           path: mobile/windows-smoke-results/
@@ -397,13 +401,13 @@ jobs:
           fi
       - name: Preserve Linux application launch evidence
         if: always() && matrix.target == 'linux'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: linux-ui-smoke-${{ github.sha }}
           path: mobile/smoke-results/
           if-no-files-found: ignore
           overwrite: true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: mnemosyne-beta-${{ matrix.target }}-${{ github.sha }}
           path: mobile/qualified/
@@ -414,11 +418,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: '3.12'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: mnemosyne-beta-*-${{ github.sha }}
           path: native-artifacts
@@ -427,7 +431,7 @@ jobs:
         run: |
           VERSION="$(sed -n 's/^version: *//p' mobile/pubspec.yaml)"
           python mobile/tool/verify_release.py --root native-artifacts --commit "$GITHUB_SHA" --version "$VERSION" --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" --output release-qualification.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: release-qualification-${{ github.sha }}
           path: release-qualification.json
@@ -444,7 +448,7 @@ jobs:
     outputs:
       eligible: ${{ steps.scope.outputs.eligible }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           fetch-depth: 0
       - name: Prove native source unchanged and baseline qualification succeeded
@@ -487,23 +491,24 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: '22.16.0'
-      - uses: actions/download-artifact@v4
+          package-manager-cache: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: tested-ocr-assets-${{ github.sha }}
           path: web/vendor/ocr-v1/
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: tested-vision-assets-${{ github.sha }}
           path: web/vendor/vision-v1/
       - run: node tools/stamp-build.mjs
         env:
           BUILD_CHANNEL: beta
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
+      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
         with:
           path: web
       - name: Wait for exact-run Pages artifact visibility
@@ -513,7 +518,7 @@ jobs:
       - name: Reject superseded main revision before Pages publication
         run: bash tools/assert-current-main.sh "$GITHUB_SHA"
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
       - name: Verify publicly served build revision and cache stamp
         env:
           PUBLISHED_URL: ${{ steps.deployment.outputs.page_url }}
@@ -536,23 +541,24 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: '22.16.0'
-      - uses: actions/download-artifact@v4
+          package-manager-cache: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: tested-ocr-assets-${{ github.sha }}
           path: web/vendor/ocr-v1/
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: tested-vision-assets-${{ github.sha }}
           path: web/vendor/vision-v1/
       - run: node tools/stamp-build.mjs
         env:
           BUILD_CHANNEL: beta
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
+      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
         with:
           path: web
       - name: Wait for exact-run Pages artifact visibility
@@ -562,7 +568,7 @@ jobs:
       - name: Reject superseded main revision before Pages publication
         run: bash tools/assert-current-main.sh "$GITHUB_SHA"
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
       - name: Verify publicly served build revision and cache stamp
         env:
           PUBLISHED_URL: ${{ steps.deployment.outputs.page_url }}
@@ -579,16 +585,16 @@ jobs:
       group: mnemosyne-beta-publication
       cancel-in-progress: false
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: '3.12'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: mnemosyne-beta-*-${{ github.sha }}
           path: native-artifacts
           merge-multiple: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: release-qualification-${{ github.sha }}
           path: qualification
