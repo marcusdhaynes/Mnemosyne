@@ -22,16 +22,17 @@ with sync_playwright() as p:
     print('PASS adaptive layout active before app initialization at four viewport widths')
     # Simulate the trusted native message stream in a separate disposable library.
     native=browser.new_context(viewport={'width':1440,'height':900})
-    native.add_init_script("""(()=>{window.__minternetMnemosyne=true;window.open=url=>{window.nativeToken=new URL(url).searchParams.get('token');return null}})()""")
+    native.add_init_script("""(()=>{window.__minternetMnemosyne=true;window.__minternetMnemosyneWholeDrive=true;window.open=url=>{const request=new URL(url);window.nativeToken=request.searchParams.get('token');window.nativeScope=request.searchParams.get('scope');return null}})()""")
     n=native.new_page();n.goto(URL);n.get_by_text('Local library ready.').wait_for()
     assert n.evaluate('window.__minternetMnemosyne===true')
     n.locator('#import').click()
     assert n.locator('#importDialog').count()==0
     n.wait_for_function('typeof window.nativeToken === "string"')
+    assert n.evaluate('window.nativeScope')=='drives'
     assert n.evaluate("""()=>!window.__mnemosyneNativeReceive('wrong',{type:'begin'})&&window.__mnemosyneNativeReceive(window.nativeToken,{type:'begin'})""")
-    assert n.evaluate("""()=>{const call=m=>window.__mnemosyneNativeReceive(window.nativeToken,m),data='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==',size=atob(data).length;return call({type:'ready'})&&call({type:'file',name:'native.png',path:'Photos/native.png',size,modified:1700000000000})&&call({type:'chunk',data})&&call({type:'end'})&&call({type:'finish',skipped:0})}""")
+    assert n.evaluate("""()=>{const call=m=>window.__mnemosyneNativeReceive(window.nativeToken,m),data='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==',size=atob(data).length;return call({type:'ready'})&&call({type:'file',name:'native.png',path:'drive-C/Photos/native.png',size,modified:1700000000000})&&call({type:'chunk',data})&&call({type:'end'})&&call({type:'finish',skipped:0})}""")
     n.get_by_text('Finished: 1 new, 0 duplicates, 0 failed.',exact=False).wait_for()
-    assert n.evaluate("""async()=>{const {openLibrary,all}=await import('./db.js'),db=await openLibrary(),rows=await all(db,'photos');db.close();return rows.length===1&&rows[0].name==='native.png'&&rows[0].sources[0].path==='Photos/native.png'}""")
+    assert n.evaluate("""async()=>{const {openLibrary,all}=await import('./db.js'),db=await openLibrary(),rows=await all(db,'photos');db.close();return rows.length===1&&rows[0].name==='native.png'&&rows[0].sources[0].path==='drive-C/Photos/native.png'&&rows[0].sources[0].label==='Minternet local drives'}""")
     native.close()
     print('PASS simulated native import token validation, streamed media and relative catalog path')
     for dpr in [1,1.25,2]:
