@@ -53,11 +53,60 @@ export async function uploadVerified({fetcher=fetch,token,folder,job,blob,signal
  }
  throw Error('Upload ended without a verified receipt');
 }
+export function backupProgress(items,account){
+ const t={total:0,verified:0,failed:0,pending:0,bytes:0,verifiedBytes:0,percent:0};
+ for(const item of items){
+  const size=Number.isSafeInteger(item.size)&&item.size>=0?item.size:0;
+  t.total++;t.bytes+=size;
+  if(account&&item.account===account&&item.state==='verified'&&item.driveId&&item.verifiedAt){t.verified++;t.verifiedBytes+=size}
+  else if(item.state==='failed')t.failed++;else t.pending++;
+ }
+ t.percent=t.bytes?Math.floor(t.verifiedBytes/t.bytes*100):t.total?Math.floor(t.verified/t.total*100):0;
+ if(t.verified!==t.total)t.percent=Math.min(99,t.percent);
+ return t;
+}
 export function wireDriveBackup(library){
  const $=id=>document.getElementById(id);
  const q=openQueue(),recent=[];let config={},token=null,account=null,folder=null,active=false,requested=false,controller=null,displayTimer=null,page=0;
- let settingsReady=false;
- const message=s=>{$('driveStatus').textContent=s;$('driveTickerState').textContent=s};
+ let settingsReady=false,monitorTimer=null,monitorGeneration=0,currentUpload=null,latestVerified=null;
+ const message=s=>{$('driveStatus').textContent=s;$('driveTickerState').textContent=s;$('driveConnection').textContent=s;};
+ const formatBytes=n=>n>=1073741824?(n/1073741824).toFixed(2)+' GB':(n/1048576).toFixed(2)+' MB';
+ function scheduleMonitor(){
+  if(monitorTimer!==null)return;
+  monitorTimer=setTimeout(()=>{monitorTimer=null;void refreshMonitor()},250);
+ }
+ async function refreshMonitor(){
+  const generation=++monitorGeneration;
+  try{
+   const items=await rows();if(generation!==monitorGeneration)return;
+   const t=backupProgress(items,config.account);
+   $('drivePercent').textContent=t.percent+'%';$('driveOverall').value=t.percent;
+   $('driveCounts').textContent=t.verified.toLocaleString()+' / '+t.total.toLocaleString()+' verified files';
+   $('driveBytes').textContent=formatBytes(t.verifiedBytes)+' / '+formatBytes(t.bytes);
+   $('drivePending').textContent=t.pending.toLocaleString()+' pending · '+t.failed.toLocaleString()+' failed';
+   latestVerified=items.filter(x=>config.account&&x.account===config.account&&x.state==='verified'&&x.driveId&&x.verifiedAt).sort((a,b)=>b.verifiedAt-a.verifiedAt)[0]||null;
+   $('driveLatest').disabled=!latestVerified;
+   $('driveLatest').textContent=latestVerified?'✓ '+latestVerified.name:'Latest verified upload: none';
+   $('driveLatest').title=latestVerified?'Open verified backup receipts':'No verified uploads';
+  }catch(e){$('driveConnection').textContent='Backup queue unavailable: '+String(e.message||e);}
+ }
+ function startCurrent(job){
+  currentUpload={id:job.id,start:Date.now()};$('driveCurrent').hidden=false;
+  $('driveCurrentName').textContent=job.name;$('driveCurrentName').title=job.name;
+  $('driveCurrentState').textContent='Preparing upload';$('driveFileProgress').value=0;$('driveTransfer').textContent='';
+  const thumb=$('driveCurrentThumb');thumb.textContent=job.kind==='audio'?'♫':job.kind==='video'?'▶':'▧';void rowThumb(job,thumb);
+ }
+ function updateCurrent(job,n,total){
+  if(currentUpload?.id!==job.id)return;
+  const pct=Math.min(99,Math.floor(n/total*100));$('driveFileProgress').value=pct;
+  $('driveCurrentState').textContent=n===total?'Verifying in Drive':'Uploading · '+pct+'%';
+  const elapsed=(Date.now()-currentUpload.start)/1000,rate=elapsed>0?n/elapsed:0;
+  $('driveTransfer').textContent=rate>0&&n<total?formatBytes(rate)+'/s · file ETA '+Math.ceil((total-n)/rate)+'s':'';
+ }
+ function stopCurrent(label,verified=false){
+  currentUpload=null;$('driveCurrentState').textContent=label;$('driveTransfer').textContent='';
+  if(verified)$('driveFileProgress').value=100;scheduleMonitor();
+ }
  const rowThumb=async(job,element)=>{
   element.dataset.mediaId=job.id;
   const blob=job.kind==='audio'?null:await get(library,'thumbs',job.id).catch(()=>null);
@@ -73,7 +122,7 @@ export function wireDriveBackup(library){
   const d=await q,t=d.transaction(['jobs','audio'],'readwrite'),p=done(t),store=t.objectStore('jobs');
   const old=await request(store.get(checkId(job.id)));
   if(!old){store.add({...job,state:'pending',createdAt:Date.now()});if(job.kind==='audio'&&blob)t.objectStore('audio').put(blob,job.id)}
-  await p;
+  await p;scheduleMonitor();
  }
  function show(job,label){
   if(!job||$('driveTicker').hidden)return;
@@ -139,22 +188,22 @@ export function wireDriveBackup(library){
       if(!config.enabled||!token||controller.signal.aborted)break;
       const persisted=await read('settings','config');if(!persisted?.enabled||persisted.account!==account?.permissionId)throw Error('Backup authorization changed in another tab');
       try{
-       notify(job,'Uploading to Google Drive');
+       notify(job,'Uploading to Google Drive');startCurrent(job);message('Uploading authorized originals…');
        const blob=job.kind==='audio'?await read('audio',job.id):await get(library,'originals',job.id);
-       const receipt=await uploadVerified({token,folder,job,blob,signal:controller.signal,onProgress:(n,total)=>{$('driveStatus').textContent='Uploading '+job.name+' · '+Math.round(n/total*100)+'%'}});
+       const receipt=await uploadVerified({token,folder,job,blob,signal:controller.signal,onProgress:(n,total)=>{$('driveStatus').textContent='Uploading '+job.name+' · '+Math.round(n/total*100)+'%';updateCurrent(job,n,total)}});
        const verified={...job,...receipt,state:'verified',account:config.account,error:null};
-       await save('jobs',verified);notify(verified,'Verified in Google Drive');
+       await save('jobs',verified);notify(verified,'Verified in Google Drive');stopCurrent('Verified in Google Drive',true);
        if($('driveReceipt').open)await renderReceipt();
-      }catch(e){await save('jobs',{...job,state:'failed',error:String(e.message||e)});message('Backup paused: '+String(e.message||e)+'. Original retained.');if($('driveReceipt').open)await renderReceipt();return}
+      }catch(e){await save('jobs',{...job,state:'failed',error:String(e.message||e)});message('Backup paused: '+String(e.message||e)+'. Original retained.');stopCurrent('Upload failed · original retained');if($('driveReceipt').open)await renderReceipt();return}
      }
     }while(requested&&config.enabled&&token&&!controller.signal.aborted);
-    if(config.enabled&&token&&!controller.signal.aborted){$('driveStatus').textContent='Backup caught up · verified receipts available';}
+    if(config.enabled&&token&&!controller.signal.aborted){message('Backup caught up · verified receipts available');}
    }catch(e){message('Backup paused: '+String(e.message||e))}
    finally{controller=null}
-  })}catch(e){message('Backup paused: '+String(e.message||e))}finally{active=false}
+  })}catch(e){message('Backup paused: '+String(e.message||e))}finally{active=false;scheduleMonitor()}
  }
  async function catchUp(){
-  try{for(const p of await all(library,'photos'))if(!p.trashed&&/^[a-f0-9]{64}$/.test(p.id))await enqueue({id:p.id,name:p.name,size:p.size,kind:p.kind||'photo',path:p.sources?.[0]?.path||p.name});void drain();}
+  try{for(const p of await all(library,'photos'))if(!p.trashed&&/^[a-f0-9]{64}$/.test(p.id))await enqueue({id:p.id,name:p.name,size:p.size,kind:p.kind||'photo',path:p.sources?.[0]?.path||p.name});scheduleMonitor();void drain();}
   catch(e){message('Backup queue could not be reconciled: '+String(e.message||e))}
  }
  function loadGoogle(){
@@ -163,7 +212,9 @@ export function wireDriveBackup(library){
   const script=document.createElement('script');script.id='driveGis';script.src='https://accounts.google.com/gsi/client';script.async=true;script.onerror=()=>message('Google sign-in could not load.');document.head.append(script);
  }
  async function open(){page=0;await ready;loadGoogle();await renderReceipt();if(!$('driveReceipt').open)$('driveReceipt').showModal()}
- const ready=(async()=>{config=await read('settings','config')||{};$('driveDebug').checked=config.debug??DRIVE_DEBUG_DEFAULT;$('driveTicker').hidden=!$('driveDebug').checked;$('driveClientId').value=config.clientId||'';message(config.enabled?'Reconnect Google Drive to resume backup.':'Google Drive backup not connected');settingsReady=true})().catch(e=>message('Backup storage unavailable: '+e.message));
+ const ready=(async()=>{config=await read('settings','config')||{};$('driveDebug').checked=config.debug??DRIVE_DEBUG_DEFAULT;$('driveTicker').hidden=!$('driveDebug').checked;$('driveClientId').value=config.clientId||'';message(config.enabled?'Reconnect Google Drive to resume backup.':'Google Drive backup not connected');settingsReady=true;scheduleMonitor()})().catch(e=>message('Backup storage unavailable: '+e.message));
+ void ready.then(()=>catchUp());
+ $('driveMonitorOpen').onclick=()=>void open();$('driveLatest').onclick=()=>void open();
  $('driveTicker').onclick=()=>void open();$('driveSettings').onclick=()=>{$('settingsOverview').close();void open()};
  $('drivePrev').onclick=()=>{page--;void renderReceipt()};$('driveNext').onclick=()=>{page++;void renderReceipt()};
  $('driveDebug').onchange=async()=>{await ready;config.debug=$('driveDebug').checked;$('driveTicker').hidden=!config.debug;await save('settings',config,'config')};
@@ -188,7 +239,7 @@ export function wireDriveBackup(library){
   }});client.requestAccessToken({prompt:'select_account'});
  };
  $('driveEnable').onclick=async()=>{if(!token||!account)return;try{if(!navigator.locks)throw Error('Safe cross-tab locking unavailable');await navigator.locks.request('mnemosyne-drive-settings',async()=>{const persisted=await read('settings','config')||{};if(persisted.account&&persisted.account!==account.permissionId)throw Error('Reconnect the original backup account');config={...persisted,clientId:config.clientId,enabled:true,account:account.permissionId};await save('settings',config,'config')});message('Automatic backup enabled for '+account.emailAddress);void catchUp()}catch(e){message(e.message)}};
- $('drivePause').onclick=async()=>{await ready;config.enabled=false;controller?.abort();token=null;account=null;folder=null;$('driveEnable').disabled=true;await save('settings',config,'config');message('Backup paused. Local originals and receipts retained.')};
+ $('drivePause').onclick=async()=>{await ready;config.enabled=false;controller?.abort();token=null;account=null;folder=null;$('driveEnable').disabled=true;await save('settings',config,'config');message('Backup paused. Local originals and receipts retained.');stopCurrent('Paused');scheduleMonitor()};
  $('driveRetry').onclick=()=>{if(!config.enabled||!token){message('Connect and enable Google Drive backup first.');return}void catchUp()};
  return {
   async recordBatch(batch){await ready;try{for(const x of batch)await enqueue({id:x.id,name:x.file.name,size:x.file.size,kind:x.info?.kind==='video'?'video':'photo',path:x.source.path});void drain()}catch(e){message('Drive queue unavailable. Local originals retained; retry backup.');throw e}},
