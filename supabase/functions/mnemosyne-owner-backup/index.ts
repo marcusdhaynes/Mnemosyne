@@ -38,7 +38,7 @@ async function seal(c:any,s:any){const iv=crypto.getRandomValues(new Uint8Array(
 async function unseal(c:any,opaque:string){if(!opaque||opaque.length>12000)throw Error("Invalid upload session");const v=un64(opaque);const s=JSON.parse(dec.decode(await crypto.subtle.decrypt({name:"AES-GCM",iv:v.slice(0,12)},await key(c),v.slice(12))));if(s.expires<Date.now())throw Error("Upload session expired");return s}
 function trusted(v:string){const u=new URL(v);if(u.protocol!=="https:"||u.hostname!=="www.googleapis.com"||!u.pathname.startsWith("/upload/drive/"))throw Error("Invalid Drive session");return u.href}
 Deno.serve(async(req:Request)=>{
- const origin=req.headers.get("origin")||"";const cors:Record<string,string>={"Access-Control-Allow-Methods":"GET, POST, PUT, OPTIONS","Access-Control-Allow-Headers":"authorization,content-type,x-upload-session,x-upload-offset","Cache-Control":"no-store","Vary":"Origin"};
+ const origin=req.headers.get("origin")||"";const cors:Record<string,string>={"Access-Control-Allow-Methods":"GET, POST, PUT, OPTIONS","Access-Control-Allow-Headers":"authorization,content-type,x-upload-session,x-upload-offset,x-upload-length","Cache-Control":"no-store","Vary":"Origin"};
  if(origins.has(origin))cors["Access-Control-Allow-Origin"]=origin;
  const out=(v:any,status=200)=>new Response(JSON.stringify(v),{status,headers:{...cors,"Content-Type":"application/json"}});
  if(origin&&!origins.has(origin))return out({error:"Origin not allowed"},403);
@@ -72,9 +72,9 @@ Deno.serve(async(req:Request)=>{
   }
   if(req.method==="PUT"){
    const s=await unseal(c,req.headers.get("x-upload-session")||"");if(s.owner!==g.owner)return out({error:"Storage owner changed"},403);
-   const off=Number(req.headers.get("x-upload-offset")),len=Number(req.headers.get("content-length"));
+   const off=Number(req.headers.get("x-upload-offset")),len=Number(req.headers.get("x-upload-length"));
    if(!Number.isSafeInteger(off)||off<0||off>=s.size||off%(256*1024)!==0||!Number.isSafeInteger(len)||len<1||len>CHUNK||off+len>s.size||(off+len<s.size&&len%(256*1024)!==0))return out({error:"Invalid upload chunk"},400);
-   const bytes=await req.arrayBuffer();if(bytes.byteLength!==len)return out({error:"Chunk length mismatch"},400);
+   const reader=req.body?.getReader();if(!reader)return out({error:"Missing chunk"},400);const bytes=new Uint8Array(len);let received=0;while(true){const part=await reader.read();if(part.done)break;if(received+part.value.byteLength>len){await reader.cancel();return out({error:"Chunk length mismatch"},400)}bytes.set(part.value,received);received+=part.value.byteLength}if(received!==len)return out({error:"Chunk length mismatch"},400);
    const r=await fetch(trusted(s.url),{method:"PUT",headers:{Authorization:"Bearer "+g.token,"Content-Type":"application/octet-stream","Content-Range":"bytes "+off+"-"+(off+len-1)+"/"+s.size},body:bytes,redirect:"manual"});
    if(r.status===308){const m=/^bytes=0-(\d+)$/.exec(r.headers.get("range")||"");const next=m?Number(m[1])+1:0;if(next<=off||next>=s.size)throw Error("Invalid Drive upload offset");return out({next})}
    if(!r.ok)throw Error("Drive upload failed ("+r.status+")");

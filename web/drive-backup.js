@@ -56,7 +56,7 @@ export async function uploadVerified({fetcher=fetch,token,folder,job,blob,signal
 const OWNER_ENDPOINT='https://tbrqqjrzknhdnwcpkqro.supabase.co/functions/v1/mnemosyne-owner-backup';
 export function isApplicationAsset(path){
  const parts=String(path||'').replace(/\\/g,'/').toLowerCase().split('/');
- return parts.some((p,i)=>/^[a-p]{32}$/.test(p)&&parts.slice(i+1,-1).some(q=>['assets','sounds','icons','images','resources','locales','_locales'].includes(q)))||parts.some(p=>['node_modules','.git','__pycache__'].includes(p));
+ return parts.some((p,i)=>(/^[a-p]{32}$/.test(p)||(/^[a-p]{24,48}$/.test(p)&&['ts','extensions'].includes(parts[i-1])))&&parts.slice(i+1,-1).some(q=>['assets','sounds','icons','images','resources','locales','_locales'].includes(q)))||parts.some(p=>['node_modules','.git','__pycache__'].includes(p));
 }
 export async function ownerUpload({request,job,blob,device,batch,deviceLabel,signal,onProgress=()=>{}}){
  if(!(blob instanceof Blob)||blob.size!==job.size||await sha256(blob)!==job.id)throw Error('Original SHA-256 or size changed');
@@ -180,9 +180,9 @@ export function wireDriveBackup(library){
  async function ownerRequest(body,signal,chunk){
   if(!token)throw Error('Owner device authorization required');
   const headers={Authorization:'Bearer '+token};
-  if(chunk){headers['Content-Type']='application/octet-stream';headers['X-Upload-Session']=chunk.session;headers['X-Upload-Offset']=String(chunk.offset)}
+  if(chunk){headers['Content-Type']='application/octet-stream';headers['X-Upload-Session']=chunk.session;headers['X-Upload-Offset']=String(chunk.offset);headers['X-Upload-Length']=String(chunk.body.size)}
   else headers['Content-Type']='application/json';
-  const response=await fetch(OWNER_ENDPOINT,{method:chunk?'PUT':'POST',headers,body:chunk?chunk.body:JSON.stringify(body),signal,cache:'no-store'});
+  const response=await fetch(OWNER_ENDPOINT,{method:chunk?'PUT':'POST',headers,body:chunk?chunk.body:JSON.stringify(body),signal:signal||AbortSignal.timeout(15000),cache:'no-store'});
   const result=await response.json().catch(()=>({}));
   if(!response.ok)throw Error(result.error||'Central backup unavailable ('+response.status+')');
   return result;
@@ -237,7 +237,7 @@ export function wireDriveBackup(library){
   $('driveDebug').checked=config.debug??DRIVE_DEBUG_DEFAULT;$('driveTicker').hidden=!$('driveDebug').checked;
   settingsReady=true;
   if(config.deviceKey){token=config.deviceKey;try{await checkOwner();message(config.enabled?'Central storage connected · resuming authorized backup':'Owner storage connected · authorize this library to start')}catch(e){token=null;message(e.message)}}
-  else{try{const r=await fetch(OWNER_ENDPOINT,{cache:'no-store'}),v=await r.json();message(v.configured?'Owner device authorization required':'Storage administrator authorization required · originals local')}catch{message('Central storage unavailable · originals local')}}
+  else{try{const r=await fetch(OWNER_ENDPOINT,{cache:'no-store',signal:AbortSignal.timeout(10000)}),v=await r.json();message(v.configured?'Owner device authorization required':'Storage administrator authorization required · originals local')}catch{message('Central storage unavailable · originals local')}}
   scheduleMonitor();
  })().catch(e=>message('Backup storage unavailable: '+e.message));
  void ready.then(()=>catchUp());
