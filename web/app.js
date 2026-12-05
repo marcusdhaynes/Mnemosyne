@@ -17,6 +17,7 @@ import {wireRelated} from './related-media.js';
 import {AdvancedIndex,recentSearches} from './advanced-index.js';
 import {wireAdvanced,compileFilter,needsDerived} from './advanced-search.js';
 import {wireStorage,validThumbnail} from './storage-management.js';
+import {wireDriveBackup,isAudio} from './drive-backup.js';
 import {readSync,inventorySignature,canResume,synchronizeSource} from './source-sync.js';
 import {wireSources} from './source-reconciliation.js';
 import {wireRecovery} from './library-recovery.js';
@@ -41,6 +42,7 @@ import {orderedAlbums,albumPath} from './album-tree.js';
 import {encodeBackup,decodeBackup} from './backup.js';
 import {openLibrary,all,get,put,ingest,edit,addMembership,purge,backupSnapshot,restoreEmptyLibrary,changeAlbum,bulkOrganize,undoBulk,saveFilingRules,applyFilingRules,changeSmart,readCatalog,startImport,commitImportBatch,finishImport,setGroupReviewed,startVisualIndex,commitVisualIndex,stopVisualIndex,changeEvent,changePeopleGroup} from './db.js';import {isPhoto,sha256,photoMatches,choosePrimary,searchText} from './fingerprint.js';
 const $=id=>document.getElementById(id),db=await openLibrary().catch(e=>{document.getElementById('status').textContent=e.message;document.getElementById('emptyTitle').textContent=e.message;throw e});let photos=[],albums=new Map(),view='all',home=true,pageIndex=0,pageCapacity=6,selected=new Set(),current=null,previewUrl=null,urls=[],generation=0,busy=false,cancel=false,folderHandle=null,searchTimer=null,observer=null,reloadRevision=0,catalogToken=null,undoRecord=null,visibleRows=[],smartRecord={token:null,rows:[]},smartMap=new Map(),eventRecord={token:null,rows:[]},eventMap=new Map(),peopleRecord={token:null,rows:[]},peopleMap=new Map();let subjectMatches=new Set(),visualMatches=new Set(),unknownFaceMatches=new Set(),documentMatches=new Set();let activeDocumentIds=null,advancedMatch=()=>false,advancedFilter={},advancedTitle='Advanced search';const advancedIndex=new AdvancedIndex({schedule:task=>{if(typeof requestIdleCallback==='function')requestIdleCallback(task,{timeout:100});else setTimeout(task,0)}});const matchesCurrent=(p,v,q,a)=>v.startsWith('subject:')?!p.trashed&&subjectMatches.has(p.id):v==='document-text'?!p.trashed&&documentMatches.has(p.id):v==='unassigned-faces'?!p.trashed&&unknownFaceMatches.has(p.id):v.startsWith('visual:')?!p.trashed&&visualMatches.has(p.id):v==='advanced'?advancedMatch(p,a):v.startsWith('person:')||v.startsWith('people:')?matchesPeople(p,v,q,a,peopleMap):v.startsWith('date:')||v.startsWith('event:')?dateMatches(p,v,q,a,eventMap):collectionMatches(p,v,q,a,smartMap);const viewName=()=>view.startsWith('subject:')?(SUBJECTS[view.slice(8)]||'Subject suggestions'):view==='document-text'?'Document text results':view==='unassigned-faces'?'Unassigned face regions':view.startsWith('visual:')?(VISUAL_LABELS[view.slice(7)]||'Visual suggestions'):view==='advanced'?advancedTitle:labels[view]||(view.startsWith('person:')?view.slice(7):null)||(view.startsWith('people:')?peopleMap.get(view.slice(7))?.name:null)||(view.startsWith('date:')?view.slice(5):null)||(view.startsWith('event:')?eventMap.get(view.slice(6))?.name:null)||smartMap.get(view.slice(6))?.name||albums.get(view.slice(6))?.name||'Media';const libraryView=new IndexedLibraryView(matchesCurrent,searchText,{schedule:task=>{if(typeof requestIdleCallback==='function')requestIdleCallback(task,{timeout:100});else setTimeout(task,0)}}),previewQueue=new PreviewQueue(4),thumbnailCache=new ThumbnailCache(loadBudgetPreview);let diskBudget=0,diskRevision=null,regeneration=Promise.resolve();
+const driveBackup=wireDriveBackup(db);
 async function loadBudgetPreview(id){const blob=await get(db,'thumbs',id);if(!diskBudget)return blob;if(validThumbnail(blob)){await touchThumbnail(db,id).catch(()=>{});return blob}const token=catalogToken;const task=regeneration.then(async()=>{if(document.hidden||token!==catalogToken)return null;const photo=await get(db,'photos',id);if(!photo||photo.trashed||photo.kind==='video'||!Number.isFinite(photo.width)||!Number.isFinite(photo.height)||photo.width<=0||photo.height<=0||photo.width*photo.height>32000000||photo.size>25*1024*1024)return null;const original=await get(db,'originals',id);if(await verifyOriginal(id,photo,original)!=='verified'||document.hidden||token!==catalogToken)return null;const preview=await thumbnail(original);return document.hidden||token!==catalogToken?null:preview});regeneration=task.catch(()=>{});return task}
 previewQueue.setPaused(document.hidden);const say=s=>$('status').textContent=s;const size=n=>n<1024?n+' B':n<1048576?(n/1024).toFixed(1)+' KB':n<1073741824?(n/1048576).toFixed(1)+' MB':(n/1073741824).toFixed(2)+' GB';const labels={all:'All media',images:'Photos',videos:'Videos',shorts:'Shorts (≤3 min)','long-videos':'Long videos','unknown-duration':'Unknown duration',favorites:'Favorites',unfiled:'Unfiled',trash:'Trash'};const worker=typeof Worker!=='undefined'?new Worker('./hash-worker.js',{type:'module'}):null;
 function hash(f){if(!worker)return sha256(f);return new Promise((resolve,reject)=>{worker.onmessage=e=>e.data.error?reject(Error(e.data.error)):resolve(e.data.id);worker.onerror=e=>reject(Error(e.message));worker.postMessage(f)})}
@@ -81,13 +83,14 @@ function updateImportStatus(){
  $('importSessionStatus').textContent=r?r.label+' · '+r.state+' · '+r.added+' new, '+r.duplicates+' duplicates, '+r.failed+' failed (attempt '+r.attempt+')':'No recent import';
  $('resumeImport').hidden=!resumable(r);$('resumeImport').disabled=busy;$('cancelImport').disabled=!busy;
 }
-async function importFiles(iterable,label,{automatic=false,imagesOnly=automatic}={}){
+async function importFiles(iterable,label,{automatic=false,imagesOnly=false}={}){
  if(busy){say('An operation is already running.');return}
  busy=true;cancel=false;let resume=resumeRequested;resumeRequested=false;
- let batch=[],bytes=0,failures=0,token=crypto.randomUUID(),started=false,stopped=false;const includeLocation=$('importLocation').checked;
+ let batch=[],bytes=0,failures=0,audioCount=0,token=crypto.randomUUID(),started=false,stopped=false;const includeLocation=$('importLocation').checked;
  async function flush(){
   if(!batch.length&&!failures)return;
   importSession=await commitImportBatch(db,token,batch,failures);
+  await driveBackup.recordBatch(batch).catch(e=>console.warn('Drive backup queue unavailable; local originals retained',e));
   batch=[];bytes=0;failures=0;updateImportStatus();
   say([importSession.scanned+' scanned',importSession.added+' new',importSession.duplicates+' linked',importSession.failed+' failed'].join(' · '));
   await new Promise(r=>setTimeout(r,0));
@@ -101,7 +104,9 @@ async function importFiles(iterable,label,{automatic=false,imagesOnly=automatic}
   for await(const item of iterable){
    if(cancel)break;
    if(item.error){failures++;console.warn('Source entry inaccessible',item.path,item.error);if(failures>=BATCH_FILES)await flush();continue}
-   const f=item.file||item;if(imagesOnly?(!isPhoto(f)||isVideo(f)):(!isPhoto(f)&&!isVideo(f)))continue;
+   const f=item.file||item;
+   if(!imagesOnly&&isAudio(f)){try{await driveBackup.recordAudio(f,item.path||f.webkitRelativePath||f.name,await hash(f));audioCount++;}catch(e){failures++;console.warn('Audio backup queue failed',e);if(failures>=BATCH_FILES)await flush()}continue}
+   if(imagesOnly?(!isPhoto(f)||isVideo(f)):(!isPhoto(f)&&!isVideo(f)))continue;
    if(mustFlush(batch,bytes,f.size))await flush();
    if(cancel)break;
    try{
@@ -121,7 +126,7 @@ async function importFiles(iterable,label,{automatic=false,imagesOnly=automatic}
  }finally{
   busy=false;await reload();
   importSession=await get(db,'settings',IMPORT_KEY);updateImportStatus();
-  if(started&&!stopped)say((cancel?'Paused':importSession.failed?'Finished with issues':'Finished')+': '+importSession.added+' new, '+importSession.duplicates+' duplicates, '+importSession.failed+' failed. Source files untouched.');
+  if(started&&!stopped)say((cancel?'Paused':importSession.failed?'Finished with issues':'Finished')+': '+importSession.added+' new, '+importSession.duplicates+' duplicates, '+importSession.failed+' failed. '+(audioCount?audioCount+' audio files queued for backup. ':'')+'Source files untouched.');
  }
 }
 
@@ -148,7 +153,7 @@ function requestNativeFolder(resume=false,automatic=false){
  const token=crypto.randomUUID().replaceAll('-','');
  const s={token,queue:[],file:null,started:false,done:false,skipped:0,resume,automatic,wake:null,last:Date.now()};
  nativeFolder=s;
- folderNotice(automatic?'Scanning accessible local drives for photos. Source files remain untouched.':'Choose a local folder in Minternet. Only supported photos and videos are imported; source files remain untouched.');
+ folderNotice(automatic?'Scanning accessible local drives for photos, videos and audio. Source files remain untouched.':'Choose a local folder in Minternet. Only supported photos and videos are imported; source files remain untouched.');
  const watchdog=setInterval(()=>{
   if(nativeFolder!==s){clearInterval(watchdog);return}
   if(Date.now()-s.last>180000){stopNative(s);nativeFolder=null;folderNotice('Native folder selection or transfer timed out. Try again.');clearInterval(watchdog)}
@@ -197,7 +202,7 @@ function nativeReceive(token,m){
  if(m.type==='end'){
   const f=s.file;if(!f||f.received!==f.size||s.queue.length)return false;
   const extension=f.name.split('.').pop().toLowerCase();
-  const types={jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',gif:'image/gif',webp:'image/webp',bmp:'image/bmp',avif:'image/avif',mp4:'video/mp4',webm:'video/webm',mov:'video/quicktime',m4v:'video/mp4'};
+  const types={jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',gif:'image/gif',webp:'image/webp',bmp:'image/bmp',avif:'image/avif',mp4:'video/mp4',webm:'video/webm',mov:'video/quicktime',m4v:'video/mp4',mp3:'audio/mpeg',m4a:'audio/mp4',wav:'audio/wav',flac:'audio/flac',ogg:'audio/ogg',opus:'audio/opus',aac:'audio/aac',amr:'audio/amr'};
   s.queue.push({file:new File(f.chunks,f.name,{type:types[extension]||'',lastModified:f.modified}),path:f.path});
   s.file=null;wakeNative(s);return true;
  }
