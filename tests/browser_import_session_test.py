@@ -10,21 +10,15 @@ with sync_playwright() as p:
     backup.add_init_script("""(()=>{
       const network=window.fetch.bind(window);
       window.driveCalls=0;window.driveUploads=0;let pending=null;
-      window.google={accounts:{oauth2:{initTokenClient:o=>({requestAccessToken:()=>o.callback({access_token:'synthetic-only'})})}}};
       window.fetch=async(url,options={})=>{
         const u=new URL(String(url),location.href);
-        if(u.hostname!=='www.googleapis.com')return network(url,options);
-        window.driveCalls++;
+        if(!u.pathname.endsWith('/mnemosyne-owner-backup'))return network(url,options);
         const json=value=>new Response(JSON.stringify(value),{headers:{'Content-Type':'application/json'}});
-        if(u.pathname.endsWith('/about'))return json({user:{permissionId:'test-account',emailAddress:'fixture@example.invalid'}});
-        if(u.searchParams.get('q')?.includes('mnemosyneRoot'))return json({files:[{id:'test_root'}]});
-        if(u.searchParams.get('q')?.includes('mnemosyneSha256'))return json({files:[]});
-        if(u.searchParams.get('uploadType')==='resumable'){
-          pending=JSON.parse(options.body);
-          return new Response('{}',{headers:{Location:'https://www.googleapis.com/upload/drive/v3/files?upload_id=fixture'}});
-        }
-        if(options.method==='PUT'&&pending){const data=await options.body.arrayBuffer(),hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',data)),x=>x.toString(16).padStart(2,'0')).join('');if(hash!==pending.appProperties.mnemosyneSha256)throw Error('Unexpected bytes');return json({id:'fixture_'+(++window.driveUploads),size:String(data.byteLength),sha256Checksum:hash});}
-        throw Error('Unexpected synthetic Drive request');
+        if(!options.method||options.method==='GET')return json({configured:true});
+        window.driveCalls++;
+        if(options.method==='POST'){const body=JSON.parse(options.body);if(body.action==='status')return json({connected:true,account:'test-account'});if(body.action==='begin'){pending=body;return json({session:'fixture',chunk:262144})}}
+        if(options.method==='PUT'&&pending){const data=await options.body.arrayBuffer(),hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',data)),x=>x.toString(16).padStart(2,'0')).join('');if(hash!==pending.id)throw Error('Unexpected bytes');return json({receipt:{driveId:'fixture_'+(++window.driveUploads),verifiedAt:Date.now()}});}
+        throw Error('Unexpected synthetic owner storage request');
       };
     })()""")
     backup.goto('http://127.0.0.1:8765');backup.get_by_text('Local library ready.').wait_for()
@@ -32,9 +26,10 @@ with sync_playwright() as p:
     backup.get_by_text('audio files queued for backup',exact=False).wait_for()
     assert backup.evaluate('window.driveCalls')==0
     backup.locator('#driveTicker').click()
-    backup.locator('#driveClientId').fill('fixture.apps.googleusercontent.com')
+    backup.locator('#driveOwnerSettings summary').click()
+    backup.locator('#driveDeviceKey').fill('a'*43)
     backup.locator('#driveConnect').click()
-    backup.get_by_text('Destination: fixture@example.invalid',exact=False).wait_for()
+    backup.get_by_text('Centralized owner storage · connected',exact=True).wait_for()
     assert backup.evaluate('window.driveUploads')==0
     backup.locator('#driveEnable').click()
     backup.get_by_text('2 verified · 0 pending / failed').wait_for()

@@ -53,9 +53,29 @@ export async function uploadVerified({fetcher=fetch,token,folder,job,blob,signal
  }
  throw Error('Upload ended without a verified receipt');
 }
+const OWNER_ENDPOINT='https://tbrqqjrzknhdnwcpkqro.supabase.co/functions/v1/mnemosyne-owner-backup';
+export function isApplicationAsset(path){
+ const parts=String(path||'').replace(/\\/g,'/').toLowerCase().split('/');
+ return parts.some((p,i)=>/^[a-p]{32}$/.test(p)&&parts.slice(i+1,-1).some(q=>['assets','sounds','icons','images','resources','locales','_locales'].includes(q)))||parts.some(p=>['node_modules','.git','__pycache__'].includes(p));
+}
+export async function ownerUpload({request,job,blob,device,batch,deviceLabel,signal,onProgress=()=>{}}){
+ if(!(blob instanceof Blob)||blob.size!==job.size||await sha256(blob)!==job.id)throw Error('Original SHA-256 or size changed');
+ const start=await request({action:'begin',id:job.id,size:job.size,name:job.name,device,batch,deviceLabel},signal);
+ const checked=r=>{if(!r||!(/^[A-Za-z0-9_-]+$/.test(r.driveId||''))||!Number.isFinite(r.verifiedAt))throw Error('Invalid server receipt');return {driveId:r.driveId,verifiedAt:r.verifiedAt,link:'https://drive.google.com/open?id='+encodeURIComponent(r.driveId)}};
+ if(start.receipt)return checked(start.receipt);
+ if(!start.session||!Number.isSafeInteger(start.chunk)||start.chunk<262144||start.chunk>4194304||start.chunk%262144)throw Error('Invalid server upload session');
+ let offset=0;
+ while(offset<blob.size){
+  const end=Math.min(offset+start.chunk,blob.size),response=await request(null,signal,{session:start.session,offset,body:blob.slice(offset,end)});
+  if(response.receipt){if(end!==blob.size)throw Error('Premature server receipt');onProgress(blob.size,blob.size);return checked(response.receipt)}
+  if(response.next!==end||end>=blob.size)throw Error('Unexpected upload offset');offset=end;onProgress(offset,blob.size);
+ }
+ throw Error('No verified server receipt');
+}
 export function backupProgress(items,account){
  const t={total:0,verified:0,failed:0,pending:0,bytes:0,verifiedBytes:0,percent:0};
  for(const item of items){
+  if(item.state==='excluded')continue;
   const size=Number.isSafeInteger(item.size)&&item.size>=0?item.size:0;
   t.total++;t.bytes+=size;
   if(account&&item.account===account&&item.state==='verified'&&item.driveId&&item.verifiedAt){t.verified++;t.verifiedBytes+=size}
@@ -67,7 +87,7 @@ export function backupProgress(items,account){
 }
 export function wireDriveBackup(library){
  const $=id=>document.getElementById(id);
- const q=openQueue(),recent=[];let config={},token=null,account=null,folder=null,active=false,requested=false,controller=null,displayTimer=null,page=0;
+ const q=openQueue(),recent=[];let config={},token=null,account=null,active=false,requested=false,controller=null,displayTimer=null,page=0;
  let settingsReady=false,monitorTimer=null,monitorGeneration=0,currentUpload=null,latestVerified=null;
  const message=s=>{$('driveStatus').textContent=s;$('driveTickerState').textContent=s;$('driveConnection').textContent=s;};
  const formatBytes=n=>n>=1073741824?(n/1073741824).toFixed(2)+' GB':(n/1048576).toFixed(2)+' MB';
@@ -83,7 +103,7 @@ export function wireDriveBackup(library){
    $('drivePercent').textContent=t.percent+'%';$('driveOverall').value=t.percent;
    $('driveCounts').textContent=t.verified.toLocaleString()+' / '+t.total.toLocaleString()+' verified files';
    $('driveBytes').textContent=formatBytes(t.verifiedBytes)+' / '+formatBytes(t.bytes);
-   $('drivePending').textContent=t.pending.toLocaleString()+' pending · '+t.failed.toLocaleString()+' failed';
+   $('drivePending').textContent=t.pending.toLocaleString()+' pending · '+t.failed.toLocaleString()+' failed · '+items.filter(x=>x.state==='excluded').length+' application assets excluded';
    latestVerified=items.filter(x=>config.account&&x.account===config.account&&x.state==='verified'&&x.driveId&&x.verifiedAt).sort((a,b)=>b.verifiedAt-a.verifiedAt)[0]||null;
    $('driveLatest').disabled=!latestVerified;
    $('driveLatest').textContent=latestVerified?'✓ '+latestVerified.name:'Latest verified upload: none';
@@ -121,7 +141,7 @@ export function wireDriveBackup(library){
  async function enqueue(job,blob){
   const d=await q,t=d.transaction(['jobs','audio'],'readwrite'),p=done(t),store=t.objectStore('jobs');
   const old=await request(store.get(checkId(job.id)));
-  if(!old){store.add({...job,state:'pending',createdAt:Date.now()});if(job.kind==='audio'&&blob)t.objectStore('audio').put(blob,job.id)}
+  if(!old){store.add({...job,state:isApplicationAsset(job.path)?'excluded':'pending',createdAt:Date.now()});if(job.kind==='audio'&&blob)t.objectStore('audio').put(blob,job.id)}
   await p;scheduleMonitor();
  }
  function show(job,label){
@@ -142,7 +162,7 @@ export function wireDriveBackup(library){
  async function renderReceipt(){
   const items=(await rows()).sort((a,b)=>(b.verifiedAt||b.createdAt)-(a.verifiedAt||a.createdAt));
   const list=$('driveReceiptRows');list.replaceChildren();
-  $('driveSummary').textContent=items.filter(x=>x.state==='verified').length+' verified · '+items.filter(x=>x.state!=='verified').length+' pending / failed';
+  const totals=backupProgress(items,config.account);$('driveSummary').textContent=totals.verified+' verified · '+(totals.pending+totals.failed)+' pending / failed'+(items.some(x=>x.state==='excluded')?' · '+items.filter(x=>x.state==='excluded').length+' application assets excluded':'');
   page=Math.max(0,Math.min(page,Math.max(0,Math.ceil(items.length/50)-1)));
   for(const job of items.slice(page*50,page*50+50)){
    const row=document.createElement('div');row.className='drive-receipt-row';
@@ -151,24 +171,29 @@ export function wireDriveBackup(library){
    title.textContent=job.name;title.title=job.name;
    info.textContent=[job.kind,(job.size/1048576).toFixed(2)+' MB',job.path,job.state==='verified'?'Verified '+new Date(job.verifiedAt).toLocaleString():job.error||job.state].filter(Boolean).join(' · ');
    body.append(title,info);
-   if(job.state==='verified'&&job.link){const link=document.createElement('a');link.href=job.link;link.target='_blank';link.rel='noopener noreferrer';link.textContent='Open in Google Drive';body.append(link)}
+   if(job.state==='verified'&&job.account===config.account&&job.link){const link=document.createElement('a');link.href=job.link;link.target='_blank';link.rel='noopener noreferrer';link.textContent='Open in Google Drive';body.append(link)}
    row.append(thumb,body);list.append(row);void rowThumb(job,thumb);
   }
   $('drivePage').textContent='Page '+(page+1)+' of '+Math.max(1,Math.ceil(items.length/50));
   $('drivePrev').disabled=page===0;$('driveNext').disabled=(page+1)*50>=items.length;
  }
- async function api(path,options={}){
-  const response=await fetch(API+path,{...options,headers:{Authorization:'Bearer '+token,...options.headers},signal:controller?.signal});
-  if(!response.ok)throw Error('Google Drive request failed ('+response.status+')');
-  return response.json();
+ async function ownerRequest(body,signal,chunk){
+  if(!token)throw Error('Owner device authorization required');
+  const headers={Authorization:'Bearer '+token};
+  if(chunk){headers['Content-Type']='application/octet-stream';headers['X-Upload-Session']=chunk.session;headers['X-Upload-Offset']=String(chunk.offset)}
+  else headers['Content-Type']='application/json';
+  const response=await fetch(OWNER_ENDPOINT,{method:chunk?'PUT':'POST',headers,body:chunk?chunk.body:JSON.stringify(body),signal,cache:'no-store'});
+  const result=await response.json().catch(()=>({}));
+  if(!response.ok)throw Error(result.error||'Central backup unavailable ('+response.status+')');
+  return result;
  }
- async function rootFolder(){
-  const query="trashed=false and mimeType='application/vnd.google-apps.folder' and appProperties has { key='mnemosyneRoot' and value='v1' }";
-  const result=await api('/files?'+new URLSearchParams({q:query,fields:'files(id,name),nextPageToken',pageSize:'100'}));
-  if(result.files?.length===1)return result.files[0].id;
-  if(result.files?.length>1)throw Error('Multiple backup roots found; resolve them in Drive before retrying');
-  const f=await api('/files?fields=id,name',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:ROOT,mimeType:'application/vnd.google-apps.folder',appProperties:{mnemosyneRoot:'v1'}})});
-  if(!f.id)throw Error('Drive folder creation failed');return f.id;
+ async function checkOwner(){
+  const result=await ownerRequest({action:'status'});
+  if(!result.connected||typeof result.account!=='string'||!result.account)throw Error('Central storage is not authorized');
+  if(config.account&&config.account!==result.account)throw Error('Storage owner changed; administrator review required');
+  account={permissionId:result.account};
+  $('driveDestination').textContent='Centralized owner storage · connected';
+  $('driveEnable').disabled=false;
  }
  async function drain(){
   requested=true;
@@ -179,18 +204,18 @@ export function wireDriveBackup(library){
    if(!lock){message('Backup is running in another tab.');return}
    controller=new AbortController();
    try{
-    const persisted=await read('settings','config');if(!persisted?.enabled||persisted.account!==account?.permissionId)throw Error('Backup authorization changed in another tab');
-    folder=await rootFolder();
+    const persisted=await read('settings','owner-config');if(!persisted?.enabled||persisted.account!==account?.permissionId)throw Error('Backup authorization changed in another tab');
+    await checkOwner();
     do{
      requested=false;
-     const pending=(await rows()).filter(x=>x.state!=='verified');
+     const pending=(await rows()).filter(x=>x.state!=='excluded'&&!(x.state==='verified'&&x.account===config.account));
      for(const job of pending){
       if(!config.enabled||!token||controller.signal.aborted)break;
-      const persisted=await read('settings','config');if(!persisted?.enabled||persisted.account!==account?.permissionId)throw Error('Backup authorization changed in another tab');
+      const persisted=await read('settings','owner-config');if(!persisted?.enabled||persisted.account!==account?.permissionId)throw Error('Backup authorization changed in another tab');
       try{
        notify(job,'Uploading to Google Drive');startCurrent(job);message('Uploading authorized originals…');
        const blob=job.kind==='audio'?await read('audio',job.id):await get(library,'originals',job.id);
-       const receipt=await uploadVerified({token,folder,job,blob,signal:controller.signal,onProgress:(n,total)=>{$('driveStatus').textContent='Uploading '+job.name+' · '+Math.round(n/total*100)+'%';updateCurrent(job,n,total)}});
+       const receipt=await ownerUpload({request:ownerRequest,job,blob,device:config.device,batch:config.batch,deviceLabel:navigator.userAgentData?.platform||navigator.platform||'Device',signal:controller.signal,onProgress:(n,total)=>{$('driveStatus').textContent='Uploading '+job.name+' · '+Math.round(n/total*100)+'%';updateCurrent(job,n,total)}});
        const verified={...job,...receipt,state:'verified',account:config.account,error:null};
        await save('jobs',verified);notify(verified,'Verified in Google Drive');stopCurrent('Verified in Google Drive',true);
        if($('driveReceipt').open)await renderReceipt();
@@ -203,44 +228,36 @@ export function wireDriveBackup(library){
   })}catch(e){message('Backup paused: '+String(e.message||e))}finally{active=false;scheduleMonitor()}
  }
  async function catchUp(){
-  try{for(const p of await all(library,'photos'))if(!p.trashed&&/^[a-f0-9]{64}$/.test(p.id))await enqueue({id:p.id,name:p.name,size:p.size,kind:p.kind||'photo',path:p.sources?.[0]?.path||p.name});scheduleMonitor();void drain();}
+  try{for(const job of await rows())if(job.state!=='verified'&&job.state!=='excluded'&&isApplicationAsset(job.path))await save('jobs',{...job,state:'excluded',error:'Application asset retained locally'});for(const p of await all(library,'photos'))if(!p.trashed&&/^[a-f0-9]{64}$/.test(p.id))await enqueue({id:p.id,name:p.name,size:p.size,kind:p.kind||'photo',path:p.sources?.[0]?.path||p.name});scheduleMonitor();void drain();}
   catch(e){message('Backup queue could not be reconciled: '+String(e.message||e))}
  }
- function loadGoogle(){
-  if(window.google?.accounts?.oauth2)return;
-  if(document.getElementById('driveGis'))return;
-  const script=document.createElement('script');script.id='driveGis';script.src='https://accounts.google.com/gsi/client';script.async=true;script.onerror=()=>message('Google sign-in could not load.');document.head.append(script);
- }
- async function open(){page=0;await ready;loadGoogle();await renderReceipt();if(!$('driveReceipt').open)$('driveReceipt').showModal()}
- const ready=(async()=>{config=await read('settings','config')||{};$('driveDebug').checked=config.debug??DRIVE_DEBUG_DEFAULT;$('driveTicker').hidden=!$('driveDebug').checked;$('driveClientId').value=config.clientId||'';message(config.enabled?'Reconnect Google Drive to resume backup.':'Google Drive backup not connected');settingsReady=true;scheduleMonitor()})().catch(e=>message('Backup storage unavailable: '+e.message));
+ async function open(){page=0;await ready;await renderReceipt();if(!$('driveReceipt').open)$('driveReceipt').showModal()}
+ const ready=(async()=>{
+  config=await read('settings','owner-config')||{};
+  $('driveDebug').checked=config.debug??DRIVE_DEBUG_DEFAULT;$('driveTicker').hidden=!$('driveDebug').checked;
+  settingsReady=true;
+  if(config.deviceKey){token=config.deviceKey;try{await checkOwner();message(config.enabled?'Central storage connected · resuming authorized backup':'Owner storage connected · authorize this library to start')}catch(e){token=null;message(e.message)}}
+  else{try{const r=await fetch(OWNER_ENDPOINT,{cache:'no-store'}),v=await r.json();message(v.configured?'Owner device authorization required':'Storage administrator authorization required · originals local')}catch{message('Central storage unavailable · originals local')}}
+  scheduleMonitor();
+ })().catch(e=>message('Backup storage unavailable: '+e.message));
  void ready.then(()=>catchUp());
  $('driveMonitorOpen').onclick=()=>void open();$('driveLatest').onclick=()=>void open();
  $('driveTicker').onclick=()=>void open();$('driveSettings').onclick=()=>{$('settingsOverview').close();void open()};
  $('drivePrev').onclick=()=>{page--;void renderReceipt()};$('driveNext').onclick=()=>{page++;void renderReceipt()};
- $('driveDebug').onchange=async()=>{await ready;config.debug=$('driveDebug').checked;$('driveTicker').hidden=!config.debug;await save('settings',config,'config')};
- $('driveConnect').onclick=()=>{
-  if(!settingsReady)return;
-  const clientId=$('driveClientId').value.trim();
-  if(!/^[A-Za-z0-9._-]+\.apps\.googleusercontent\.com$/.test(clientId)){message('Enter a Google OAuth web client ID.');return}
-  if(!window.google?.accounts?.oauth2){loadGoogle();message('Google sign-in is loading. Click Connect again when ready.');return}
-  const client=google.accounts.oauth2.initTokenClient({client_id:clientId,scope:SCOPE,error_callback:()=>message('Google sign-in was closed or unavailable.'),callback:async response=>{
-   if(response.error||!response.access_token){message('Drive authorization was not granted.');return}
-   token=response.access_token;
-   try{
-    const about=await api('/about?fields=user(permissionId,emailAddress,displayName)');
-    account=about.user;
-    if(!account?.permissionId||!account.emailAddress)throw Error('Google did not identify the destination account');
-    if(config.account&&config.account!==account.permissionId)throw Error('Reconnect the original backup account; destination switching is disabled to protect receipts');
-    config.clientId=clientId;await save('settings',config,'config');
-    $('driveDestination').textContent='Destination: '+account.emailAddress+' / '+ROOT;
-    $('driveEnable').disabled=false;
-    if(config.enabled){message('Google Drive reconnected. Resuming authorized backups.');void catchUp()}else message('Connected. Enable backup to this account to begin transferring media.');
-   }catch(e){token=null;account=null;$('driveEnable').disabled=true;message(e.message)}
-  }});client.requestAccessToken({prompt:'select_account'});
+ $('driveDebug').onchange=async()=>{await ready;config.debug=$('driveDebug').checked;$('driveTicker').hidden=!config.debug;await save('settings',config,'owner-config')};
+ $('driveConnect').onclick=async()=>{
+  await ready;if(!settingsReady||active)return;
+  const deviceKey=$('driveDeviceKey').value.trim();$('driveDeviceKey').value='';
+  if(!/^[A-Za-z0-9_-]{43,128}$/.test(deviceKey)){message('Enter the private owner device code from administrator setup');return}
+  token=deviceKey;
+  try{await checkOwner();config={...config,deviceKey,device:config.device||crypto.randomUUID(),account:account.permissionId,batch:config.batch||new Date().toISOString().replace(/\D/g,'').slice(0,12)};await save('settings',config,'owner-config');$('driveOwnerSettings').open=false;message(config.enabled?'Owner device authorized · resuming backup':'Owner device authorized · approve backup of this library');if(config.enabled)void catchUp()}catch(e){token=null;account=null;$('driveEnable').disabled=true;message(e.message)}
  };
- $('driveEnable').onclick=async()=>{if(!token||!account)return;try{if(!navigator.locks)throw Error('Safe cross-tab locking unavailable');await navigator.locks.request('mnemosyne-drive-settings',async()=>{const persisted=await read('settings','config')||{};if(persisted.account&&persisted.account!==account.permissionId)throw Error('Reconnect the original backup account');config={...persisted,clientId:config.clientId,enabled:true,account:account.permissionId};await save('settings',config,'config')});message('Automatic backup enabled for '+account.emailAddress);void catchUp()}catch(e){message(e.message)}};
- $('drivePause').onclick=async()=>{await ready;config.enabled=false;controller?.abort();token=null;account=null;folder=null;$('driveEnable').disabled=true;await save('settings',config,'config');message('Backup paused. Local originals and receipts retained.');stopCurrent('Paused');scheduleMonitor()};
- $('driveRetry').onclick=()=>{if(!config.enabled||!token){message('Connect and enable Google Drive backup first.');return}void catchUp()};
+ $('driveEnable').onclick=async()=>{
+  if(!token||!account)return;
+  try{if(!navigator.locks)throw Error('Safe cross-tab locking unavailable');await navigator.locks.request('mnemosyne-drive-settings',async()=>{config={...config,enabled:true,account:account.permissionId};await save('settings',config,'owner-config')});message('Authorized centralized backup enabled');void catchUp()}catch(e){message(e.message)}
+ };
+ $('drivePause').onclick=async()=>{await ready;config.enabled=false;controller?.abort();await save('settings',config,'owner-config');message('Backup paused. Local originals and receipts retained.');stopCurrent('Paused');scheduleMonitor()};
+ $('driveRetry').onclick=async()=>{await ready;if(!config.enabled||!config.deviceKey){message('Authorize owner device and this library first');return}token=config.deviceKey;try{await checkOwner();void catchUp()}catch(e){message(e.message)}};
  return {
   async recordBatch(batch){await ready;try{for(const x of batch)await enqueue({id:x.id,name:x.file.name,size:x.file.size,kind:x.info?.kind==='video'?'video':'photo',path:x.source.path});void drain()}catch(e){message('Drive queue unavailable. Local originals retained; retry backup.');throw e}},
   async recordAudio(file,path,id){await ready;await enqueue({id,name:file.name,size:file.size,kind:'audio',path},file);void drain()},
