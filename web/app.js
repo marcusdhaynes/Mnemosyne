@@ -128,6 +128,7 @@ async function importFiles(iterable,label,{automatic=false,imagesOnly=automatic}
 let folderPickerPending=false;
 let nativeFolder=null;
 const NATIVE_LABEL='Minternet native folder';
+const NATIVE_DRIVES_LABEL='Minternet local drives';
 const NATIVE_MAX=256*1024*1024;
 function wakeNative(s){if(s.wake){const wake=s.wake;s.wake=null;wake()}}
 function stopNative(s){s.done=true;s.file=null;wakeNative(s)}
@@ -143,16 +144,17 @@ async function* nativeItems(s){
 }
 function requestNativeFolder(resume=false,automatic=false){
  if(window.__minternetMnemosyne!==true||busy||nativeFolder)return;
+ if(automatic&&window.__minternetMnemosyneWholeDrive!==true){folderNotice('Update Minternet to enable automatic whole-drive photo import. No folder selection is needed in the updated browser.');return;}
  const token=crypto.randomUUID().replaceAll('-','');
  const s={token,queue:[],file:null,started:false,done:false,skipped:0,resume,automatic,wake:null,last:Date.now()};
  nativeFolder=s;
- folderNotice('Choose a local folder in Minternet. Only supported photos and videos are imported; source files remain untouched.');
+ folderNotice(automatic?'Scanning accessible local drives for photos. Source files remain untouched.':'Choose a local folder in Minternet. Only supported photos and videos are imported; source files remain untouched.');
  const watchdog=setInterval(()=>{
   if(nativeFolder!==s){clearInterval(watchdog);return}
   if(Date.now()-s.last>180000){stopNative(s);nativeFolder=null;folderNotice('Native folder selection or transfer timed out. Try again.');clearInterval(watchdog)}
  },1000);
  s.watchdog=watchdog;
- window.open('https://minternet-mnemosyne.invalid/__import?token='+token,'_blank');
+ window.open('https://minternet-mnemosyne.invalid/__import?token='+token+'&scope='+(automatic?'drives':'folder'),'_blank');
 }
 function nativeReceive(token,m){
  const s=nativeFolder;
@@ -169,7 +171,7 @@ function nativeReceive(token,m){
  if(m.type==='begin'){
   if(s.started||busy)return false;
   s.started=true;resumeRequested=s.resume;closeImportSettings();
-  void importFiles(nativeItems(s),NATIVE_LABEL,{automatic:s.automatic}).finally(()=>{
+  void importFiles(nativeItems(s),s.automatic?NATIVE_DRIVES_LABEL:NATIVE_LABEL,{automatic:s.automatic}).finally(()=>{
    stopNative(s);clearInterval(s.watchdog);if(nativeFolder===s)nativeFolder=null;
    if(s.skipped)say('Native folder import completed; '+s.skipped+' entries skipped or unreadable. Previously committed media retained.');
   });
@@ -318,13 +320,13 @@ async function importDevicePhotos(){
  if(busy||folderPickerPending||nativeFolder)return;
  resumeRequested=false;folderNotice();
  try{
-  if(folderHandle){let granted=await folderHandle.queryPermission({mode:'read'});if(granted!=='granted')granted=await folderHandle.requestPermission({mode:'read'});if(granted==='granted'){await rescan(false,true);return;}say('Folder access not granted.');return;}
   if(window.__minternetMnemosyne===true){requestNativeFolder(false,true);return;}
+  if(folderHandle){let granted=await folderHandle.queryPermission({mode:'read'});if(granted!=='granted')granted=await folderHandle.requestPermission({mode:'read'});if(granted==='granted'){await rescan(false,true);return;}say('Folder access not granted.');return;}
   if(typeof window.showDirectoryPicker==='function'){await pickFolder({automatic:true});return;}
   directFolderPending=true;$('folder').click();
  }catch(e){say('Import could not start: '+String(e.message||e));}
 }
-for(const id of ['import','emptyImport'])$(id).onclick=()=>void importDevicePhotos();for(const b of document.querySelectorAll('[data-close]'))b.onclick=()=>{const dialog=b.closest('dialog');if(dialog.id==='detail')closeDetail();else dialog.close()};$('resumeImport').onclick=()=>{if(busy||!resumable(importSession))return;resumeRequested=true;const label=importSession.label;if(label===NATIVE_LABEL){if(window.__minternetMnemosyne===true){requestNativeFolder(true)}else{resumeRequested=false;folderNotice('Open this library in the updated Windows Minternet browser to resume native import.')}}else if(label==='Selected media'||label==='Dropped files'){$('files').click()}else if(label==='Selected folder'){$('folder').click()}else if(folderHandle?.name===label){closeImportSettings();rescan()}else pickFolder()};$('chooseFiles').onclick=()=>{resumeRequested=false;$('files').click()};$('chooseFolder').onclick=()=>{resumeRequested=false;pickFolder()};$('chooseFolderCopy').onclick=()=>{directFolderPending=false;if(busy||folderPickerPending)return;resumeRequested=false;folderNotice('Select an accessible folder to import its files once. This does not replace your connected folder.');$('folder').click()};$('cancelImport').onclick=()=>{cancel=true;if(nativeFolder){stopNative(nativeFolder);if(!nativeFolder.started){clearInterval(nativeFolder.watchdog);nativeFolder=null}}closeImportSettings()};$('files').onchange=()=>{const f=[...$('files').files];$('files').value='';if(!f.length)return;closeImportSettings();importFiles(f,resumeRequested&&importSession?.label==='Dropped files'?'Dropped files':'Selected media')};$('folder').onchange=()=>{const automatic=directFolderPending;directFolderPending=false;const f=[...$('folder').files];$('folder').value='';if(!f.length)return;closeImportSettings();importFiles(f,'Selected folder',{automatic})};$('rescan').onclick=()=>rescan();$('search').oninput=()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>{selected.clear();pageIndex=0;render()},250)};$('sort').onchange=()=>{clearTimeout(searchTimer);pageIndex=0;render()};$('more').onclick=()=>{clearTimeout(searchTimer);pageIndex++;render()};$('previous').onclick=()=>{clearTimeout(searchTimer);pageIndex--;render()};document.addEventListener('dragover',e=>{e.preventDefault();document.body.classList.add('dragging')});document.addEventListener('dragleave',e=>{if(!e.relatedTarget)document.body.classList.remove('dragging')});document.addEventListener('drop',e=>{e.preventDefault();document.body.classList.remove('dragging');importFiles([...e.dataTransfer.files],'Dropped files')});
+for(const id of ['import','emptyImport'])$(id).onclick=()=>void importDevicePhotos();for(const b of document.querySelectorAll('[data-close]'))b.onclick=()=>{const dialog=b.closest('dialog');if(dialog.id==='detail')closeDetail();else dialog.close()};$('resumeImport').onclick=()=>{if(busy||!resumable(importSession))return;resumeRequested=true;const label=importSession.label;if(label===NATIVE_LABEL||label===NATIVE_DRIVES_LABEL){if(window.__minternetMnemosyne===true){requestNativeFolder(true,label===NATIVE_DRIVES_LABEL)}else{resumeRequested=false;folderNotice('Open this library in the updated Windows Minternet browser to resume native import.')}}else if(label==='Selected media'||label==='Dropped files'){$('files').click()}else if(label==='Selected folder'){$('folder').click()}else if(folderHandle?.name===label){closeImportSettings();rescan()}else pickFolder()};$('chooseFiles').onclick=()=>{resumeRequested=false;$('files').click()};$('chooseFolder').onclick=()=>{resumeRequested=false;pickFolder()};$('chooseFolderCopy').onclick=()=>{directFolderPending=false;if(busy||folderPickerPending)return;resumeRequested=false;folderNotice('Select an accessible folder to import its files once. This does not replace your connected folder.');$('folder').click()};$('cancelImport').onclick=()=>{cancel=true;if(nativeFolder){stopNative(nativeFolder);if(!nativeFolder.started){clearInterval(nativeFolder.watchdog);nativeFolder=null}}closeImportSettings()};$('files').onchange=()=>{const f=[...$('files').files];$('files').value='';if(!f.length)return;closeImportSettings();importFiles(f,resumeRequested&&importSession?.label==='Dropped files'?'Dropped files':'Selected media')};$('folder').onchange=()=>{const automatic=directFolderPending;directFolderPending=false;const f=[...$('folder').files];$('folder').value='';if(!f.length)return;closeImportSettings();importFiles(f,'Selected folder',{automatic})};$('rescan').onclick=()=>rescan();$('search').oninput=()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>{selected.clear();pageIndex=0;render()},250)};$('sort').onchange=()=>{clearTimeout(searchTimer);pageIndex=0;render()};$('more').onclick=()=>{clearTimeout(searchTimer);pageIndex++;render()};$('previous').onclick=()=>{clearTimeout(searchTimer);pageIndex--;render()};document.addEventListener('dragover',e=>{e.preventDefault();document.body.classList.add('dragging')});document.addEventListener('dragleave',e=>{if(!e.relatedTarget)document.body.classList.remove('dragging')});document.addEventListener('drop',e=>{e.preventDefault();document.body.classList.remove('dragging');importFiles([...e.dataTransfer.files],'Dropped files')});
 
 function node(tag,cls,text){const el=document.createElement(tag);if(cls)el.className=cls;if(text!==undefined)el.textContent=text;return el}
 function navButton(text,action,cls=''){const b=node('button',cls,text);b.onclick=action;return b}
