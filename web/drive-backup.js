@@ -237,7 +237,7 @@ export function wireDriveBackup(library){
   $('driveDebug').checked=config.debug??DRIVE_DEBUG_DEFAULT;$('driveTicker').hidden=!$('driveDebug').checked;
   settingsReady=true;
   if(config.deviceKey){token=config.deviceKey;try{await checkOwner();message(config.enabled?'Central storage connected · resuming authorized backup':'Owner storage connected · authorize this library to start')}catch(e){token=null;message(e.message)}}
-  else{try{const r=await fetch(OWNER_ENDPOINT,{cache:'no-store',signal:AbortSignal.timeout(10000)}),v=await r.json();message(v.configured?'Owner device authorization required':'Storage administrator authorization required · originals local')}catch{message('Central storage unavailable · originals local')}}
+  else message('Google Drive backup not authorized · originals local');
   scheduleMonitor();
  })().catch(e=>message('Backup storage unavailable: '+e.message));
  void ready.then(()=>catchUp());
