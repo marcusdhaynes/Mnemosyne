@@ -261,5 +261,7 @@ export function wireDriveBackup(library){
  return {
   async recordBatch(batch){await ready;try{for(const x of batch)await enqueue({id:x.id,name:x.file.name,size:x.file.size,kind:x.info?.kind==='video'?'video':'photo',path:x.source.path});void drain()}catch(e){message('Drive queue unavailable. Local originals retained; retry backup.');throw e}},
   async recordAudio(file,path,id){await ready;await enqueue({id,name:file.name,size:file.size,kind:'audio',path},file);void drain()},
+  async status(){await ready;const base={authorized:!!(token&&account),enabled:!!config.enabled,total:0,verified:0,pending:0,failed:0};try{const t=backupProgress(await rows(),config.account);return {...base,total:t.total,verified:t.verified,pending:t.pending,failed:t.failed}}catch{return base}},
+  async syncNow(){await ready;await catchUp()},
  };
 }

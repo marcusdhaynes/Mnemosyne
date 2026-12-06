@@ -126,7 +126,17 @@ async function importFiles(iterable,label,{automatic=false,imagesOnly=false}={})
  }finally{
   busy=false;await reload();
   importSession=await get(db,'settings',IMPORT_KEY);updateImportStatus();
-  if(started&&!stopped)say((cancel?'Paused':importSession.failed?'Finished with issues':'Finished')+': '+importSession.added+' new, '+importSession.duplicates+' duplicates, '+importSession.failed+' failed. '+(audioCount?audioCount+' audio files queued for backup. ':'')+'Source files untouched.');
+  if(started&&!stopped){
+   let note='';
+   try{
+    await driveBackup.syncNow();
+    const b=await driveBackup.status();
+    if(b.authorized&&b.enabled)note=' Google Drive backup: '+b.verified+' of '+b.total+' files verified in Drive'+(b.pending+b.failed?'; the rest are copying automatically — see Google Drive Backup for live progress.':'.');
+    else if(b.authorized)note=' Google Drive backup is connected but not enabled for this library, so nothing was copied to Drive. Enable it once in Settings \u2192 Google Drive backup & receipts and every future import will copy to Drive automatically.';
+    else note=' Google Drive backup is not set up, so nothing was copied to Drive. Set it up once in Settings \u2192 Google Drive backup & receipts and every future import will copy to Drive automatically.';
+   }catch{note=' Google Drive backup status could not be checked; see Google Drive Backup for details.'}
+   say((cancel?'Paused':importSession.failed?'Finished with issues':'Finished')+': '+importSession.added+' new, '+importSession.duplicates+' duplicates, '+importSession.failed+' failed. '+(audioCount?audioCount+' audio files queued for backup. ':'')+'Source files untouched.'+note);
+  }
  }
 }
 
@@ -326,7 +336,7 @@ async function importDevicePhotos(){
  resumeRequested=false;folderNotice();
  try{
   if(window.__minternetMnemosyne===true){requestNativeFolder(false,true);return;}
-  if(folderHandle){let granted=await folderHandle.queryPermission({mode:'read'});if(granted!=='granted')granted=await folderHandle.requestPermission({mode:'read'});if(granted==='granted'){await rescan(false,true);return;}say('Folder access not granted.');return;}
+  if(folderHandle){let granted=await folderHandle.queryPermission({mode:'read'});if(granted!=='granted')granted=await folderHandle.requestPermission({mode:'read'});if(granted==='granted'){await rescan(false,true);return;}await pickFolder({automatic:true});return;}
   if(typeof window.showDirectoryPicker==='function'){await pickFolder({automatic:true});return;}
   directFolderPending=true;$('folder').click();
  }catch(e){say('Import could not start: '+String(e.message||e));}
