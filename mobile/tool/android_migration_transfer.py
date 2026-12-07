@@ -27,7 +27,32 @@ def run(*args, timeout=60):
     return ui.command(*ADB, *args, timeout=timeout)
 
 def tree(stage):
-    return ET.fromstring(ui.capture_tree(ADB, OUT, stage))
+    # Dismiss at most one launcher-only ANR on this synthetic device and
+    # retry read-only accessibility after a transient transport/UI idle issue.
+    launcher_waited=False
+    for attempt in range(5):
+        try:
+            root=ET.fromstring(ui.capture_tree(ADB, OUT, stage))
+            launcher_anr=any(
+                n.get("package")=="android" and n.get("text","").replace("’","'")=="Pixel Launcher isn't responding"
+                for n in root.iter("node"))
+            if launcher_anr:
+                buttons=nodes(root,lambda n:n.get("package")=="android" and n.get("text")=="Wait")
+                if launcher_waited or len(buttons)!=1:
+                    raise RuntimeError("Recurring Pixel Launcher ANR in Android runner; cannot inspect app")
+                print("Runner Pixel Launcher ANR: acknowledging Wait once",flush=True)
+                tap(buttons[0])
+                launcher_waited=True
+                time.sleep(3)
+                continue
+            return root
+        except RuntimeError as error:
+            if not str(error).startswith("Accessibility dump unavailable:") or attempt==4:
+                raise
+            print(f"Transient Android accessibility dump at {stage}: {error}",flush=True)
+            ui.wait_root_transport(ADB, seconds=30)
+            time.sleep(2+attempt)
+    raise RuntimeError(f"Android runner could not return an accessibility tree at {stage}")
 
 def tap(bounds):
     x1,y1,x2,y2 = bounds
@@ -151,6 +176,9 @@ def snapshot(pkg, library, name, fixture_digest):
 
 def main():
     ui.establish_root(ADB)
+    # Let the launcher and DocumentsUI finish lazy cold-boot initialization
+    # before the first app launch; normal app state checks still apply.
+    time.sleep(8)
     run("install","migration-fixtures/legacy.apk",timeout=160)
     run("install","migration-fixtures/candidate.apk",timeout=160)
     location="/sdcard/Download/"+FOLDER
