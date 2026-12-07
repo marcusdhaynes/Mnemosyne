@@ -151,6 +151,9 @@ def snapshot(pkg, library, name, fixture_digest):
 
 def main():
     ui.establish_root(ADB)
+    # Fixture-only viewport: keep Flutter dialog actions from overlaying the restore row.
+    run("shell","wm","size","1080x2160")
+    run("shell","wm","density","300")
     run("install","migration-fixtures/legacy.apk",timeout=160)
     run("install","migration-fixtures/candidate.apk",timeout=160)
     location="/sdcard/Download/"+FOLDER
@@ -186,6 +189,7 @@ def main():
     before=snapshot(OLD,"Iris","legacy",digest)
     start(NEW)
     backup_menu(NEW,"Restore encrypted backup")
+    wait("candidate-unlock-dialog",label_pred(("Unlock encrypted backup",),NEW))
     password_dialog(NEW,1)
     media_picker("candidate-backup-picker",Path(archive).name)
     wait("candidate-authenticated-restore",
