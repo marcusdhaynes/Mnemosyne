@@ -103,27 +103,29 @@ def media_picker(stage, filename):
     else:
         tap(direct[0])
 
-def internal_download_folder():
-    predicate=label_pred(("Download","Downloads"),None)
+def internal_backup_folder():
     for attempt in range(7):
         root=tree("export-storage-directory")
-        hits=nodes(root,predicate)
-        if len(hits)==1:
-            tap(hits[0])
-            return
+        # Physical internal storage can render Download just below the clipped
+        # grid, while Documents may already be visible. Both are owner-shared.
+        for location, labels in (("Download", ("Download","Downloads")), ("Documents", ("Documents",))):
+            hits=nodes(root,label_pred(labels,None))
+            if len(hits)==1:
+                tap(hits[0])
+                return location
         directories=nodes(root,lambda n: n.get("resource-id","").endswith(":id/dir_list") and n.get("scrollable")=="true")
         if not directories and attempt==0:
             links=nodes(root,label_pred(("Show roots","Open navigation drawer"),None))
             if len(links)==1:
                 tap(links[0])
                 choose("export-downloads-drawer",("Download","Downloads"))
-                return
+                return "Download"
         assert len(directories)==1, "DocumentsUI storage grid could not be identified"
         x1,y1,x2,y2=directories[0]
         x=(x1+x2)//2
         run("shell","input","swipe",x,y1+(y2-y1)*4//5,x,y1+(y2-y1)*2//5,450)
         time.sleep(.4)
-    raise AssertionError("No Download location in the DocumentsUI internal storage grid")
+    raise AssertionError("No Download or Documents location in the DocumentsUI internal storage grid")
 
 def create_png(path):
     def chunk(kind,data):
@@ -182,7 +184,7 @@ def main():
     run("install","migration-fixtures/legacy.apk",timeout=160)
     run("install","migration-fixtures/candidate.apk",timeout=160)
     location="/sdcard/Download/"+FOLDER
-    run("shell","mkdir","-p",location)
+    run("shell","mkdir","-p",location,"/sdcard/Documents/"+FOLDER)
     image=OUT/PICTURE
     digest=create_png(image)
     run("push",image,location+"/"+PICTURE)
@@ -195,13 +197,14 @@ def main():
     print("Legacy app imported the original through its normal UI",flush=True)
     backup_menu(OLD,"Create encrypted backup")
     password_dialog(OLD,2)
-    internal_download_folder()
+    storage=internal_backup_folder()
+    export_location="/sdcard/"+storage+"/"+FOLDER
     choose("export-subfolder",FOLDER)
     choose("export-folder",("Use this folder","USE THIS FOLDER"))
     choose("export-folder-confirm",("Allow","ALLOW"))
     end=time.monotonic()+160
     while time.monotonic()<end:
-        matches=run("shell","find",location,"-maxdepth","1","-type","f","-name","'*.mnbak'").splitlines()
+        matches=run("shell","find",export_location,"-maxdepth","1","-type","f","-name","'*.mnbak'").splitlines()
         if len(matches)==1:
             archive=matches[0]
             break
@@ -210,7 +213,14 @@ def main():
         root=tree("legacy-archive-not-created")
         failed=[n.get("text","") for n in root.iter("node") if "backup failed" in n.get("text","").lower()]
         raise AssertionError("Legacy app did not save an encrypted archive in an owner-selected DocumentsUI folder: "+str(failed))
-    print("Legacy app produced an encrypted archive through DocumentsUI",flush=True)
+    print("Legacy app produced an encrypted archive through DocumentsUI in "+storage,flush=True)
+    if storage=="Documents":
+        # Model moving the encrypted document in Files. No app-private access:
+        # the receiving app still opens the real, unchanged export via DocumentsUI.
+        shared=location+"/"+Path(archive).name
+        run("shell","cp",archive,shared)
+        assert run("shell","sha256sum",archive).split()[0]==run("shell","sha256sum",shared).split()[0]
+        archive=shared
     before=snapshot(OLD,"Iris","legacy",digest)
     # Keep the exact previously verified legacy viewport; enlarge only the receiver.
     run("shell","wm","size","1080x2160")
