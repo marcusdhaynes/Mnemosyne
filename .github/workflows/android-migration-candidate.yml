@@ -1,0 +1,64 @@
+name: Mnemosyne isolated Android migration candidate
+on:
+  push:
+    branches: ['verify/mnemosyne-android-migration']
+permissions:
+  contents: read
+jobs:
+  candidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          flutter-version: '3.50.1'
+          channel: stable
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: platform-tools
+      - name: Build a side-by-side migration candidate
+        working-directory: mobile
+        run: |
+          set -euo pipefail
+          sdkmanager 'platforms;android-36'
+          python tool/android_migration_candidate.py --self-test
+          bash tool/bootstrap.sh
+          git diff --exit-code -- pubspec.lock
+          python tool/android_migration_candidate.py
+          flutter test test/library_backup_test.dart test/encrypted_backup_test.dart
+          flutter build apk --release --build-number=31 --dart-define=BUILD_SHA="$GITHUB_SHA" --dart-define=BUILD_CHANNEL=beta
+      - name: Download and validate the exact published legacy APK
+        run: |
+          set -euo pipefail
+          mkdir migration-fixtures
+          curl --fail --location --retry 3 --max-time 240 -o migration-fixtures/legacy.apk https://github.com/marcusdhaynes/Mnemosyne/releases/download/beta-0.4.8-30-710cfd3e10cc/mnemosyne-0.4.8-30-710cfd3e10cc-android.apk
+          echo '5646fb9064e6f5ac796613e4cfc24f74b3c5d532910937373b9d7c0d39d5fd54  migration-fixtures/legacy.apk' | sha256sum --check
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Verify legacy and candidate coexist on an Android emulator
+        uses: reactivecircus/android-emulator-runner@b530d96654c385303d652368551fb075bc2f0b6b
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: bash mobile/tool/android_migration_emulator.sh
+      - name: Retain isolated test APK, not a release
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: mnemosyne-side-by-side-test-apk
+          path: mobile/build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+          retention-days: 5

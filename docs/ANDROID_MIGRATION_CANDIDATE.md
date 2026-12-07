@@ -1,0 +1,7 @@
+# Mnemosyne Android migration qualification
+
+The two previously published APKs both use `app.iris.iris` and version code 30, and were signed by different debug certificates. No new APK can silently replace either without its original signing key. Iris's production application ID is a separate `com.somniel.iris`.
+
+This branch builds and tests a separate **disposable** package, `app.somniel.mnemosyne.migrationtest`. It never publishes to GitHub Releases and has no self-update permission, production signing or feed credentials. It must not be distributed as a replacement app. CI confirms catalog backup and archive round trips with test fixtures, and independently checks that the actual legacy APK and candidate can install and launch side by side in an emulator. It does not prove real-device cross-package catalog transfer.
+
+Before adopting a distinct production package, provision a persistent Mnemosyne release signer and make version codes strictly increasing. Exercise separate-app migration using an encrypted `.mnbak` file selected by the owner, verify the restored originals and metadata, and leave the original standalone app and library intact. Android grants media access to the new package separately. Do not try to access legacy private storage or assume Google Drive authorization moves with a package. After migration is proven, qualify the supported Android PackageInstaller path against two consecutively versioned, same-signer production-equivalent builds, without interrupting catalog work or weakening Android's protections.
