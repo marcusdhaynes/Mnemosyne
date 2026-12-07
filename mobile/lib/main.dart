@@ -27,6 +27,7 @@ import 'media_export.dart';
 import 'privacy_controls.dart';
 import 'encrypted_backup.dart';
 import 'library_lock.dart';
+import 'backup_actions_dialog.dart';
 import 'private_stage.dart';
 import 'volumes.dart';
 import 'scan_walk.dart';
@@ -419,17 +420,7 @@ class _LibraryState extends State<Library> with WidgetsBindingObserver{
  }
  Future<void> backupTools()async{
    if(busy||!mounted)return;
-   final action=await showDialog<String>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Library backup and recovery'),content:SizedBox(width:460,child:Column(mainAxisSize:MainAxisSize.min,children:[
-     const Text('Backups contain a local database and copies of available originals, including sensitive OCR, locations and face information. Choose an encrypted archive or an unencrypted folder. Missing source media remains listed. Restore into a separate library; existing libraries are preserved.'),
-     ListTile(title:const Text('Export media and metadata'),onTap:()=>Navigator.pop(ctx,'export')),
-     ListTile(title:const Text('Create encrypted backup'),onTap:()=>Navigator.pop(ctx,'encrypt')),
-     ListTile(title:const Text('Restore encrypted backup'),onTap:()=>Navigator.pop(ctx,'decrypt')),
-     ListTile(title:const Text('Create unencrypted backup folder'),onTap:()=>Navigator.pop(ctx,'backup')),
-     ListTile(title:const Text('Restore trusted backup folder'),onTap:()=>Navigator.pop(ctx,'restore')),
-     ListTile(title:const Text('Switch local library on next launch'),onTap:()=>Navigator.pop(ctx,'switch')),
-     ListTile(title:const Text('Remove stale temporary plaintext'),onTap:()=>Navigator.pop(ctx,'cleanup')),
-     ListTile(title:const Text('Rebuild missing previews'),onTap:()=>Navigator.pop(ctx,'previews'))
-   ])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Close'))]));
+   final action=await showDialog<String>(context:context,builder:(_)=>const BackupActionsDialog());
    if(action==null||busy||!mounted)return;
    if(action=='encrypt'||action=='decrypt'){await encryptedBackupTools(action=='decrypt');return;}
    if(action=='export'){await showExport();return;}

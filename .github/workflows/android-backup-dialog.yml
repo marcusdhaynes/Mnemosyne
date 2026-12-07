@@ -1,0 +1,23 @@
+name: Mnemosyne small-screen backup actions
+on:
+  push:
+    branches: ['verify/mnemosyne-android-backup-dialog']
+permissions:
+  contents: read
+jobs:
+  widget:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          flutter-version: '3.50.1'
+          channel: stable
+      - working-directory: mobile
+        run: |
+          set -euo pipefail
+          flutter pub get --enforce-lockfile
+          flutter test test/backup_actions_dialog_test.dart
