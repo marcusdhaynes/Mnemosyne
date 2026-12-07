@@ -151,9 +151,6 @@ def snapshot(pkg, library, name, fixture_digest):
 
 def main():
     ui.establish_root(ADB)
-    # Fixture-only viewport: keep Flutter dialog actions from overlaying the restore row.
-    run("shell","wm","size","1080x2160")
-    run("shell","wm","density","300")
     run("install","migration-fixtures/legacy.apk",timeout=160)
     run("install","migration-fixtures/candidate.apk",timeout=160)
     location="/sdcard/Download/"+FOLDER
@@ -187,6 +184,9 @@ def main():
         raise AssertionError("Legacy app did not save an encrypted archive in an owner-selected DocumentsUI folder: "+str(failed))
     print("Legacy app produced an encrypted archive through DocumentsUI",flush=True)
     before=snapshot(OLD,"Iris","legacy",digest)
+    # Keep the exact previously verified legacy viewport; enlarge only the receiver.
+    run("shell","wm","size","1080x2160")
+    run("shell","wm","density","300")
     start(NEW)
     backup_menu(NEW,"Restore encrypted backup")
     wait("candidate-unlock-dialog",label_pred(("Unlock encrypted backup",),NEW))
