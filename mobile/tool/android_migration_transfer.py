@@ -78,6 +78,28 @@ def media_picker(stage, filename):
     else:
         tap(direct[0])
 
+def internal_download_folder():
+    predicate=label_pred(("Download","Downloads"),None)
+    for attempt in range(7):
+        root=tree("export-storage-directory")
+        hits=nodes(root,predicate)
+        if len(hits)==1:
+            tap(hits[0])
+            return
+        directories=nodes(root,lambda n: n.get("resource-id","").endswith(":id/dir_list") and n.get("scrollable")=="true")
+        if not directories and attempt==0:
+            links=nodes(root,label_pred(("Show roots","Open navigation drawer"),None))
+            if len(links)==1:
+                tap(links[0])
+                choose("export-downloads-drawer",("Download","Downloads"))
+                return
+        assert len(directories)==1, "DocumentsUI storage grid could not be identified"
+        x1,y1,x2,y2=directories[0]
+        x=(x1+x2)//2
+        run("shell","input","swipe",x,y1+(y2-y1)*4//5,x,y1+(y2-y1)*2//5,450)
+        time.sleep(.4)
+    raise AssertionError("No Download location in the DocumentsUI internal storage grid")
+
 def create_png(path):
     def chunk(kind,data):
         return struct.pack(">I", len(data))+kind+data+struct.pack(">I",zlib.crc32(kind+data))
@@ -145,8 +167,7 @@ def main():
     print("Legacy app imported the original through its normal UI",flush=True)
     backup_menu(OLD,"Create encrypted backup")
     password_dialog(OLD,2)
-    choose("export-open-drawer",("Show roots","Open navigation drawer"))
-    choose("export-downloads","Downloads")
+    internal_download_folder()
     choose("export-subfolder",FOLDER)
     choose("export-folder",("Use this folder","USE THIS FOLDER"))
     choose("export-folder-confirm",("Allow","ALLOW"))
