@@ -1,0 +1,52 @@
+name: Mnemosyne encrypted migration transfer
+on:
+  push:
+    branches: ['verify/mnemosyne-android-transfer']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  candidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 27
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Download the already-qualified candidate APK
+        uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16
+        with:
+          name: mnemosyne-side-by-side-test-apk
+          path: migration-fixtures
+          repository: marcusdhaynes/Mnemosyne
+          run-id: 47788937526
+          github-token: ${{ github.token }}
+      - name: Install exact original legacy fixture
+        run: |
+          set -euo pipefail
+          mv migration-fixtures/app-release.apk migration-fixtures/candidate.apk
+          curl --fail --location --retry 3 --max-time 240 -o migration-fixtures/legacy.apk https://github.com/marcusdhaynes/Mnemosyne/releases/download/beta-0.4.8-30-710cfd3e10cc/mnemosyne-0.4.8-30-710cfd3e10cc-android.apk
+          echo '5646fb9064e6f5ac796613e4cfc24f74b3c5d532910937373b9d7c0d39d5fd54  migration-fixtures/legacy.apk' | sha256sum --check
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Migrate a synthetic album and original across installed app IDs
+        uses: reactivecircus/android-emulator-runner@b530d96654c385303d652368551fb075bc2f0b6b
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: python mobile/tool/android_migration_transfer.py
+      - name: Preserve synthetic test evidence only
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: mnemosyne-synthetic-encrypted-migration-evidence
+          path: migration-fixtures/evidence/
+          if-no-files-found: ignore
+          retention-days: 5
