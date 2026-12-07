@@ -103,6 +103,32 @@ def media_picker(stage, filename):
     else:
         tap(direct[0])
 
+def archive_picker(storage, filename):
+    # DownloadsProvider showed only the indexed PNG. The Android internal
+    # storage root is separately visible and exposes the actual shared export.
+    stage="candidate-archive-picker"
+    choose(stage+"-roots",("Show roots","Open navigation drawer"))
+    model=run("shell","getprop","ro.product.model")
+    assert model and "\n" not in model
+    choose(stage+"-internal-storage",model)
+    predicate=label_pred((storage,),None)
+    for attempt in range(6):
+        root=tree(stage+f"-storage-{attempt}")
+        matches=nodes(root,lambda n:predicate(n) and n.get("resource-id")=="android:id/title")
+        if len(matches)==1:
+            tap(matches[0])
+            break
+        candidates=nodes(root,lambda n:n.get("resource-id","").endswith(":id/dir_list") and n.get("scrollable")=="true")
+        if len(candidates)!=1:
+            raise AssertionError("Could not find the internal storage folder: "+storage)
+        x1,y1,x2,y2=candidates[0]
+        x=(x1+x2)//2
+        run("shell","input","swipe",x,y1+(y2-y1)*3//4,x,y1+(y2-y1)//2,500)
+    else:
+        raise AssertionError("No internal storage folder in DocumentsUI: "+storage)
+    choose(stage+"-folder",FOLDER)
+    choose(stage+"-exact-archive",filename)
+
 def internal_backup_folder():
     for attempt in range(7):
         root=tree("export-storage-directory")
@@ -214,13 +240,8 @@ def main():
         failed=[n.get("text","") for n in root.iter("node") if "backup failed" in n.get("text","").lower()]
         raise AssertionError("Legacy app did not save an encrypted archive in an owner-selected DocumentsUI folder: "+str(failed))
     print("Legacy app produced an encrypted archive through DocumentsUI in "+storage,flush=True)
-    if storage=="Documents":
-        # Model moving the encrypted document in Files. No app-private access:
-        # the receiving app still opens the real, unchanged export via DocumentsUI.
-        shared=location+"/"+Path(archive).name
-        run("shell","cp",archive,shared)
-        assert run("shell","sha256sum",archive).split()[0]==run("shell","sha256sum",shared).split()[0]
-        archive=shared
+    archive_digest=run("shell","sha256sum",archive).split()[0]
+    assert re.fullmatch(r"[0-9a-f]{64}",archive_digest)
     before=snapshot(OLD,"Iris","legacy",digest)
     # Keep the exact previously verified legacy viewport; enlarge only the receiver.
     run("shell","wm","size","1080x2160")
@@ -229,7 +250,7 @@ def main():
     backup_menu(NEW,"Restore encrypted backup")
     wait("candidate-unlock-dialog",label_pred(("Unlock encrypted backup",),NEW))
     password_dialog(NEW,1)
-    media_picker("candidate-backup-picker",Path(archive).name)
+    archive_picker(storage,Path(archive).name)
     wait("candidate-authenticated-restore",
          label_pred(("Authenticated restore complete",),NEW),timeout=160)
     choose("candidate-preserve-current","Keep current",NEW)
@@ -237,6 +258,7 @@ def main():
     assert len(restored)==1, "Missing or ambiguous restored library"
     assert snapshot(NEW,Path(restored[0]).name,"candidate",digest)==before
     assert snapshot(OLD,"Iris","legacy-after",digest)==before
+    assert run("shell","sha256sum",archive).split()[0]==archive_digest
     print("PASS: encrypted UI export/restore across app IDs preserved SQLite album, media metadata and original hash; legacy data intact.",flush=True)
 
 if __name__=="__main__":
