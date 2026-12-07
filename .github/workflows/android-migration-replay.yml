@@ -1,0 +1,66 @@
+name: Mnemosyne signed fixture background replay
+on:
+  push:
+    branches: ['verify/mnemosyne-android-replay']
+permissions:
+  contents: read
+jobs:
+  candidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          flutter-version: '3.50.1'
+          channel: stable
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: platform-tools
+      - name: Build same-signer target then source
+        working-directory: mobile
+        run: |
+          set -euo pipefail
+          sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+          signer="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          bash tool/bootstrap.sh
+          git diff --exit-code -- pubspec.lock
+          python tool/android_migration_candidate.py
+          mkdir ../replay-apks
+          build() { flutter build apk --release --build-number="$1" --dart-define=BUILD_SHA="$GITHUB_SHA" --dart-define=BUILD_CHANNEL=beta; }
+          python tool/android_migration_replay.py
+          build 32
+          cp build/app/outputs/flutter-apk/app-release.apk ../replay-apks/target.apk
+          cert() { "$signer" verify --print-certs "$1" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p'; }
+          target=../replay-apks/target.apk
+          identity="$(cert "$target")"
+          test "${#identity}" = 64
+          digest="$(sha256sum "$target" | cut -d' ' -f1)"
+          python tool/android_migration_replay.py --sha "$digest" --signer "$identity" --size "$(stat -c %s "$target")"
+          build 31
+          cp build/app/outputs/flutter-apk/app-release.apk ../replay-apks/source.apk
+          test "$(cert ../replay-apks/source.apk)" = "$identity"
+      - name: Enable KVM for dedicated emulator
+        run: |
+          set -euo pipefail
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Replay a signed background self-update without touches
+        uses: reactivecircus/android-emulator-runner@b530d96654c385303d652368551fb075bc2f0b6b
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: bash mobile/tool/android_migration_replay.sh
