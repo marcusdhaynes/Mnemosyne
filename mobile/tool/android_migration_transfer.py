@@ -96,7 +96,7 @@ def media_picker(stage, filename):
     direct=wait(stage+"-direct",file_label,timeout=5,optional=True)
     if not direct:
         if not wait(stage+"-downloads-open",label_pred(("Downloads",),None),timeout=4,optional=True):
-            choose(stage+"-roots",("Show roots","Open navigation drawer","More options"))
+            choose(stage+"-roots",("Show roots","Open navigation drawer"))
         choose(stage+"-downloads","Downloads")
         choose(stage+"-folder",FOLDER)
         choose(stage+"-file",filename)
