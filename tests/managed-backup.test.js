@@ -27,6 +27,17 @@ test('denied folder and rate cap preserve local file and retry; same device gets
 test('unsupported or missing blob remains visible without network',async()=>{
  const fetcher=()=>assert.fail('must not upload withheld files');
  assert.equal((await shipManaged({job,key,fetcher})).state,'blocked-local');
- const size=8*1024**2+1;
- assert.equal((await shipManaged({blob:new Blob([new Uint8Array(size)]),job:{...job,size},key,fetcher})).state,'waiting-large-file');
+ const size=5*1024**3+1;
+ assert.equal((await shipManaged({blob:{size},job:{...job,size},key,fetcher})).state,'waiting-large-file');
+});
+
+test('large-file resume starts from provider offset and sends only remaining bytes',async()=>{
+ const chunk=4*1024**2, size=chunk+3, blob=new Blob([new Uint8Array(size)]);
+ let calls=0;
+ const result=await shipManaged({blob,job:{...job,size},key,fetcher:async(url,opts)=>{
+  if(++calls===1){assert.ok(url.endsWith('/start'));assert.equal(opts.body,undefined);return Response.json({offset:chunk,chunkBytes:chunk});}
+  assert.ok(url.endsWith('/chunk'));assert.equal(opts.headers['X-Mnemosyne-Offset'],String(chunk));assert.equal(opts.body.size,3);
+  return Response.json({...successful,bytes:size});
+ }});
+ assert.equal(calls,2);assert.equal(result.state,'verified');
 });

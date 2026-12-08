@@ -345,8 +345,8 @@ async function importDevicePhotos(){
  if(busy||folderPickerPending||nativeFolder)return;
  resumeRequested=false;folderNotice();
  try{
-  if(window.__minternetMnemosyne===true){requestNativeFolder(false,true,true);return;}
-  if(folderHandle){let granted=await folderHandle.queryPermission({mode:'read'});if(granted!=='granted')granted=await folderHandle.requestPermission({mode:'read'});if(granted==='granted'){await rescan(false,true,true);return;}await pickFolder({automatic:true,managed:true});return;}
+  if(window.__minternetMnemosyne===true){if(managedBackup)requestNativeFolder(false,true,true);else requestNativeFolder(false,true);return;}
+  if(folderHandle){let granted=await folderHandle.queryPermission({mode:'read'});if(granted!=='granted')granted=await folderHandle.requestPermission({mode:'read'});if(granted==='granted'){if(managedBackup)await rescan(false,true,true);else await rescan(false,true);return;}await pickFolder({automatic:true,managed:true});return;}
   if(typeof window.showDirectoryPicker==='function'){await pickFolder({automatic:true,managed:true});return;}
   directFolderPending=true;$('folder').click();
  }catch(e){say('Import could not start: '+String(e.message||e));}

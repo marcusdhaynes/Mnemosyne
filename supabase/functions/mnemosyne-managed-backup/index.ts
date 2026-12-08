@@ -1,7 +1,7 @@
 // Branch-only implementation. Explicit deployment flag is deliberately absent in production.
 const DRIVE="https://www.googleapis.com/drive/v3", SCOPE="https://www.googleapis.com/auth/drive.file";
 const origins=new Set(["https://marcusdhaynes.github.io"]);
-const max=8*1024**2, hex=/^[a-f0-9]{64}$/, id=/^[A-Za-z0-9_-]{10,200}$/;
+const max=8*1024**2, maxFile=5*1024**3, chunkBytes=4*1024**2, hex=/^[a-f0-9]{64}$/, id=/^[A-Za-z0-9_-]{10,200}$/;
 const enc=new TextEncoder();
 const hash=async (v:Uint8Array)=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',v)),x=>x.toString(16).padStart(2,'0')).join('');
 const request=(u:string,init:RequestInit={})=>fetch(u,{...init,redirect:'error',signal:AbortSignal.timeout(25000)});
@@ -54,12 +54,16 @@ async function ensureId(table:string,filter:string,column:string,token:string,kn
 }
 async function mkdir(token:string,root:string,owner:string){
  const folder=await ensureId('mn_managed_devices_v1','id=eq.'+owner,'folder_id',token);
+ const path='/files/'+folder+'?fields=id,mimeType,trashed,parents,appProperties,capabilities(canAddChildren)';
+ let verification=await drive(token,path);
+ if(verification.status===404){
  const creation=await drive(token,'/files?fields=id',{method:'POST',body:JSON.stringify({
   id:folder,name:'Mnemosyne installation '+owner,mimeType:'application/vnd.google-apps.folder',parents:[root],
   appProperties:{mnemosyneManagedInstallation:owner}
  })});
  if(!creation.ok&&creation.status!==409)throw Error('folder');
- const verification=await drive(token,'/files/'+folder+'?fields=id,mimeType,trashed,parents,appProperties,capabilities(canAddChildren)');
+ verification=await drive(token,path);
+ }
  if(!verification.ok)throw Error('folder');
  const entry=await verification.json();
  if(entry.id!==folder||entry.mimeType!=='application/vnd.google-apps.folder'||entry.trashed!==false||
@@ -83,10 +87,51 @@ async function stream(req:Request,size:number){
   return data;
  }finally{await reader.cancel().catch(()=>{});}
 }
+const bust=(a:Uint8Array)=>btoa(String.fromCharCode(...a));
+function decode(a:string){return Uint8Array.from(atob(a),x=>x.charCodeAt(0));}
+async function sessionKey(){
+ const proof=Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+ if(!proof)throw Error('config');
+ return crypto.subtle.importKey('raw',await crypto.subtle.digest('SHA-256',enc.encode('mnemosyne-managed-session-v1|'+proof)),'AES-GCM',false,['encrypt','decrypt']);
+}
+function validSession(candidate:string){
+ const u=new URL(candidate);
+ if(u.protocol!=='https:'||u.hostname!=='www.googleapis.com'||!u.pathname.startsWith('/upload/drive/v3/files')||
+    u.username||u.password||u.port||!u.searchParams.has('upload_id')||candidate.length>2500)throw Error('session endpoint');
+ return u.toString();
+}
+async function sealSession(url:string,binding:string){
+ const iv=crypto.getRandomValues(new Uint8Array(12));
+ const value=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:enc.encode(binding)},await sessionKey(),enc.encode(validSession(url)));
+ return bust(iv)+'.'+bust(new Uint8Array(value));
+}
+async function unsealSession(value:string,binding:string){
+ const [iv,cipher]=value.split('.');
+ const url=await crypto.subtle.decrypt({name:'AES-GCM',iv:decode(iv),additionalData:enc.encode(binding)},await sessionKey(),decode(cipher));
+ return validSession(new TextDecoder().decode(url));
+}
+function acknowledged(range:string|null,size:number){
+ if(range===null)return 0;
+ const match=/^bytes=0-([0-9]{1,12})$/.exec(range);
+ if(!match)throw Error('untrusted upload progress');
+ const offset=Number(match[1])+1;
+ if(offset<1||offset>=size||offset%262144!==0)throw Error('untrusted upload progress');
+ return offset;
+}
+async function verifyReceipt(token:string,file:string,folder:string,job:any,asset:string,size:number,filter:string){
+ const checked=await drive(token,'/files/'+file+'?fields=id,trashed,size,sha256Checksum,parents,appProperties');
+ if(checked.status===404)return null;
+ if(!checked.ok)throw Error('receipt');
+ const f=await checked.json();
+ if(f.id!==file||f.trashed!==false||Number(f.size)!==size||f.sha256Checksum!==asset||f.parents?.length!==1||f.parents[0]!==folder||
+    f.appProperties?.mnemosyneManagedInstallation!==job.owner||f.appProperties?.mnemosyneManagedAsset!==asset)throw Error('receipt');
+ await db('mn_managed_jobs_v1?'+filter,{method:'PATCH',body:JSON.stringify({verified:true,session_sealed:null})});
+ return {receipt:job.receipt,verified:true,sha256:asset,bytes:size};
+}
 Deno.serve(async (req)=>{
  const origin=req.headers.get('Origin')||'', cors=origins.has(origin)?{'Access-Control-Allow-Origin':origin,'Vary':'Origin'}:{};
  const out=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers:{...cors,'Cache-Control':'no-store','Content-Type':'application/json'}});
- if(req.method==='OPTIONS'&&origins.has(origin))return new Response(null,{status:204,headers:{...cors,'Access-Control-Allow-Methods':'POST,OPTIONS','Access-Control-Allow-Headers':'Authorization,Content-Type,X-Mnemosyne-Asset,X-Mnemosyne-Size'}});
+ if(req.method==='OPTIONS'&&origins.has(origin))return new Response(null,{status:204,headers:{...cors,'Access-Control-Allow-Methods':'POST,OPTIONS','Access-Control-Allow-Headers':'Authorization,Content-Type,X-Mnemosyne-Asset,X-Mnemosyne-Size,X-Mnemosyne-Offset,X-Mnemosyne-Chunk'}});
  const route=new URL(req.url).pathname.split('/').pop();
  if(route==='health'){
   const configured=Deno.env.get('MNEMOSYNE_MANAGED_HEALTH_SECRET');
@@ -94,36 +139,69 @@ Deno.serve(async (req)=>{
   try{await provider();return out({folderMetadataAllowsChildren:true,uploadVerified:false});}
   catch{return out({folderMetadataAllowsChildren:false,uploadVerified:false},503);}
  }
- if(route!=='upload'||req.method!=='POST'||(origin&&!origins.has(origin)))return out({error:'Unavailable'},404);
+ if(!['upload','start','chunk'].includes(route||'')||req.method!=='POST'||(origin&&!origins.has(origin)))return out({error:'Unavailable'},404);
  if(Deno.env.get('MNEMOSYNE_MANAGED_ENABLED')!=='true')return out({error:'Managed backup not ready'},503);
- const secret=bearer(req), asset=req.headers.get('X-Mnemosyne-Asset')||'', raw=req.headers.get('X-Mnemosyne-Size')||'', size=Number(raw);
- if(!hex.test(secret)||!hex.test(asset)||!/^[1-9][0-9]{0,7}$/.test(raw)||!Number.isSafeInteger(size)||size>max||req.headers.get('Content-Type')!=='application/octet-stream')return out({error:'Invalid backup request'},400);
+ const secret=bearer(req),asset=req.headers.get('X-Mnemosyne-Asset')||'',raw=req.headers.get('X-Mnemosyne-Size')||'',size=Number(raw);
+ const charge=route==='upload'?size:route==='chunk'?Number(req.headers.get('X-Mnemosyne-Chunk')):0;
+ const offset=route==='chunk'?Number(req.headers.get('X-Mnemosyne-Offset')):0;
+ if(!hex.test(secret)||!hex.test(asset)||!/^[1-9][0-9]{0,10}$/.test(raw)||!Number.isSafeInteger(size)||size>maxFile||
+    (route==='upload'&&size>max)||(route==='chunk'&&(!Number.isSafeInteger(offset)||offset<0||offset>=size||offset%262144!==0||
+       !Number.isSafeInteger(charge)||charge!==Math.min(chunkBytes,size-offset)))||
+    (route!=='start'&&req.headers.get('Content-Type')!=='application/octet-stream'))return out({error:'Invalid backup request'},400);
  try{
-  const job=await rpc('mn_managed_admit_v1',{p_hash:await hash(enc.encode(secret)),p_asset:asset,p_size:size});
+  const job=await rpc('mn_managed_admit_v1',{p_hash:await hash(enc.encode(secret)),p_asset:asset,p_size:size,p_charge:charge});
   if(!job)return out({error:'Backup allocation limit reached'},429);
   if(!/^[a-f0-9-]{36}$/.test(job.owner)||!(/^[a-f0-9-]{36}$/.test(job.receipt)))throw Error('binding');
-  const {token,root}=await provider(); // respect revoked permissions even for old receipts
-  const body=await stream(req,size);
-  if(await hash(body)!==asset)return out({error:'Backup content mismatch'},400);
+  const body=route==='start'?null:await stream(req,charge);
+  if(route==='upload'&&(!body||await hash(body)!==asset))return out({error:'Backup content mismatch'},400);
+  const {token,root}=await provider(); // reverify exact owner/root permission; no public data or token
   const folder=await mkdir(token,root,job.owner);
   const filter='owner=eq.'+job.owner+'&asset=eq.'+asset;
   const file=await ensureId('mn_managed_jobs_v1',filter,'object_id',token,job.object_id);
   const metadata={id:file,name:asset+'.mnemosyne',parents:[folder],mimeType:'application/octet-stream',
     appProperties:{mnemosyneManagedInstallation:job.owner,mnemosyneManagedAsset:asset}};
-  if(!job.verified){
+  if(route==='start'||job.verified){
+   const previous=await verifyReceipt(token,file,folder,job,asset,size,filter);
+   if(previous)return out(previous);
+   if(job.verified)throw Error('verified object missing');
+  }
+  if(route==='upload'){
    const boundary='mnemosyne-'+crypto.randomUUID();
-   const multipart=new Blob(['--'+boundary+'\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n'+JSON.stringify(metadata)+'\r\n--'+boundary+'\r\nContent-Type: application/octet-stream\r\n\r\n',body,'\r\n--'+boundary+'--\r\n']);
+   const multipart=new Blob(['--'+boundary+'\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n'+JSON.stringify(metadata)+'\r\n--'+boundary+'\r\nContent-Type: application/octet-stream\r\n\r\n',body!,'\r\n--'+boundary+'--\r\n']);
    const uploaded=await request('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id',{
     method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'multipart/related; boundary='+boundary},body:multipart
    });
    if(!uploaded.ok&&uploaded.status!==409)throw Error('upload');
+   const receipt=await verifyReceipt(token,file,folder,job,asset,size,filter);
+   if(!receipt)throw Error('receipt');
+   return out(receipt);
   }
-  const checked=await drive(token,'/files/'+file+'?fields=id,trashed,size,sha256Checksum,parents,appProperties');
-  if(!checked.ok)throw Error('receipt');
-  const f=await checked.json();
-  if(f.id!==file||f.trashed!==false||Number(f.size)!==size||f.sha256Checksum!==asset||f.parents?.length!==1||f.parents[0]!==folder||
-    f.appProperties?.mnemosyneManagedInstallation!==job.owner||f.appProperties?.mnemosyneManagedAsset!==asset)throw Error('receipt');
-  await db('mn_managed_jobs_v1?'+filter,{method:'PATCH',body:JSON.stringify({verified:true})});
-  return out({receipt:job.receipt,verified:true,sha256:asset,bytes:size});
+  let info=job.session as string|null;
+  if(!info&&route==='start'){
+   const opened=await request('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id',{
+    method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json','X-Upload-Content-Type':'application/octet-stream','X-Upload-Content-Length':String(size)},body:JSON.stringify(metadata)
+   });
+   if(!opened.ok)throw Error('session creation');
+   const packed=await sealSession(opened.headers.get('Location')||'',file);
+   await db('mn_managed_jobs_v1?'+filter+'&session_sealed=is.null',{method:'PATCH',body:JSON.stringify({session_sealed:packed})});
+   info=(await one('mn_managed_jobs_v1?'+filter+'&select=session_sealed')).session_sealed;
+  }
+  if(!info)return out({error:'Resume required'},409);
+  const session=await unsealSession(info,file);
+  // 308 is Google Drive's resume response, not a redirect to follow.
+  const result=await fetch(session,{method:'PUT',redirect:'manual',signal:AbortSignal.timeout(25000),
+   headers:{Authorization:'Bearer '+token,'Content-Type':'application/octet-stream',
+    'Content-Range':route==='start'?'bytes */'+size:'bytes '+offset+'-'+(offset+charge-1)+'/'+size},
+   body:body??new Uint8Array(0)});
+  if(result.status===308)return out({offset:acknowledged(result.headers.get('Range'),size),chunkBytes});
+  if(result.ok||result.status===409){
+   const receipt=await verifyReceipt(token,file,folder,job,asset,size,filter);
+   if(receipt)return out(receipt);
+  }
+  if(result.status===404||result.status===410){
+   // Remove only this exact obsolete session; a concurrently re-opened one remains.
+   await db('mn_managed_jobs_v1?'+filter+'&session_sealed=eq.'+encodeURIComponent(info),{method:'PATCH',body:JSON.stringify({session_sealed:null})});
+  }
+  return out({error:'Resume required'},409);
  }catch{return out({error:'Managed backup waiting; originals stay on this device'},503);}
 });

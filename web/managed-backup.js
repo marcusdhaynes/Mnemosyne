@@ -3,13 +3,33 @@ export const MANAGED_BACKUP_PREVIEW = false;
 export const MANAGED_DISCLOSURE = 'Import Photos keeps the originals on this device and automatically backs up newly imported media to Mnemosyne’s private storage.';
 const endpoint='https://tbrqqjrzknhdnwcpkqro.supabase.co/functions/v1/mnemosyne-managed-backup/upload';
 const kind='mnemosyne-managed-v1', prefix='managed-backup-v1:asset:';
-const previewLimit=8*1024**2;
+const chunkSize=4*1024**2, maxFile=5*1024**3;
 export function nextAttempt(attempt,now){return now+Math.min(3600_000,20_000*2**Math.min(attempt,8));}
 export function validatesReceipt(r,job){return r?.verified===true&&/^[a-f0-9-]{36}$/.test(r.receipt||'')&&r.sha256===job.id&&r.bytes===job.size;}
 export async function shipManaged({blob,job,key,fetcher=fetch,now=Date.now,signal}){
  if(!blob||blob.size!==job.size)return {...job,state:'blocked-local'};
- if(job.size>previewLimit)return {...job,state:'waiting-large-file'};
+ if(job.size>maxFile)return {...job,state:'waiting-large-file'};
  try{
+  if(job.size>chunkSize){
+   const req=async(route,extra={})=>{
+    const reply=await fetcher(endpoint.replace(/\/upload$/,route),{method:'POST',headers:{
+     Authorization:'Bearer '+key,'X-Mnemosyne-Asset':job.id,'X-Mnemosyne-Size':String(job.size),...extra.headers
+    },body:extra.body,signal,redirect:'error',cache:'no-store',credentials:'omit'});
+    if(!reply.ok)throw Error('backup cannot resume yet');
+    return reply.json();
+   };
+   let result=await req('/start');
+   for(let part=0;part<3;part++){
+    if(validatesReceipt(result,job))return {...job,state:'verified',receipt:result.receipt};
+    const offset=result?.offset;
+    if(result?.chunkBytes!==chunkSize||!Number.isSafeInteger(offset)||offset<0||offset>=job.size||offset%262144!==0)throw Error('invalid resume offset');
+    const end=Math.min(offset+chunkSize,job.size);
+    result=await req('/chunk',{headers:{'Content-Type':'application/octet-stream','X-Mnemosyne-Offset':String(offset),'X-Mnemosyne-Chunk':String(end-offset)},body:blob.slice(offset,end)});
+    if(!validatesReceipt(result,job)&&result.offset!==end)throw Error('invalid acknowledgement');
+   }
+   if(validatesReceipt(result,job))return {...job,state:'verified',receipt:result.receipt};
+   return {...job,state:'waiting',nextAt:now(),attempts:0};
+  }
   const reply=await fetcher(endpoint,{method:'POST',headers:{
    Authorization:'Bearer '+key,'Content-Type':'application/octet-stream','X-Mnemosyne-Asset':job.id,'X-Mnemosyne-Size':String(job.size)
   },body:blob,signal,redirect:'error',cache:'no-store',credentials:'omit'});

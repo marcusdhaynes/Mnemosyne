@@ -180,7 +180,14 @@ export async function commitImportBatch(db,token,batch,failed=0,{managedBackup=f
   const store=t.objectStore('photos'),changed=[];let added=0,duplicates=0;
   for(const {id,file,source,thumb,date,dateSource,info} of batch){
    const old=await req(store.get(id));
-   if(old){const key=JSON.stringify(source);if(!old.sources.some(x=>JSON.stringify(x)===key)){old.sources.push(source);store.put(old);changed.push(id)}duplicates++;continue}
+   if(old){const key=JSON.stringify(source);if(!old.sources.some(x=>JSON.stringify(x)===key)){old.sources.push(source);store.put(old);changed.push(id)}duplicates++;
+    if(managedBackup===true){
+     const managedKey='managed-backup-v1:asset:'+id;
+     if(!await req(settings.get(managedKey))&&await req(t.objectStore('originals').getKey(id))!==undefined)
+      settings.put({kind:'mnemosyne-managed-v1',id,size:file.size,state:'waiting',nextAt:0,attempts:0},managedKey);
+    }
+    continue
+   }
    const photo={id,name:file.name,size:file.size,type:file.type,date,dateSource,imported:Date.now(),sources:[source],albums:[],primary:null,tags:[],favorite:false,trashed:false,kind:info?.kind==='video'?'video':'photo',durationMs:info?.durationMs??null,width:info?.width??null,height:info?.height??null,...optionalMetadata(info),...visualMetadata(info)};
    store.add(photo);t.objectStore('originals').add(file,id);if(thumb)t.objectStore('thumbs').add(thumb,id);changed.push(id);added++;
    if(managedBackup===true)settings.put({kind:'mnemosyne-managed-v1',id,size:file.size,state:'waiting',nextAt:0,attempts:0},'managed-backup-v1:asset:'+id);

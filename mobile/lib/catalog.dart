@@ -401,6 +401,9 @@ class Catalog {
     }
     await db.transaction((t)async{
       await _attach(t,row);
+      final intent='managed-backup-v1:intent:'+job;
+      final included=await t.delete('settings',where:'key=?',whereArgs:[intent]);
+      if(included==1)await _managedJob(t,row);
       await t.delete('pending_imports',where:'job=?',whereArgs:[job]);
     });
     if(await stage.exists()&&await digestFile(stage)==id){try{await stage.delete();}catch(_){recoveryWarnings++;}}
@@ -419,7 +422,11 @@ class Catalog {
       }
     }
   }
-  Future<bool> ingest(File f,{required String name,required String source,required int modified,required int date}) async {
+  Future<void> _managedJob(DatabaseExecutor t, Map<String,Object?> row) async {
+    final id=row['id'] as String;
+    await t.insert('settings',{'key':'managed-backup-v1:asset:'+id,'value':jsonEncode({'id':id,'size':row['bytes'],'state':'waiting','attempts':0,'nextAt':0})},conflictAlgorithm:ConflictAlgorithm.ignore);
+  }
+  Future<bool> ingest(File f,{required String name,required String source,required int modified,required int date,bool managedBackup=false}) async {
     if(_ingesting)throw StateError('Importer must be serialized');_ingesting=true;
     File? staged;bool journaled=false;
     try{
@@ -436,7 +443,7 @@ class Catalog {
       if(await dest.exists()){
         if(await dest.length()!=before.size||await digestFile(dest)!=id)throw StateError('Managed original failed verification; retained');
         if(!unchanged(before,await f.stat()))throw StateError('Source changed during indexing; retry');
-        await db.transaction((t)=>_attach(t,row));
+        await db.transaction((t)async{await _attach(t,row);if(managedBackup)await _managedJob(t,row);});
         await indexMetadata(dest,id,name);
         await _cacheThumb(dest,id,before.size);
         return old.isEmpty;
@@ -451,7 +458,10 @@ class Catalog {
       final bytes=await temp.length(),after=await f.stat();
       if(bytes!=before.size||!unchanged(before,after)||await digestFile(temp)!=id)throw StateError('Source changed during import; retry');
       row['job']=job;
-      await db.insert('pending_imports',row);journaled=true;
+      await db.transaction((t)async{
+        await t.insert('pending_imports',row);
+        if(managedBackup)await t.insert('settings',{'key':'managed-backup-v1:intent:'+job,'value':'1'});
+      });journaled=true;
       await _finishPending(row);
       return old.isEmpty;
     }finally{
