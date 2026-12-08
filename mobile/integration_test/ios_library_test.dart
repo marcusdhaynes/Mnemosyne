@@ -56,6 +56,10 @@ void main() {
       await untilVisible(tester, tools);
       await tester.tap(tools);
       await tester.pumpAndSettle();
+      final backupTools = find.text('Backup and recovery');
+      await untilVisible(tester, backupTools);
+      await tester.tap(backupTools);
+      await tester.pumpAndSettle();
       final backup = find.text('Google Drive backup');
       await untilVisible(tester, backup);
       await tester.tap(backup);

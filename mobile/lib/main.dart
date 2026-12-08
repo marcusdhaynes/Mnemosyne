@@ -424,8 +424,9 @@ class _LibraryState extends State<Library> with WidgetsBindingObserver{
  }
  Future<void> backupTools()async{
    if(busy||!mounted)return;
-   final action=await showDialog<String>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Library backup and recovery'),content:SizedBox(width:460,child:Column(mainAxisSize:MainAxisSize.min,children:[
+   final action=await showDialog<String>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Library backup and recovery'),scrollable:true,content:SizedBox(width:460,child:Column(mainAxisSize:MainAxisSize.min,children:[
      const Text('Backups contain a local database and copies of available originals, including sensitive OCR, locations and face information. Choose an encrypted archive or an unencrypted folder. Missing source media remains listed. Restore into a separate library; existing libraries are preserved.'),
+     if(driveSupported)ListTile(leading:const Icon(Icons.cloud_upload_outlined),title:const Text('Google Drive backup'),onTap:()=>Navigator.pop(ctx,'drive')),
      ListTile(title:const Text('Export media and metadata'),onTap:()=>Navigator.pop(ctx,'export')),
      ListTile(title:const Text('Create encrypted backup'),onTap:()=>Navigator.pop(ctx,'encrypt')),
      ListTile(title:const Text('Restore encrypted backup'),onTap:()=>Navigator.pop(ctx,'decrypt')),
@@ -436,6 +437,7 @@ class _LibraryState extends State<Library> with WidgetsBindingObserver{
      ListTile(title:const Text('Rebuild missing previews'),onTap:()=>Navigator.pop(ctx,'previews'))
    ])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Close'))]));
    if(action==null||busy||!mounted)return;
+   if(action=='drive'){await showOwnerDrive();return;}
    if(action=='encrypt'||action=='decrypt'){await encryptedBackupTools(action=='decrypt');return;}
    if(action=='export'){await showExport();return;}
    if(action=='switch'){await chooseLibrary();return;}
@@ -1473,7 +1475,6 @@ class _LibraryState extends State<Library> with WidgetsBindingObserver{
    (label:'Lock settings',icon:Icons.lock_person_outlined,action:busy?null:configureLibraryLock),
    if(activeLockVerifier!=null)(label:'Lock library',icon:Icons.lock_outline,action:lockLibrary),
    (label:'Privacy controls',icon:Icons.privacy_tip_outlined,action:busy?null:showPrivacyControls),
-   if(driveSupported)(label:'Google Drive backup',icon:Icons.cloud_upload_outlined,action:busy?null:showOwnerDrive),
    (label:'Backup and recovery',icon:Icons.backup_outlined,action:busy?null:backupTools),
    (label:'Scan history',icon:Icons.history,action:busy?null:showScanHistory),
    (label:'Review visual duplicates',icon:Icons.compare_outlined,action:busy?null:showVisualReview),

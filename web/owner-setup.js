@@ -41,7 +41,7 @@ $('copyMobile').onclick=async()=>{
   if(typeof ClipboardItem==='function'&&typeof navigator.clipboard?.write==='function'){
    await navigator.clipboard.write([new ClipboardItem({'text/plain':getCode().then(code=>new Blob([code],{type:'text/plain'}))})]);
   }else{await navigator.clipboard.writeText(await getCode())}
-  $('pairStatus').textContent='Copied. Paste in Mnemosyne → Library tools → Google Drive backup. Clear your clipboard afterward.';
+  $('pairStatus').textContent='Copied. Paste in Mnemosyne → Library tools → Backup and recovery → Google Drive backup. Clear your clipboard afterward.';
  }catch(e){$('pairStatus').textContent='Could not copy. Use a current browser on your device and authorize it with Google first.'}
 };
 $('setup').onsubmit=async e=>{e.preventDefault();const button=e.target.querySelector('button');button.disabled=true;
