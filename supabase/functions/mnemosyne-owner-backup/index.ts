@@ -52,7 +52,7 @@ async function oauth(req:Request,url:URL,out:(v:any,status?:number)=>Response){
    return redir("authorized");
   }catch{return redir("authorization-failed")}
  }
- if(route==="status"&&req.method==="GET"){const c=await oauthConfig();return out({clientConfigured:!!c,storageAuthorized:!!c?.refresh_token,redirectUri:CALLBACK})}
+ if(route==="status"&&req.method==="GET"){const c=await oauthConfig();return out({clientConfigured:!!c,storageAuthorized:!!c?.refresh_token,folderConfigured:!!(await configuredRoot()),redirectUri:CALLBACK})}
  if(req.method!=="POST")return out({error:"Method not allowed"},405);
  // Only explicit requests from the application; authorization code callbacks are the sole exception.
  if(!origins.has(req.headers.get("origin")||""))return out({error:"Origin not allowed"},403);
@@ -104,9 +104,13 @@ async function call(token:string,path:string,opts:RequestInit={}){
 }
 const escape=(s:string)=>s.replace(/\\/g,"\\\\").replace(/'/g,"\\'");
 const query=(q:string,fields:string)=>"/files?"+new URLSearchParams({q,fields:"files("+fields+"),nextPageToken",pageSize:"100",includeItemsFromAllDrives:"true"});
+async function configuredRoot(){
+ const saved=await rpc("mnemosyne_owner_drive_root_read");
+ return typeof saved==="string"&&/^[A-Za-z0-9_-]{10,200}$/.test(saved)?saved:null;
+}
 async function pinnedRoot(token:string){
- const root=Deno.env.get("MNEMOSYNE_OWNER_DRIVE_ROOT_ID")||"";
- if(!/^[A-Za-z0-9_-]{10,200}$/.test(root))throw Error("Storage administrator must select the existing Drive folder");
+ const root=await configuredRoot();
+ if(!root)throw Error("Storage administrator must select the existing Drive folder");
  let f;try{f=await call(token,"/files/"+encodeURIComponent(root)+"?fields=id,mimeType,trashed,capabilities(canAddChildren)")}catch{throw Error("Storage administrator must grant Mnemosyne access to the existing Drive folder")}
  if(f.id!==root||f.mimeType!=="application/vnd.google-apps.folder"||f.trashed!==false||f.capabilities?.canAddChildren!==true)throw Error("Storage administrator must grant Mnemosyne write access to the existing Drive folder");
  return root;

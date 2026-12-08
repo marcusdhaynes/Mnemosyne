@@ -8,13 +8,13 @@ test('owner relay refuses unspecified or inaccessible roots and receipts outside
  let configuredRoot, canWrite=true, returnedParent=destination, handler, contacts=[];
  const oldFetch=globalThis.fetch;
  globalThis.Deno={serve:f=>{handler=f},env:{get:k=>({
-   SUPABASE_URL:'https://backend.test',SUPABASE_SERVICE_ROLE_KEY:'fixture-service',
-   MNEMOSYNE_OWNER_DRIVE_ROOT_ID:configuredRoot
+   SUPABASE_URL:'https://backend.test',SUPABASE_SERVICE_ROLE_KEY:'fixture-service'
  })[k]}};
  t.after(()=>{globalThis.fetch=oldFetch;delete globalThis.Deno;});
  globalThis.fetch=async (target,opts={})=>{
   const u=new URL(target);
   contacts.push([u,opts]);
+  if(u.hostname==='backend.test'&&u.pathname.endsWith('/mnemosyne_owner_drive_root_read'))return Response.json(configuredRoot??null);
   if(u.hostname==='backend.test')return Response.json({
     device_key:'fixture-code',client_id:'fixture-client',client_secret:'fixture-secret',
     owner_email:'owner@example.test',refresh_token:'fixture-refresh'
