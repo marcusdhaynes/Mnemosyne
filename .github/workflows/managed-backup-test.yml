@@ -1,0 +1,30 @@
+name: Mnemosyne managed backup isolation
+on:
+  push:
+    branches: ['verify/mnemosyne-managed-backup']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: fixture_only
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24'
+      - run: node --check web/app.js && node --check web/db.js && node --test tests/managed-backup.test.js tests/drive-backup.test.js
+      - run: pg_isready -h localhost
+      - run: psql -h localhost -U postgres -d postgres -f tests/managed-backup-admission.sql
+        env:
+          PGPASSWORD: fixture_only

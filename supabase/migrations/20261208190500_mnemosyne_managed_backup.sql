@@ -1,0 +1,59 @@
+-- Disabled by default: no public grants, no media or service keys in this schema.
+create table public.mn_managed_devices_v1 (
+  id uuid primary key default gen_random_uuid(), credential_hash text unique not null check (credential_hash ~ '^[0-9a-f]{64}$'),
+  folder_id text unique, created_at timestamptz not null default now(), disabled boolean not null default false
+);
+create table public.mn_managed_usage_v1 (
+  bucket text primary key, requests integer not null default 0, bytes bigint not null default 0,
+  enrollments integer not null default 0, day date not null default (now() at time zone 'UTC')::date
+);
+create table public.mn_managed_jobs_v1 (
+  owner uuid not null references public.mn_managed_devices_v1(id), asset text not null check (asset ~ '^[0-9a-f]{64}$'),
+  size integer not null check (size between 1 and 8388608), object_id text unique,
+  verified boolean not null default false, receipt uuid not null default gen_random_uuid(),
+  primary key(owner,asset)
+);
+alter table public.mn_managed_devices_v1 enable row level security;
+alter table public.mn_managed_usage_v1 enable row level security;
+alter table public.mn_managed_jobs_v1 enable row level security;
+revoke all on public.mn_managed_devices_v1,public.mn_managed_usage_v1,public.mn_managed_jobs_v1 from anon,authenticated;
+grant select,update on public.mn_managed_jobs_v1,public.mn_managed_devices_v1 to service_role;
+
+create function public.mn_managed_admit_v1(p_hash text,p_asset text,p_size integer)
+returns jsonb language plpgsql security definer set search_path = ''
+as $$
+declare d public.mn_managed_devices_v1; j public.mn_managed_jobs_v1; v_day date := (now() at time zone 'UTC')::date; k text;
+begin
+  if p_hash is null or p_hash !~ '^[0-9a-f]{64}$' or p_asset is null or p_asset !~ '^[0-9a-f]{64}$'
+     or p_size is null or p_size < 1 or p_size > 8388608 then return null; end if;
+  -- All counter mutations, enrollments and initial reservations are atomic. Global lock serializes admission, not actual Drive uploads.
+  perform pg_catalog.pg_advisory_xact_lock(826730318);
+  select * into d from public.mn_managed_devices_v1 where credential_hash=p_hash;
+  if d.disabled is true then return null; end if;
+  -- Counters intentionally have bounded key cardinality per day.
+  delete from public.mn_managed_usage_v1 where day<v_day;
+  insert into public.mn_managed_usage_v1(bucket,day) values('global',v_day) on conflict do nothing;
+  if exists(select 1 from public.mn_managed_usage_v1 where bucket='global' and
+    (requests>=500 or bytes+p_size>1073741824 or (d.id is null and enrollments>=20))) then return null; end if;
+  update public.mn_managed_usage_v1 set requests=requests+1,bytes=bytes+p_size,enrollments=enrollments+(case when d.id is null then 1 else 0 end)
+    where bucket='global';
+  if d.id is null then
+    if (select count(*) from public.mn_managed_devices_v1)>=2000 then return null; end if;
+    insert into public.mn_managed_devices_v1(credential_hash) values(p_hash) returning * into d;
+  end if;
+  k:=d.id::text;
+  insert into public.mn_managed_usage_v1(bucket,day) values(k,v_day) on conflict do nothing;
+  if exists(select 1 from public.mn_managed_usage_v1 where bucket=k and (requests>=80 or bytes+p_size>134217728)) then return null; end if;
+  update public.mn_managed_usage_v1 set requests=requests+1,bytes=bytes+p_size where bucket=k;
+  select * into j from public.mn_managed_jobs_v1 where owner=d.id and asset=p_asset;
+  if found and j.size<>p_size then return null; end if;
+  if not found then
+    if (select count(*) from public.mn_managed_jobs_v1 where owner=d.id)>=10000 then return null; end if;
+    if (select coalesce(sum(size),0) from public.mn_managed_jobs_v1 where owner=d.id)+p_size>2147483648 then return null; end if;
+    if (select coalesce(sum(size),0) from public.mn_managed_jobs_v1)+p_size>10737418240 then return null; end if;
+    insert into public.mn_managed_jobs_v1(owner,asset,size) values(d.id,p_asset,p_size) returning * into j;
+  end if;
+  return jsonb_build_object('owner',j.owner,'receipt',j.receipt,'object_id',j.object_id,'verified',j.verified);
+end $$;
+revoke all on function public.mn_managed_admit_v1(text,text,integer) from public,anon,authenticated;
+grant execute on function public.mn_managed_admit_v1(text,text,integer) to service_role;
