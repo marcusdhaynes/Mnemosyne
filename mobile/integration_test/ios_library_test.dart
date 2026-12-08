@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import '../lib/main.dart' as app;
@@ -50,6 +51,31 @@ void main() {
     (tester) async {
       app.main();
       await untilVisible(tester, find.text('Library ready'));
+      // Fresh CI simulator only: never contact the live relay or upload photos.
+      final tools = find.byTooltip('Library tools');
+      await untilVisible(tester, tools);
+      await tester.tap(tools);
+      await tester.pumpAndSettle();
+      final backup = find.text('Google Drive backup');
+      await untilVisible(tester, backup);
+      await tester.tap(backup);
+      await tester.pumpAndSettle();
+      final connect = find.widgetWithText(FilledButton, 'Connect and back up');
+      await untilVisible(tester, connect);
+      await tester.tap(find.widgetWithText(TextButton, 'Close'));
+      await tester.pumpAndSettle();
+      await tester.runAsync(() async {
+        const store = MethodChannel('mnemosyne/owner-drive');
+        expect(await store.invokeMethod<String>('read'), isNull);
+        await expectLater(store.invokeMethod<void>('save', 'invalid'), throwsA(isA<PlatformException>()));
+        final fixture = List.filled(43, 'Z').join();
+        await store.invokeMethod<void>('save', fixture);
+        expect(await store.invokeMethod<String>('read'), fixture);
+        final replacement = List.filled(43, 'Y').join();
+        await store.invokeMethod<void>('save', replacement);
+        expect(await store.invokeMethod<String>('read'), replacement);
+      });
+      debugPrint('PASS iPhone Drive settings and device-only Keychain round trip (synthetic; no network)');
       await createAlbum(tester, 'ios first album');
       await createAlbum(tester, 'ios second album');
       expect(tester.takeException(), isNull);

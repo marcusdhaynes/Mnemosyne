@@ -88,7 +88,8 @@ class OwnerRelay {
   }
 
   Future<String> upload(String code, {required String owner, required File file, required String hash,
-    required int size, required String name, required String device, required String batch, required bool Function() allowed}) async {
+    required int size, required String name, required String device, required String batch,
+    required String deviceLabel, required bool Function() allowed}) async {
     void check() {if (!allowed()) throw DriveIssue('Drive backup paused.');}
     String receipt(dynamic value) {
       if (value is! Map || value['driveId'] is! String || !_identity.hasMatch(value['driveId'] as String) ||
@@ -103,7 +104,7 @@ class OwnerRelay {
     if (await this.owner(code) != owner) throw DriveIssue('The Drive storage account changed. No files were sent to it.');
     check();
     final start = await _request(code, json:{'action':'begin','id':hash,'size':size,'name':name,'device':device,
-      'batch':batch,'deviceLabel':'Android'});
+      'batch':batch,'deviceLabel':deviceLabel});
     if (start['receipt'] != null) return receipt(start['receipt']);
     final session = start['session'], chunk = start['chunk'];
     if (session is! String || session.isEmpty || session.length > 12000 ||
@@ -131,8 +132,8 @@ class OwnerRelay {
   }
 }
 
-class AndroidDriveBackup {
-  AndroidDriveBackup(this.catalog);
+class MobileDriveBackup {
+  MobileDriveBackup(this.catalog);
   final Catalog catalog;
   static const _store = MethodChannel('mnemosyne/owner-drive');
   static const _owner = 'drive-owner-v1', _device = 'drive-device-v1', _batch = 'drive-batch-v1', _enabled = 'drive-enabled-v1';
@@ -200,7 +201,7 @@ class AndroidDriveBackup {
           String remote;
           try {
             remote = await client.upload(code,owner:owner,file:file,hash:cursor,size:row['bytes'] as int,
-              name:rawName,device:device,batch:batch,allowed:()=>!_paused&&allowed());
+              name:rawName,device:device,batch:batch,deviceLabel:Platform.isIOS?'iPhone':'Android',allowed:()=>!_paused&&allowed());
           } on DriveFileIssue {missing++;continue;} on FileSystemException {missing++;continue;}
           await catalog.db.insert(_receipts,{'owner':owner,'photo':cursor,'remote':remote},conflictAlgorithm:ConflictAlgorithm.ignore);
           uploaded++;

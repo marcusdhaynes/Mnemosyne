@@ -31,14 +31,16 @@ async function readDeviceCode(){
   }catch(e){db.close();reject(e)}};
  });
 }
-async function showAndroid(){
- $('pairAndroid').hidden=!(await readDeviceCode().catch(()=>null));
+async function showMobile(){
+ $('pairMobile').hidden=!(await readDeviceCode().catch(()=>null));
 }
-$('copyAndroid').onclick=async()=>{
+$('copyMobile').onclick=async()=>{
  try{
-  const code=await readDeviceCode();
-  if(!code)throw Error('Authorize this browser with Google first.');
-  await navigator.clipboard.writeText(code);
+  const getCode=async()=>{const code=await readDeviceCode();if(!code)throw Error('Authorize this browser with Google first.');return code};
+  // Start the clipboard operation within the tap, including on iOS Safari.
+  if(typeof ClipboardItem==='function'&&typeof navigator.clipboard?.write==='function'){
+   await navigator.clipboard.write([new ClipboardItem({'text/plain':getCode().then(code=>new Blob([code],{type:'text/plain'}))})]);
+  }else{await navigator.clipboard.writeText(await getCode())}
   $('pairStatus').textContent='Copied. Paste in Mnemosyne → Library tools → Google Drive backup. Clear your clipboard afterward.';
  }catch(e){$('pairStatus').textContent='Could not copy. Use a current browser on your device and authorize it with Google first.'}
 };
@@ -54,8 +56,8 @@ async function init(){
  if(result==='authorized'){
   const proof=sessionStorage.getItem('mnemosyne-oauth-proof');const enable=sessionStorage.getItem('mnemosyne-oauth-enable')==='yes';
   if(!proof){status('Authorization returned to a different browser. Reconnect from this page.');await show();return}
-  status('Verifying this browser…');const v=await call('claim',{proof});await storeOwner(v,enable);await showAndroid();sessionStorage.removeItem('mnemosyne-oauth-proof');sessionStorage.removeItem('mnemosyne-oauth-enable');status(enable?'Connected. Backup will resume when you open Mnemosyne.':'Google Drive connected. Open Mnemosyne to authorize your library backup.');return;
+  status('Verifying this browser…');const v=await call('claim',{proof});await storeOwner(v,enable);await showMobile();sessionStorage.removeItem('mnemosyne-oauth-proof');sessionStorage.removeItem('mnemosyne-oauth-enable');status(enable?'Connected. Backup will resume when you open Mnemosyne.':'Google Drive connected. Open Mnemosyne to authorize your library backup.');return;
  }
- await show();await showAndroid();if(result)status(({ 'wrong-google-account':'Select the designated storage owner account.', 'offline-access-required':'Google did not grant offline access. Reconnect and approve access.', 'drive-api-unavailable':'Google Drive API is not available for this project.', 'scope-required':'The required Drive file permission was not granted.', 'authorization-cancelled':'Authorization cancelled.', 'authorization-expired':'Authorization expired. Try again.'})[result]||'Authorization did not complete. Try again.');
+ await show();await showMobile();if(result)status(({ 'wrong-google-account':'Select the designated storage owner account.', 'offline-access-required':'Google did not grant offline access. Reconnect and approve access.', 'drive-api-unavailable':'Google Drive API is not available for this project.', 'scope-required':'The required Drive file permission was not granted.', 'authorization-cancelled':'Authorization cancelled.', 'authorization-expired':'Authorization expired. Try again.'})[result]||'Authorization did not complete. Try again.');
 }
 init().catch(e=>status(e.message));

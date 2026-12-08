@@ -3,6 +3,9 @@ import plistlib
 p=Path('ios/Runner/Info.plist')
 if p.exists():
  d=plistlib.loads(p.read_bytes());d['NSPhotoLibraryUsageDescription']='Mnemosyne organizes photos you allow it to access. Originals in Photos are never deleted.';d['NSPhotoLibraryAddUsageDescription']='Mnemosyne can save photos only at your request.';d['CFBundleDisplayName']='Mnemosyne';p.write_bytes(plistlib.dumps(d))
+p=Path('ios/Runner/AppDelegate.swift')
+if p.exists():
+ p.write_text(Path('tool/ios/AppDelegate.swift').read_text())
 p=Path('macos/Runner/Info.plist')
 if p.exists():
  d=plistlib.loads(p.read_bytes());d['NSPhotoLibraryUsageDescription']='Mnemosyne indexes only authorized photos.';p.write_bytes(plistlib.dumps(d))

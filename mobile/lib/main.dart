@@ -77,14 +77,14 @@ class _LibraryUnlockScreenState extends State<LibraryUnlockScreen>{
 
 class Library extends StatefulWidget{const Library({super.key});@override State<Library> createState()=>_LibraryState();}
 class _LibraryState extends State<Library> with WidgetsBindingObserver{
- late final driveBackup=AndroidDriveBackup(cat);
- final cat=Catalog(),search=TextEditingController();final bulkSelected=<String>{};bool selecting=false,bulkApplying=false;List<Map<String,Object?>> photos=[],albums=[];String view='all',status='Opening library…';bool ready=false,busy=false,cancel=false,auto=false,again=false;int limit=120,revision=0,scanErrors=0;Timer? debounce,volumeTimer,searchTimer,taskTimer;late final taskQueue=LibraryTaskQueue(cat);bool taskEnabled=false,taskForeground=true;SearchCursor? pageCursor;final previousPages=<SearchCursor?>[];bool hasNext=false,loadingPage=false;bool autoVolumes=false,checkingVolumes=false,referenceFolders=true;Map<String,MountedVolume> volumes={};Set<String> seenVolumeIds={};bool get desktop=>Platform.isWindows||Platform.isLinux||Platform.isMacOS;bool get mobile=>Platform.isAndroid||Platform.isIOS||Platform.isMacOS;
+ late final driveBackup=MobileDriveBackup(cat);
+ final cat=Catalog(),search=TextEditingController();final bulkSelected=<String>{};bool selecting=false,bulkApplying=false;List<Map<String,Object?>> photos=[],albums=[];String view='all',status='Opening library…';bool ready=false,busy=false,cancel=false,auto=false,again=false;int limit=120,revision=0,scanErrors=0;Timer? debounce,volumeTimer,searchTimer,taskTimer;late final taskQueue=LibraryTaskQueue(cat);bool taskEnabled=false,taskForeground=true;SearchCursor? pageCursor;final previousPages=<SearchCursor?>[];bool hasNext=false,loadingPage=false;bool autoVolumes=false,checkingVolumes=false,referenceFolders=true;Map<String,MountedVolume> volumes={};Set<String> seenVolumeIds={};bool get driveSupported=>Platform.isAndroid||Platform.isIOS;bool get desktop=>Platform.isWindows||Platform.isLinux||Platform.isMacOS;bool get mobile=>Platform.isAndroid||Platform.isIOS||Platform.isMacOS;
  @override void initState(){super.initState();WidgetsBinding.instance.addObserver(this);libraryLocked.addListener(onLockChanged);HardwareKeyboard.instance.addHandler(handleLibraryShortcut);init();}
- Future<void> init()async{try{await cat.open();final rawLock=await cat.readSetting(libraryLockKey);if(rawLock!=null){try{activeLockVerifier=LibraryLockVerifier.decode(rawLock);}catch(_){invalidLockRecord=true;}libraryLocked.value=true;}await taskQueue.recover();taskTimer=Timer.periodic(const Duration(seconds:2),(_)=>unawaited(runTaskSlice()));auto=await cat.readSetting('auto')=='1';autoVolumes=await cat.readSetting('autoVolumes')=='1';referenceFolders=await cat.readSetting('referenceFolders')!='0';if(autoVolumes&&desktop)await startVolumes();if(!mounted)return;setState(()=>ready=true);await refresh();message(cat.recoveryWarnings==0?'Library ready':'Library ready · ${cat.recoveryWarnings} recovery warnings; staged data retained');if(auto&&mobile&&!libraryLocked.value){await observe();await scanLibrary(prompt:false);}if(Platform.isAndroid)unawaited(syncDrive(onlyIfEnabled:true));}catch(e){message('Cannot open library: $e');}}
+ Future<void> init()async{try{await cat.open();final rawLock=await cat.readSetting(libraryLockKey);if(rawLock!=null){try{activeLockVerifier=LibraryLockVerifier.decode(rawLock);}catch(_){invalidLockRecord=true;}libraryLocked.value=true;}await taskQueue.recover();taskTimer=Timer.periodic(const Duration(seconds:2),(_)=>unawaited(runTaskSlice()));auto=await cat.readSetting('auto')=='1';autoVolumes=await cat.readSetting('autoVolumes')=='1';referenceFolders=await cat.readSetting('referenceFolders')!='0';if(autoVolumes&&desktop)await startVolumes();if(!mounted)return;setState(()=>ready=true);await refresh();message(cat.recoveryWarnings==0?'Library ready':'Library ready · ${cat.recoveryWarnings} recovery warnings; staged data retained');if(auto&&mobile&&!libraryLocked.value){await observe();await scanLibrary(prompt:false);}if(driveSupported)unawaited(syncDrive(onlyIfEnabled:true));}catch(e){message('Cannot open library: $e');}}
  Future<void> observe()async{if(!mobile)return;PhotoManager.removeChangeCallback(changed);PhotoManager.addChangeCallback(changed);await PhotoManager.startChangeNotify();}
  void changed(MethodCall call){if(!auto||libraryLocked.value)return;debounce?.cancel();debounce=Timer(const Duration(seconds:2),()=>scanLibrary(prompt:false));}
- @override void didChangeAppLifecycleState(AppLifecycleState state){taskForeground=state==AppLifecycleState.resumed;if((state==AppLifecycleState.hidden||state==AppLifecycleState.paused)&&activeLockVerifier!=null)lockLibrary();if(!taskForeground&&Platform.isAndroid)driveBackup.interrupt();if(taskForeground&&ready&&!libraryLocked.value){if(auto&&mobile)scanLibrary(prompt:false);if(Platform.isAndroid)unawaited(syncDrive(onlyIfEnabled:true));}}
- @override void dispose(){if(Platform.isAndroid)driveBackup.interrupt();WidgetsBinding.instance.removeObserver(this);libraryLocked.removeListener(onLockChanged);HardwareKeyboard.instance.removeHandler(handleLibraryShortcut);debounce?.cancel();volumeTimer?.cancel();searchTimer?.cancel();taskTimer?.cancel();if(mobile){PhotoManager.removeChangeCallback(changed);PhotoManager.stopChangeNotify();}search.dispose();super.dispose();}
+ @override void didChangeAppLifecycleState(AppLifecycleState state){taskForeground=state==AppLifecycleState.resumed;if((state==AppLifecycleState.hidden||state==AppLifecycleState.paused)&&activeLockVerifier!=null)lockLibrary();if(!taskForeground&&driveSupported)driveBackup.interrupt();if(taskForeground&&ready&&!libraryLocked.value){if(auto&&mobile)scanLibrary(prompt:false);if(driveSupported)unawaited(syncDrive(onlyIfEnabled:true));}}
+ @override void dispose(){if(driveSupported)driveBackup.interrupt();WidgetsBinding.instance.removeObserver(this);libraryLocked.removeListener(onLockChanged);HardwareKeyboard.instance.removeHandler(handleLibraryShortcut);debounce?.cancel();volumeTimer?.cancel();searchTimer?.cancel();taskTimer?.cancel();if(mobile){PhotoManager.removeChangeCallback(changed);PhotoManager.stopChangeNotify();}search.dispose();super.dispose();}
  Future<void> startVolumes()async{
    volumeTimer?.cancel();seenVolumeIds.clear();
    volumeTimer=Timer.periodic(const Duration(seconds:2),(_)=>unawaited(pollVolumes()));
@@ -286,8 +286,8 @@ class _LibraryState extends State<Library> with WidgetsBindingObserver{
    libraryLocked.value=true;
  }
  void onLockChanged(){
-   if(libraryLocked.value&&Platform.isAndroid)driveBackup.interrupt();
-   if(!libraryLocked.value&&Platform.isAndroid&&ready)unawaited(syncDrive(onlyIfEnabled:true));
+   if(libraryLocked.value&&driveSupported)driveBackup.interrupt();
+   if(!libraryLocked.value&&driveSupported&&ready)unawaited(syncDrive(onlyIfEnabled:true));
    if(!mounted)return;
    if(libraryLocked.value){
      cancel=true;again=false;taskEnabled=false;debounce?.cancel();
@@ -565,12 +565,12 @@ class _LibraryState extends State<Library> with WidgetsBindingObserver{
    });
  }
  Future<void> syncDrive({bool onlyIfEnabled=false})async{
-   if(!Platform.isAndroid||!mounted||!ready||!taskForeground||libraryLocked.value)return;
+   if(!driveSupported||!mounted||!ready||!taskForeground||libraryLocked.value)return;
    if(onlyIfEnabled&&!await driveBackup.enabled)return;
    await driveBackup.drain(allowed:()=>mounted&&taskForeground&&!libraryLocked.value,progress:message);
  }
  Future<void> showOwnerDrive()async{
-   if(!Platform.isAndroid||!ready||libraryLocked.value)return;
+   if(!driveSupported||!ready||libraryLocked.value)return;
    final enabled=await driveBackup.enabled;
    if(!mounted)return;
    final input=TextEditingController();
@@ -602,8 +602,7 @@ class _LibraryState extends State<Library> with WidgetsBindingObserver{
  }
  Future<void> importDevicePhotos()async{
    if(!ready||busy||libraryLocked.value)return;
-   if(Platform.isAndroid){await scanLibrary(prompt:true,backupAfter:true);return;}
-   if(Platform.isIOS){await scanLibrary(prompt:true,imagesOnly:true);return;}
+   if(driveSupported){await scanLibrary(prompt:true,backupAfter:true);return;}
    if(Platform.isMacOS){await scanLibrary(prompt:true,imagesOnly:true);if(cancel||!mounted||libraryLocked.value)return;}
    // Desktop: start one cancellable scan across the current profile and fixed local
    // data drives. Never elevate privileges, scan other user profiles, or traverse links.
@@ -1474,7 +1473,7 @@ class _LibraryState extends State<Library> with WidgetsBindingObserver{
    (label:'Lock settings',icon:Icons.lock_person_outlined,action:busy?null:configureLibraryLock),
    if(activeLockVerifier!=null)(label:'Lock library',icon:Icons.lock_outline,action:lockLibrary),
    (label:'Privacy controls',icon:Icons.privacy_tip_outlined,action:busy?null:showPrivacyControls),
-   if(Platform.isAndroid)(label:'Google Drive backup',icon:Icons.cloud_upload_outlined,action:busy?null:showOwnerDrive),
+   if(driveSupported)(label:'Google Drive backup',icon:Icons.cloud_upload_outlined,action:busy?null:showOwnerDrive),
    (label:'Backup and recovery',icon:Icons.backup_outlined,action:busy?null:backupTools),
    (label:'Scan history',icon:Icons.history,action:busy?null:showScanHistory),
    (label:'Review visual duplicates',icon:Icons.compare_outlined,action:busy?null:showVisualReview),

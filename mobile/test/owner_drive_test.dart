@@ -25,6 +25,7 @@ void main() {
           expect(json['id'],hash);
           expect(json['size'],original.length);
           expect(json['name'],'original.png');
+          expect(json['deviceLabel'],'iPhone');
           begins++;
           received.clear();
           result = {'session':'opaque-session','chunk':262144};
@@ -42,7 +43,7 @@ void main() {
     final relay = OwnerRelay(testEndpoint: Uri.parse('http://127.0.0.1:${server.port}'));
     addTearDown(() async {relay.close();await server.close(force:true);await dir.delete(recursive:true);});
     Future<String> go({bool allow = true}) => relay.upload(code,owner:'device_test_owner',file:file,hash:hash,
-      size:original.length,name:'original.png',device:'test',batch:'202612080101',allowed:()=>allow);
+      size:original.length,name:'original.png',device:'test',batch:'202612080101',deviceLabel:'iPhone',allowed:()=>allow);
     expect(await go(),'mock_FileID');
     expect(received,original);
     owner='wrong_owner';
