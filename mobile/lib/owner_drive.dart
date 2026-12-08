@@ -62,9 +62,11 @@ class OwnerRelay {
         if (data.length + chunk.length > 32768) throw DriveIssue('Invalid Drive reply.');
         data.addAll(chunk);
       }
+      if (res.statusCode == 400 && json != null && json['action'] == 'begin') {
+        throw DriveFileIssue('Drive rejected this file type, name, or size.');
+      }
       switch (res.statusCode) {
         case 200: return (jsonDecode(utf8.decode(data)) as Map).cast<String,dynamic>();
-        case 400 when json?['action'] == 'begin': throw DriveFileIssue('Drive rejected this file type, name, or size.');
         case 401: throw DriveIssue('Owner device code rejected. Reconnect in Google Drive backup.');
         case 503: throw DriveIssue('The storage administrator has not connected Google Drive, or the service is unavailable.');
         default: throw DriveIssue('Drive upload service returned HTTP ${res.statusCode}.');
