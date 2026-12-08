@@ -17,7 +17,13 @@ if p.exists():
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
     <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
     '''+s[idx:]
+ if 'android.permission.INTERNET' not in s:
+  idx=s.index('<application');s=s[:idx]+'<uses-permission android:name="android.permission.INTERNET" />\n    '+s[idx:]
  p.write_text(s.replace('android:label="iris"','android:label="Mnemosyne"'))
+ activity=p.parent/'kotlin/app/iris/iris/MainActivity.kt'
+ # Flutter source lives beside the manifest under src/main/kotlin.
+ activity.parent.mkdir(parents=True,exist_ok=True)
+ activity.write_text(Path('tool/android/MainActivity.kt').read_text())
 
 # ML Kit 0.13.1 requires iOS 15.5 and Android compile SDK 35.
 import re

@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:path/path.dart' as p;
 import 'package:photo_manager/photo_manager.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'owner_drive.dart';
 import 'catalog.dart';
 import 'face_detection.dart';
 import 'face_embedding.dart';
@@ -75,13 +77,14 @@ class _LibraryUnlockScreenState extends State<LibraryUnlockScreen>{
 
 class Library extends StatefulWidget{const Library({super.key});@override State<Library> createState()=>_LibraryState();}
 class _LibraryState extends State<Library> with WidgetsBindingObserver{
+ late final driveBackup=AndroidDriveBackup(cat);
  final cat=Catalog(),search=TextEditingController();final bulkSelected=<String>{};bool selecting=false,bulkApplying=false;List<Map<String,Object?>> photos=[],albums=[];String view='all',status='Opening library…';bool ready=false,busy=false,cancel=false,auto=false,again=false;int limit=120,revision=0,scanErrors=0;Timer? debounce,volumeTimer,searchTimer,taskTimer;late final taskQueue=LibraryTaskQueue(cat);bool taskEnabled=false,taskForeground=true;SearchCursor? pageCursor;final previousPages=<SearchCursor?>[];bool hasNext=false,loadingPage=false;bool autoVolumes=false,checkingVolumes=false,referenceFolders=true;Map<String,MountedVolume> volumes={};Set<String> seenVolumeIds={};bool get desktop=>Platform.isWindows||Platform.isLinux||Platform.isMacOS;bool get mobile=>Platform.isAndroid||Platform.isIOS||Platform.isMacOS;
  @override void initState(){super.initState();WidgetsBinding.instance.addObserver(this);libraryLocked.addListener(onLockChanged);HardwareKeyboard.instance.addHandler(handleLibraryShortcut);init();}
- Future<void> init()async{try{await cat.open();final rawLock=await cat.readSetting(libraryLockKey);if(rawLock!=null){try{activeLockVerifier=LibraryLockVerifier.decode(rawLock);}catch(_){invalidLockRecord=true;}libraryLocked.value=true;}await taskQueue.recover();taskTimer=Timer.periodic(const Duration(seconds:2),(_)=>unawaited(runTaskSlice()));auto=await cat.readSetting('auto')=='1';autoVolumes=await cat.readSetting('autoVolumes')=='1';referenceFolders=await cat.readSetting('referenceFolders')!='0';if(autoVolumes&&desktop)await startVolumes();if(!mounted)return;setState(()=>ready=true);await refresh();message(cat.recoveryWarnings==0?'Library ready':'Library ready · ${cat.recoveryWarnings} recovery warnings; staged data retained');if(auto&&mobile&&!libraryLocked.value){await observe();await scanLibrary(prompt:false);}}catch(e){message('Cannot open library: $e');}}
+ Future<void> init()async{try{await cat.open();final rawLock=await cat.readSetting(libraryLockKey);if(rawLock!=null){try{activeLockVerifier=LibraryLockVerifier.decode(rawLock);}catch(_){invalidLockRecord=true;}libraryLocked.value=true;}await taskQueue.recover();taskTimer=Timer.periodic(const Duration(seconds:2),(_)=>unawaited(runTaskSlice()));auto=await cat.readSetting('auto')=='1';autoVolumes=await cat.readSetting('autoVolumes')=='1';referenceFolders=await cat.readSetting('referenceFolders')!='0';if(autoVolumes&&desktop)await startVolumes();if(!mounted)return;setState(()=>ready=true);await refresh();message(cat.recoveryWarnings==0?'Library ready':'Library ready · ${cat.recoveryWarnings} recovery warnings; staged data retained');if(auto&&mobile&&!libraryLocked.value){await observe();await scanLibrary(prompt:false);}if(Platform.isAndroid)unawaited(syncDrive(onlyIfEnabled:true));}catch(e){message('Cannot open library: $e');}}
  Future<void> observe()async{if(!mobile)return;PhotoManager.removeChangeCallback(changed);PhotoManager.addChangeCallback(changed);await PhotoManager.startChangeNotify();}
  void changed(MethodCall call){if(!auto||libraryLocked.value)return;debounce?.cancel();debounce=Timer(const Duration(seconds:2),()=>scanLibrary(prompt:false));}
- @override void didChangeAppLifecycleState(AppLifecycleState state){taskForeground=state==AppLifecycleState.resumed;if((state==AppLifecycleState.hidden||state==AppLifecycleState.paused)&&activeLockVerifier!=null)lockLibrary();if(taskForeground&&ready&&auto&&mobile&&!libraryLocked.value)scanLibrary(prompt:false);}
- @override void dispose(){WidgetsBinding.instance.removeObserver(this);libraryLocked.removeListener(onLockChanged);HardwareKeyboard.instance.removeHandler(handleLibraryShortcut);debounce?.cancel();volumeTimer?.cancel();searchTimer?.cancel();taskTimer?.cancel();if(mobile){PhotoManager.removeChangeCallback(changed);PhotoManager.stopChangeNotify();}search.dispose();super.dispose();}
+ @override void didChangeAppLifecycleState(AppLifecycleState state){taskForeground=state==AppLifecycleState.resumed;if((state==AppLifecycleState.hidden||state==AppLifecycleState.paused)&&activeLockVerifier!=null)lockLibrary();if(!taskForeground&&Platform.isAndroid)driveBackup.interrupt();if(taskForeground&&ready&&!libraryLocked.value){if(auto&&mobile)scanLibrary(prompt:false);if(Platform.isAndroid)unawaited(syncDrive(onlyIfEnabled:true));}}
+ @override void dispose(){if(Platform.isAndroid)driveBackup.interrupt();WidgetsBinding.instance.removeObserver(this);libraryLocked.removeListener(onLockChanged);HardwareKeyboard.instance.removeHandler(handleLibraryShortcut);debounce?.cancel();volumeTimer?.cancel();searchTimer?.cancel();taskTimer?.cancel();if(mobile){PhotoManager.removeChangeCallback(changed);PhotoManager.stopChangeNotify();}search.dispose();super.dispose();}
  Future<void> startVolumes()async{
    volumeTimer?.cancel();seenVolumeIds.clear();
    volumeTimer=Timer.periodic(const Duration(seconds:2),(_)=>unawaited(pollVolumes()));
@@ -283,6 +286,8 @@ class _LibraryState extends State<Library> with WidgetsBindingObserver{
    libraryLocked.value=true;
  }
  void onLockChanged(){
+   if(libraryLocked.value&&Platform.isAndroid)driveBackup.interrupt();
+   if(!libraryLocked.value&&Platform.isAndroid&&ready)unawaited(syncDrive(onlyIfEnabled:true));
    if(!mounted)return;
    if(libraryLocked.value){
      cancel=true;again=false;taskEnabled=false;debounce?.cancel();
@@ -502,7 +507,7 @@ class _LibraryState extends State<Library> with WidgetsBindingObserver{
    }
  }
  Future<void> runScan(Future<void> Function(void Function(bool) count) scan)async{if(busy||!mounted||libraryLocked.value)return;setState((){busy=true;cancel=false;});int added=0,linked=0;scanErrors=0;final scanClock=Stopwatch()..start();var lastRefresh=0,lastStatus=0;void count(bool fresh){fresh?added++:linked++;final elapsed=scanClock.elapsedMilliseconds;if(elapsed-lastStatus>=200){lastStatus=elapsed;message('$added new · $linked already indexed');}if(elapsed-lastRefresh>=2000&&!loadingPage){lastRefresh=elapsed;unawaited(refresh());}}bool interrupted=false;try{await scan(count);}catch(e){interrupted=true;scanErrors++;debugPrint('Scan interrupted: $e');}finally{if(mounted){try{await refresh();}catch(e){interrupted=true;scanErrors++;debugPrint('Catalog refresh failed: $e');}if(mounted){setState(()=>busy=false);message((interrupted?'Interrupted':cancel?'Paused':scanErrors>0?'Finished with errors':'Finished')+': $added new · $linked known · $scanErrors scan errors');}}if(mounted&&again&&auto){again=false;unawaited(scanLibrary(prompt:false));}}}
- Future<void> scanLibrary({required bool prompt,bool imagesOnly=false})async{if(!ready||!mobile||libraryLocked.value)return;if(busy){if(auto)again=true;return;}try{final permission=prompt?await PhotoManager.requestPermissionExtend():await PhotoManager.getPermissionState(requestOption:const PermissionRequestOption());if(!permission.hasAccess){message('Photo access not granted.');return;}await runScan((count)async{final paths=await PhotoManager.getAssetPathList(type:imagesOnly?RequestType.image:RequestType.common,onlyAll:true);for(final album in paths){for(int page=0;!cancel;page++){final items=await album.getAssetListPaged(page:page,size:100);if(items.isEmpty)break;for(final asset in items){if(cancel)break;final source='gallery:'+asset.id,modified=asset.modifiedDateTime.millisecondsSinceEpoch;try{final f=await asset.originFile;if(f==null){scanErrors++;continue;}var title=asset.title??p.basename(f.path);if(asset.type==AssetType.video&&!isVideo(title)){final ext=p.extension(f.path);if(!isVideo('video'+ext)){scanErrors++;continue;}title+=ext;}count(await cat.ingest(f,name:title,source:source,modified:modified,date:asset.createDateTime.millisecondsSinceEpoch));}catch(e){scanErrors++;debugPrint('Asset import failed: $e');}}if(items.length<100)break;}}});}catch(e){message('Photo access error: $e');}}
+ Future<void> scanLibrary({required bool prompt,bool imagesOnly=false,bool backupAfter=false})async{if(!ready||!mobile||libraryLocked.value)return;if(busy){if(auto)again=true;return;}try{final permission=prompt?await PhotoManager.requestPermissionExtend():await PhotoManager.getPermissionState(requestOption:const PermissionRequestOption());if(!permission.hasAccess){message('Photo access not granted.');return;}await runScan((count)async{final paths=await PhotoManager.getAssetPathList(type:imagesOnly?RequestType.image:RequestType.common,onlyAll:true);for(final album in paths){for(int page=0;!cancel;page++){final items=await album.getAssetListPaged(page:page,size:100);if(items.isEmpty)break;for(final asset in items){if(cancel)break;final source='gallery:'+asset.id,modified=asset.modifiedDateTime.millisecondsSinceEpoch;try{final f=await asset.originFile;if(f==null){scanErrors++;continue;}var title=asset.title??p.basename(f.path);if(asset.type==AssetType.video&&!isVideo(title)){final ext=p.extension(f.path);if(!isVideo('video'+ext)){scanErrors++;continue;}title+=ext;}count(await cat.ingest(f,name:title,source:source,modified:modified,date:asset.createDateTime.millisecondsSinceEpoch));}catch(e){scanErrors++;debugPrint('Asset import failed: $e');}}if(items.length<100)break;}}});if(backupAfter)unawaited(syncDrive());}catch(e){message('Photo access error: $e');}}
  Future<void> pickFiles()async{try{final files=await FilePicker.pickFiles(allowMultiple:true,type:FileType.custom,allowedExtensions:['jpg','jpeg','png','gif','webp','heic','heif','avif','bmp','tif','tiff','dng','cr2','cr3','nef','arw','raf','orf','rw2',...videoExtensions]);if(files==null)return;await runScan((count)async{for(final f in files.files){if(cancel)break;if(f.path==null){scanErrors++;continue;}try{final file=File(f.path!);final m=(await file.lastModified()).millisecondsSinceEpoch;count(await cat.ingest(file,name:f.name,source:'file:'+file.path,modified:m,date:m));}catch(e){scanErrors++;debugPrint('File import failed: $e');}}});}catch(e){message('Picker unavailable: $e');}}
  Future<void> showTrackedSources()async{
    final sources=TrackedSources(cat);
@@ -559,9 +564,46 @@ class _LibraryState extends State<Library> with WidgetsBindingObserver{
      }finally{await sources.finish(id,generation,state);}
    });
  }
+ Future<void> syncDrive({bool onlyIfEnabled=false})async{
+   if(!Platform.isAndroid||!mounted||!ready||!taskForeground||libraryLocked.value)return;
+   if(onlyIfEnabled&&!await driveBackup.enabled)return;
+   await driveBackup.drain(allowed:()=>mounted&&taskForeground&&!libraryLocked.value,progress:message);
+ }
+ Future<void> showOwnerDrive()async{
+   if(!Platform.isAndroid||!ready||libraryLocked.value)return;
+   final enabled=await driveBackup.enabled;
+   if(!mounted)return;
+   final input=TextEditingController();
+   (String,String?)? action;
+   try{
+     action=await showDialog<(String,String?)>(context:context,builder:(ctx)=>AlertDialog(
+       title:const Text('Google Drive backup'),
+       content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
+         Text(enabled?'Imports are authorized for private owner storage. Leave Mnemosyne open while uploading.':
+           'Authorize this device once to copy imported originals, including embedded metadata, to Mnemosyne’s private owner storage. Local originals will never be deleted.'),
+         TextButton(onPressed:()=>launchUrl(Uri.parse(ownerSetup),mode:LaunchMode.externalApplication),child:const Text('Open owner setup')),
+         TextField(controller:input,obscureText:true,autocorrect:false,enableSuggestions:false,
+           decoration:const InputDecoration(labelText:'Private owner device code')),
+       ])),
+       actions:[
+         TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Close')),
+         if(enabled)TextButton(onPressed:()=>Navigator.pop(ctx,('pause',null)),child:const Text('Pause backup')),
+         if(enabled)TextButton(onPressed:()=>Navigator.pop(ctx,('retry',null)),child:const Text('Retry uploads')),
+         FilledButton(onPressed:()=>Navigator.pop(ctx,('connect',input.text.trim())),child:const Text('Connect and back up')),
+       ]));
+   }finally{input.dispose();}
+   if(!mounted||action==null||libraryLocked.value)return;
+   try{
+     if(action.$1=='pause'){await driveBackup.pause();message('Drive backup paused. Originals kept on this device.');return;}
+     if(action.$1=='connect'){await driveBackup.connect(action.$2!);}
+     await syncDrive();
+   }on DriveIssue catch(e){message(e.message);}
+   catch(_){message('Could not connect Google Drive. Local originals retained.');}
+ }
  Future<void> importDevicePhotos()async{
    if(!ready||busy||libraryLocked.value)return;
-   if(Platform.isAndroid||Platform.isIOS){await scanLibrary(prompt:true,imagesOnly:true);return;}
+   if(Platform.isAndroid){await scanLibrary(prompt:true,backupAfter:true);return;}
+   if(Platform.isIOS){await scanLibrary(prompt:true,imagesOnly:true);return;}
    if(Platform.isMacOS){await scanLibrary(prompt:true,imagesOnly:true);if(cancel||!mounted||libraryLocked.value)return;}
    // Desktop: start one cancellable scan across the current profile and fixed local
    // data drives. Never elevate privileges, scan other user profiles, or traverse links.
@@ -1432,6 +1474,7 @@ class _LibraryState extends State<Library> with WidgetsBindingObserver{
    (label:'Lock settings',icon:Icons.lock_person_outlined,action:busy?null:configureLibraryLock),
    if(activeLockVerifier!=null)(label:'Lock library',icon:Icons.lock_outline,action:lockLibrary),
    (label:'Privacy controls',icon:Icons.privacy_tip_outlined,action:busy?null:showPrivacyControls),
+   if(Platform.isAndroid)(label:'Google Drive backup',icon:Icons.cloud_upload_outlined,action:busy?null:showOwnerDrive),
    (label:'Backup and recovery',icon:Icons.backup_outlined,action:busy?null:backupTools),
    (label:'Scan history',icon:Icons.history,action:busy?null:showScanHistory),
    (label:'Review visual duplicates',icon:Icons.compare_outlined,action:busy?null:showVisualReview),
