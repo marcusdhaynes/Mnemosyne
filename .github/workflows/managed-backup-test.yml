@@ -100,7 +100,7 @@ jobs:
           script: cd mobile && flutter test integration_test/managed_import_test.dart -d emulator-5554
   ios-import-ui:
     runs-on: macos-latest
-    timeout-minutes: 38
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
@@ -114,9 +114,13 @@ jobs:
           set -euo pipefail
           bash tool/bootstrap.sh
           device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k in sorted(d,reverse=True) for x in d[k] if x["name"].startswith("iPhone") and x["isAvailable"]))')
+          git diff --exit-code -- pubspec.lock
+          flutter build ios --release --no-codesign --dart-define=BUILD_SHA="$GITHUB_SHA" --dart-define=BUILD_CHANNEL=beta
+          test -s ios/Podfile.lock && shasum -a 256 ios/Podfile.lock
           xcrun simctl boot "$device"
-          xcrun simctl bootstatus "$device" -b
           flutter build ios --simulator --debug --dart-define=BUILD_SHA="$GITHUB_SHA" --dart-define=BUILD_CHANNEL=beta
+          xcrun simctl bootstatus "$device" -b
+          test -s ios/Podfile.lock && shasum -a 256 ios/Podfile.lock
           flutter drive --no-pub --driver=test_driver/ios_integration_driver.dart \
             --target=integration_test/managed_import_test.dart --keep-app-running \
             -d "$device" --dart-define=BUILD_SHA="$GITHUB_SHA" --dart-define=BUILD_CHANNEL=beta

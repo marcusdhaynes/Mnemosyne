@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as p;
 import 'catalog.dart';
@@ -64,12 +65,16 @@ class ManagedNativeBackup {
   final bool Function() allowed;
   final void Function(String) status;
   Timer? _timer;
-  bool _active=false,_closed=false;
+  bool _active=false,_closed=false,_pending=false;
   bool get _canRun=>!_closed&&allowed();
   void stop(){_closed=true;_timer?.cancel();}
-  void kick(){if(_canRun){_timer?.cancel();_timer=Timer(Duration.zero,()=>unawaited(_run()));}}
+  void kick(){if(_canRun){
+    if(_active){_pending=true;return;}
+    _timer?.cancel();_timer=Timer(Duration.zero,()=>unawaited(_run()));
+  }}
   Future<String> _identity() async {
     final parent=await getApplicationSupportDirectory();
+    await parent.create(recursive:true);
     final file=File(p.join(parent.path,'managed-backup-v1.key'));
     if(!await file.exists()){
       final random=Random.secure();
@@ -98,14 +103,18 @@ class ManagedNativeBackup {
         if(attempted||(job['nextAt'] as int)>DateTime.now().millisecondsSinceEpoch)continue;
         attempted=true;
         final id=job['id'] as String,size=job['size'] as int;
-        final identity=await _identity();
+        var stage='installation identity';
         try{
+          final identity=await _identity();
+          stage='local catalog lookup';
           final photo=await catalog.db.query('photos',where:'id=?',whereArgs:[id],limit:1);
           if(photo.isEmpty)throw const FormatException('Local original unavailable');
+          stage='original transport or receipt';
           final receipt=await sendManagedFile(File(catalog.original(photo.single)),id,size,identity,call:call,keepGoing:()=>_canRun);
           if(receipt!=null){job['state']='verified';job['receipt']=receipt;verified++;waiting--;}
           job['nextAt']=DateTime.now().millisecondsSinceEpoch;
-        }catch(_){
+        }catch(e){
+          if(kDebugMode)debugPrint('Managed backup waiting at $stage (${e.runtimeType})');
           final tries=min(999,(job['attempts'] as int)+1);
           job['attempts']=tries;
           job['nextAt']=DateTime.now().millisecondsSinceEpoch+min(3600000,20000*(1<<min(tries,8)));
@@ -116,7 +125,10 @@ class ManagedNativeBackup {
     }catch(_){if(_canRun)status('Managed backup waiting. Originals remain local.');}
     finally{
       _active=false;
-      if(_canRun){_timer?.cancel();_timer=Timer(const Duration(seconds:20),()=>unawaited(_run()));}
+      if(_canRun){
+        final next=_pending?Duration.zero:const Duration(seconds:20);
+        _pending=false;_timer?.cancel();_timer=Timer(next,()=>unawaited(_run()));
+      }
     }
   }
 }

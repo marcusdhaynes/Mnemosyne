@@ -25,14 +25,17 @@ void main(){
   await fixture.writeAsBytes(bytes,flush:true);
   final permitted=Completer<void>();
   var started=false;
+  Object? fixtureFailure;
   try{
    await tester.pumpWidget(app.IrisApp(managedFixture:app.ManagedImportFixture(() async=>fixture,
       (route,headers,data,length)async{
+       started=true;
+       try{
        expect(route,'upload');
        expect(length,bytes.length);
        expect(headers['X-Mnemosyne-Asset'],sha256.convert(bytes).toString());
        expect(await data!.expand((part)=>part).toList(),bytes);
-       started=true;
+       }catch(e){fixtureFailure=e;rethrow;}
        await permitted.future;
        return {'receipt':'03635c95-1357-4150-8e38-ebc649aacb97','sha256':sha256.convert(bytes).toString(),'bytes':bytes.length,'verified':true};
       })));
@@ -44,9 +47,11 @@ void main(){
    await tester.tap(button);
    await until(tester,()=>find.text('ManagedFixture.png').evaluate().isNotEmpty,'local original and visible catalog item');
    await until(tester,()=>started,'synthetic provider invocation');
+   expect(fixtureFailure,isNull);
    expect(find.textContaining('1 verified'),findsNothing);
    permitted.complete();
    await until(tester,()=>find.textContaining('1 verified, 0 waiting').evaluate().isNotEmpty,'verified managed receipt');
+   expect(fixtureFailure,isNull);
    expect(tester.takeException(),isNull);
   }finally{
    if(!permitted.isCompleted)permitted.complete();
