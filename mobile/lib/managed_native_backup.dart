@@ -58,8 +58,9 @@ Future<String?> sendManagedFile(File file,String id,int size,String secret,{Mana
 }
 
 class ManagedNativeBackup {
-  ManagedNativeBackup(this.catalog,this.allowed,this.status);
+  ManagedNativeBackup(this.catalog,this.allowed,this.status,{this.call=managedHttp});
   final Catalog catalog;
+  final ManagedCall call;
   final bool Function() allowed;
   final void Function(String) status;
   Timer? _timer;
@@ -101,7 +102,7 @@ class ManagedNativeBackup {
         try{
           final photo=await catalog.db.query('photos',where:'id=?',whereArgs:[id],limit:1);
           if(photo.isEmpty)throw const FormatException('Local original unavailable');
-          final receipt=await sendManagedFile(File(catalog.original(photo.single)),id,size,identity,keepGoing:()=>_canRun);
+          final receipt=await sendManagedFile(File(catalog.original(photo.single)),id,size,identity,call:call,keepGoing:()=>_canRun);
           if(receipt!=null){job['state']='verified';job['receipt']=receipt;verified++;waiting--;}
           job['nextAt']=DateTime.now().millisecondsSinceEpoch;
         }catch(_){
