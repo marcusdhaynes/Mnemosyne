@@ -15,14 +15,15 @@ const env=new Map([
 globalThis.Deno={env:{get:(k)=>env.get(k)},serve:(fn)=>{handle=fn;}};
 await import('../supabase/functions/mnemosyne-managed-backup/index.ts');
 
-function req({route='upload', signed=true, proof='b'.repeat(64)}={}){
- const h=new Headers({Authorization:'Bearer '+proof,'X-Mnemosyne-Asset':asset,'X-Mnemosyne-Size':String(bytes.length),'Content-Type':'application/octet-stream'});
+function req({route='upload', signed=true, proof='b'.repeat(64), payload=bytes, size=bytes.length, digest=asset, offset=0}={}){
+ const h=new Headers({Authorization:'Bearer '+proof,'X-Mnemosyne-Asset':digest,'X-Mnemosyne-Size':String(size),'Content-Type':'application/octet-stream'});
+ if(route==='chunk'){h.set('X-Mnemosyne-Chunk',String(payload.length));h.set('X-Mnemosyne-Offset',String(offset));}
  if(signed){
   const t=String(Math.floor(Date.now()/1000)),source='f'.repeat(64);
   h.set('X-Mnemosyne-Ingress-Source',source);h.set('X-Mnemosyne-Ingress-Time',t);
-  h.set('X-Mnemosyne-Ingress-Signature',createHmac('sha256',Buffer.from(ingress,'hex')).update([t,source,route,asset].join('\n')).digest('hex'));
+  h.set('X-Mnemosyne-Ingress-Signature',createHmac('sha256',Buffer.from(ingress,'hex')).update([t,source,route,digest].join('\n')).digest('hex'));
  }
- return new Request(host+'/'+route,{method:'POST',headers:h,body:route==='upload'?bytes:undefined});
+ return new Request(host+'/'+route,{method:'POST',headers:h,body:['upload','chunk'].includes(route)?payload:undefined});
 }
 
 test('real Edge request handler checks ingress/gate and confirms opaque same-device receipt; removed folder denies all writes',async(t)=>{
@@ -41,7 +42,7 @@ test('real Edge request handler checks ingress/gate and confirms opaque same-dev
   if(u.origin===host&&u.pathname.endsWith('/mn_managed_devices_v1'))return Response.json([{folder_id:folder}]);
   if(u.origin===host&&u.pathname.endsWith('/mn_managed_jobs_v1')&&init.method==='PATCH'){posted=true;return new Response(null,{status:204});}
   if(u.hostname==='oauth2.googleapis.com'){refreshes++;return Response.json({access_token:'fixture-only',expires_in:3600,scope:'https://www.googleapis.com/auth/drive.file'});}
-  if(u.origin===drive&&u.pathname.endsWith('/generateIds'))return Response.json({ids:[folder]});
+  if(u.origin===drive&&u.pathname.endsWith('/generateIds'))assert.fail('Existing folder/object bindings must not allocate provider IDs again');
   if(u.origin===drive&&u.pathname.endsWith('/about'))return Response.json({user:{emailAddress:'demo@example.test',permissionId:'example-owner'}});
   if(u.origin===drive&&u.pathname.endsWith('/'+pin))return children?
    Response.json({id:pin,trashed:false,mimeType:'application/vnd.google-apps.folder',capabilities:{canAddChildren:true}}):new Response(null,{status:403});
@@ -66,4 +67,55 @@ test('real Edge request handler checks ingress/gate and confirms opaque same-dev
  assert.equal(health.status,503);assert.deepEqual(await health.json(),{folderMetadataAllowsChildren:false,uploadVerified:false});
  admitted=false;
  assert.equal((await handle(req())).status,429);assert.equal(uploads,1);
+});
+
+test('real resumable Edge handler resumes using sealed provider state, then verifies bytes and checksum',async(t)=>{
+ const chunk=4*1024**2, whole=new Uint8Array(chunk+3);whole.set(bytes,chunk);
+ const digest=createHash('sha256').update(whole).digest('hex');
+ let session=null, opened=0, seen=0, needsRestart=false, posted=false, charged=0;
+ const uploadRoot=drive+'/upload/drive/v3/files';
+ t.mock.method(globalThis,'fetch',async(raw,init={})=>{
+  const u=new URL(raw);
+  if(u.origin===host&&u.pathname.endsWith('/mn_managed_admit_v1')){
+   const p=JSON.parse(init.body);assert.equal(p.p_asset,digest);assert.equal(p.p_size,whole.length);
+   charged+=p.p_charge;return Response.json({owner,receipt,object_id:file,verified:posted,session});
+  }
+  if(u.origin===host&&u.pathname.endsWith('/mnemosyne_oauth_config_read'))return Response.json({client_id:'fixture-only',client_secret:'fixture-only',refresh_token:'fixture-only',owner_email:'demo@example.test',owner_id:'example-owner'});
+  if(u.origin===host&&u.pathname.endsWith('/mnemosyne_owner_drive_root_read'))return Response.json(pin);
+  if(u.origin===host&&u.pathname.endsWith('/mn_managed_devices_v1'))return Response.json([{folder_id:folder}]);
+  if(u.origin===host&&u.pathname.endsWith('/mn_managed_jobs_v1')){
+   if(init.method==='PATCH'){let patch=JSON.parse(init.body);session=patch.session_sealed;if(patch.verified)posted=true;return new Response(null,{status:204});}
+   return Response.json([{session_sealed:session}]);
+  }
+  if(u.hostname==='oauth2.googleapis.com')return Response.json({access_token:'fixture-only',expires_in:3600,scope:'https://www.googleapis.com/auth/drive.file'});
+  if(u.origin===drive&&u.pathname.endsWith('/generateIds'))assert.fail('Existing folder/object bindings must not allocate provider IDs again');
+  if(u.origin===drive&&u.pathname.endsWith('/about'))return Response.json({user:{emailAddress:'demo@example.test',permissionId:'example-owner'}});
+  if(u.origin===drive&&u.pathname.endsWith('/'+pin))return Response.json({id:pin,trashed:false,mimeType:'application/vnd.google-apps.folder',capabilities:{canAddChildren:true}});
+  if(u.origin===drive&&u.pathname.endsWith('/'+folder))return Response.json({id:folder,trashed:false,mimeType:'application/vnd.google-apps.folder',parents:[pin],appProperties:{mnemosyneManagedInstallation:owner},capabilities:{canAddChildren:true}});
+  if(u.origin===drive&&u.pathname.endsWith('/'+file))return seen===whole.length?Response.json({id:file,trashed:false,size:String(seen),sha256Checksum:digest,parents:[folder],appProperties:{mnemosyneManagedInstallation:owner,mnemosyneManagedAsset:digest}}):new Response(null,{status:404});
+  if(u.href.startsWith(uploadRoot)&&init.method==='POST'){
+   opened++;assert.equal(JSON.parse(init.body).id,file);seen=0;return new Response(null,{status:200,headers:{Location:uploadRoot+'?upload_id=fixture'+opened}});
+  }
+  if(u.href.startsWith(uploadRoot)&&init.method==='PUT'){
+   assert.equal(u.searchParams.get('upload_id'),'fixture'+opened);
+   const range=new Headers(init.headers).get('Content-Range');
+   if(needsRestart){needsRestart=false;return new Response(null,{status:410});}
+   if(range.startsWith('bytes */'))return new Response(null,{status:308,headers:seen?{Range:'bytes=0-'+(seen-1)}:{}});
+   assert.equal(range,'bytes '+seen+'-'+(seen+init.body.length-1)+'/'+whole.length);
+   assert.deepEqual(init.body,whole.subarray(seen,seen+init.body.length));seen+=init.body.length;
+   return seen===whole.length?Response.json({id:file}):new Response(null,{status:308,headers:{Range:'bytes=0-'+(seen-1)}});
+  }
+  assert.fail('Unexpected fixture endpoint '+u.hostname+u.pathname);
+ });
+ const call=(route,offset=0,payload=new Uint8Array())=>handle(req({route,offset,payload,size:whole.length,digest}));
+ const first=await call('start');assert.deepEqual(await first.json(),{offset:0,chunkBytes:chunk});
+ assert.equal(typeof session,'string');assert.ok(!session.includes('upload_id'));assert.equal(opened,1);
+ needsRestart=true;assert.equal((await call('start')).status,409);assert.equal(session,null);
+ assert.deepEqual(await (await call('start')).json(),{offset:0,chunkBytes:chunk});assert.equal(opened,2);
+ assert.deepEqual(await (await call('chunk',0,whole.subarray(0,chunk))).json(),{offset:chunk,chunkBytes:chunk});
+ assert.deepEqual(await (await call('start')).json(),{offset:chunk,chunkBytes:chunk});
+ const body={receipt,verified:true,sha256:digest,bytes:whole.length};
+ assert.deepEqual(await (await call('chunk',chunk,whole.subarray(chunk))).json(),body);
+ assert.deepEqual(await (await call('start')).json(),body);assert.equal(charged,whole.length);
+ assert.equal(opened,2);assert.equal(session,null);
 });

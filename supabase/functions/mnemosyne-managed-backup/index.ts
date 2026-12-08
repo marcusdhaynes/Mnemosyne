@@ -60,7 +60,9 @@ async function ensureId(table:string,filter:string,column:string,token:string,kn
  return row[column] as string;
 }
 async function mkdir(token:string,root:string,owner:string){
- const folder=await ensureId('mn_managed_devices_v1','id=eq.'+owner,'folder_id',token);
+ const selector='id=eq.'+owner;
+ const existing=await one('mn_managed_devices_v1?'+selector+'&select=folder_id');
+ const folder=await ensureId('mn_managed_devices_v1',selector,'folder_id',token,existing.folder_id);
  const path='/files/'+folder+'?fields=id,mimeType,trashed,parents,appProperties,capabilities(canAddChildren)';
  let verification=await drive(token,path);
  if(verification.status===404){
