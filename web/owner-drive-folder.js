@@ -5,6 +5,9 @@ const SCOPE = 'https://www.googleapis.com/auth/drive.file';
 const EXPECTED_NAME = 'Mnemosyne - Private Storage';
 const button = document.querySelector('#selectFolder');
 const status = document.querySelector('#folderStatus');
+const operatorKey = document.querySelector('#operatorKey');
+const pickerKey = document.querySelector('#pickerKey');
+const validKey = key => /^AIza[A-Za-z0-9_-]{35,42}$/.test(key);
 const say = message => { status.textContent = message; };
 const reset = message => { button.disabled = false; say(message); };
 
@@ -18,10 +21,26 @@ async function initialize() {
     return r.json();
   });
   const key = typeof cfg?.pickerBrowserKey === 'string' ? cfg.pickerBrowserKey : '';
-  if (!/^AIza[A-Za-z0-9_-]{35,42}$/.test(key)) {
-    say('Folder selection is not enabled yet.');
+  if (validKey(key)) {
+    operatorKey.hidden = true;
+    await prepare(key);
     return;
   }
+  operatorKey.hidden = false;
+  say('Waiting for the administrator’s restricted Picker key.');
+  const acceptKey = () => {
+    const input = pickerKey.value.trim();
+    if (!validKey(input)) return;
+    pickerKey.removeEventListener('input', acceptKey);
+    pickerKey.value = '';
+    operatorKey.hidden = true;
+    say('Loading Google’s folder picker…');
+    prepare(input).catch(() => say('Google’s folder picker is currently unavailable.'));
+  };
+  pickerKey.addEventListener('input', acceptKey);
+}
+
+async function prepare(key) {
   if (typeof window.gapi?.load !== 'function' || typeof window.google?.accounts?.oauth2?.initTokenClient !== 'function') throw new Error();
   await new Promise((resolve, reject) => window.gapi.load('picker', { callback: resolve, onerror: reject, timeout: 12000, ontimeout: reject }));
   const picker = window.google.picker;
