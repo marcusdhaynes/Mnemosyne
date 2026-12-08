@@ -8,12 +8,12 @@ import 'package:integration_test/integration_test.dart';
 import 'package:iris/main.dart' as app;
 import 'package:path/path.dart' as p;
 
-Future<void> until(WidgetTester tester,bool Function() ready) async {
+Future<void> until(WidgetTester tester,bool Function() ready,String phase) async {
   for(var i=0;i<180;i++){
     await tester.pump(const Duration(milliseconds:250));
     if(ready())return;
   }
-  fail('Timed out waiting for native managed Import UI');
+  fail('Timed out during $phase. Visible state: ${tester.widgetList<Text>(find.byType(Text)).map((item)=>item.data).whereType<String>().take(35).join(' | ')}');
 }
 void main(){
  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -21,7 +21,7 @@ void main(){
   expect(Platform.isAndroid||Platform.isIOS,isTrue);
   final temp=await Directory.systemTemp.createTemp('mn-managed-real-ui');
   final fixture=File(p.join(temp.path,'ManagedFixture.png'));
-  final bytes=base64Decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aU1sAAAAASUVORK5CYII=');
+  final bytes=base64Decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=');
   await fixture.writeAsBytes(bytes,flush:true);
   final permitted=Completer<void>();
   var started=false;
@@ -36,14 +36,17 @@ void main(){
        await permitted.future;
        return {'receipt':'03635c95-1357-4150-8e38-ebc649aacb97','sha256':sha256.convert(bytes).toString(),'bytes':bytes.length,'verified':true};
       })));
-   final button=find.text('Import Photos · Includes Private Backup');
-   await until(tester,()=>button.hitTestable().evaluate().isNotEmpty && find.text('Library ready').evaluate().isNotEmpty);
+   final button=find.byKey(const ValueKey('managed-import-photos'));
+   await until(tester,()=>button.hitTestable().evaluate().isNotEmpty && find.text('Library ready').evaluate().isNotEmpty,'initial library readiness');
+   expect(find.textContaining('backs up selected imports to private Mnemosyne storage'),findsOneWidget);
+   expect(tester.takeException(),isNull);
    expect(started,isFalse);
    await tester.tap(button);
-   await until(tester,()=>started&&find.text('ManagedFixture.png').evaluate().isNotEmpty);
+   await until(tester,()=>find.text('ManagedFixture.png').evaluate().isNotEmpty,'local original and visible catalog item');
+   await until(tester,()=>started,'synthetic provider invocation');
    expect(find.textContaining('1 verified'),findsNothing);
    permitted.complete();
-   await until(tester,()=>find.textContaining('1 verified, 0 waiting').evaluate().isNotEmpty);
+   await until(tester,()=>find.textContaining('1 verified, 0 waiting').evaluate().isNotEmpty,'verified managed receipt');
    expect(tester.takeException(),isNull);
   }finally{
    if(!permitted.isCompleted)permitted.complete();

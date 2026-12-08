@@ -116,4 +116,7 @@ jobs:
           device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k in sorted(d,reverse=True) for x in d[k] if x["name"].startswith("iPhone") and x["isAvailable"]))')
           xcrun simctl boot "$device"
           xcrun simctl bootstatus "$device" -b
-          flutter test integration_test/managed_import_test.dart -d "$device"
+          flutter build ios --simulator --debug --dart-define=BUILD_SHA="$GITHUB_SHA" --dart-define=BUILD_CHANNEL=beta
+          flutter drive --no-pub --driver=test_driver/ios_integration_driver.dart \
+            --target=integration_test/managed_import_test.dart --keep-app-running \
+            -d "$device" --dart-define=BUILD_SHA="$GITHUB_SHA" --dart-define=BUILD_CHANNEL=beta
