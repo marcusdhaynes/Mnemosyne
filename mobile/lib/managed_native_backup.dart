@@ -17,7 +17,7 @@ typedef ManagedCall = Future<Map<String,dynamic>> Function(String route,Map<Stri
 Future<Map<String,dynamic>> managedHttp(String route,Map<String,String> headers,Stream<List<int>>? bytes,int length) async {
   final client=HttpClient()..connectionTimeout=const Duration(seconds:15);
   try{
-    final req=await client.postUrl(Uri.https('tbrqqjrzknhdnwcpkqro.supabase.co','/functions/v1/mnemosyne-managed-backup/$route'));
+    final req=await client.postUrl(Uri.https('backup.somniel.com','/mnemosyne-managed-backup/$route'));
     req.followRedirects=false;
     headers.forEach((key,value)=>req.headers.set(key,value));
     req.contentLength=length;

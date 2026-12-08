@@ -17,24 +17,31 @@ const rpc=(name:string,value:unknown={})=>db('rpc/'+name,{method:'POST',body:JSO
 async function drive(token:string,path:string,init:RequestInit={}){
  return request(DRIVE+path,{...init,headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',...init.headers}});
 }
+let providerToken:{id:string; token:string; expiry:number}|null=null;
 async function provider(){
  const [config,root]=await Promise.all([rpc('mnemosyne_oauth_config_read'),rpc('mnemosyne_owner_drive_root_read')]);
  if(!config?.client_id||!config.client_secret||!config.refresh_token||!config.owner_id||!config.owner_email||typeof root!=='string'||!id.test(root))throw Error('configure');
+ const identity=await hash(enc.encode(config.client_id+'|'+config.owner_id+'|'+config.refresh_token));
+ let token=providerToken?.id===identity&&providerToken.expiry>Date.now()?providerToken.token:null;
+ if(!token){
  const refresh=await request('https://oauth2.googleapis.com/token',{method:'POST',body:new URLSearchParams({
   client_id:config.client_id,client_secret:config.client_secret,refresh_token:config.refresh_token,grant_type:'refresh_token'
  })});
  if(!refresh.ok)throw Error('provider');
  const g=await refresh.json();
  if(!g.access_token||(g.scope&&!g.scope.split(/\s+/).includes(SCOPE)))throw Error('scope');
+ token=String(g.access_token);
+ providerToken={id:identity,token,expiry:Date.now()+Math.min(120,Math.max(0,Number(g.expires_in||0)-30))*1000};
+ }
  const checks=await Promise.all([
-  drive(g.access_token,'/about?fields=user(permissionId,emailAddress)'),
-  drive(g.access_token,'/files/'+encodeURIComponent(root)+'?fields=id,trashed,mimeType,capabilities(canAddChildren)')
+  drive(token,'/about?fields=user(permissionId,emailAddress)'),
+  drive(token,'/files/'+encodeURIComponent(root)+'?fields=id,trashed,mimeType,capabilities(canAddChildren)')
  ]);
  if(!checks.every(r=>r.ok))throw Error('grant');
  const [account,parent]=await Promise.all(checks.map(r=>r.json()));
  if(account.user?.permissionId!==config.owner_id||String(account.user.emailAddress).toLowerCase()!==String(config.owner_email).toLowerCase()
     ||parent.id!==root||parent.trashed!==false||parent.mimeType!=='application/vnd.google-apps.folder'||parent.capabilities?.canAddChildren!==true)throw Error('grant');
- return {token:g.access_token as string,root};
+ return {token,root};
 }
 async function generated(token:string){
  const r=await drive(token,'/files/generateIds?count=1&space=drive&type=files');
@@ -128,6 +135,16 @@ async function verifyReceipt(token:string,file:string,folder:string,job:any,asse
  await db('mn_managed_jobs_v1?'+filter,{method:'PATCH',body:JSON.stringify({verified:true,session_sealed:null})});
  return {receipt:job.receipt,verified:true,sha256:asset,bytes:size};
 }
+function unhex(hexString:string){return Uint8Array.from(hexString.match(/../g)!,x=>parseInt(x,16));}
+async function verifiedIngress(req:Request,route:string,asset:string){
+ const signer=Deno.env.get('MNEMOSYNE_MANAGED_INGRESS_HMAC')||'';
+ const source=req.headers.get('X-Mnemosyne-Ingress-Source')||'', t=req.headers.get('X-Mnemosyne-Ingress-Time')||'', signature=req.headers.get('X-Mnemosyne-Ingress-Signature')||'';
+ if(!hex.test(signer)||!hex.test(source)||!hex.test(signature)||!/^[0-9]{10}$/.test(t)||
+    Math.abs(Math.floor(Date.now()/1000)-Number(t))>45)return null;
+ const key=await crypto.subtle.importKey('raw',unhex(signer),{name:'HMAC',hash:'SHA-256'},false,['verify']);
+ const allowed=await crypto.subtle.verify('HMAC',key,unhex(signature),enc.encode([t,source,route,asset].join('\n')));
+ return allowed?source:null;
+}
 Deno.serve(async (req)=>{
  const origin=req.headers.get('Origin')||'', cors=origins.has(origin)?{'Access-Control-Allow-Origin':origin,'Vary':'Origin'}:{};
  const out=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers:{...cors,'Cache-Control':'no-store','Content-Type':'application/json'}});
@@ -149,7 +166,9 @@ Deno.serve(async (req)=>{
        !Number.isSafeInteger(charge)||charge!==Math.min(chunkBytes,size-offset)))||
     (route!=='start'&&req.headers.get('Content-Type')!=='application/octet-stream'))return out({error:'Invalid backup request'},400);
  try{
-  const job=await rpc('mn_managed_admit_v1',{p_hash:await hash(enc.encode(secret)),p_asset:asset,p_size:size,p_charge:charge});
+  const source=await verifiedIngress(req,route!,asset);
+  if(!source)return out({error:'Backup ingress unavailable'},503);
+  const job=await rpc('mn_managed_admit_v1',{p_hash:await hash(enc.encode(secret)),p_source:source,p_asset:asset,p_size:size,p_charge:charge});
   if(!job)return out({error:'Backup allocation limit reached'},429);
   if(!/^[a-f0-9-]{36}$/.test(job.owner)||!(/^[a-f0-9-]{36}$/.test(job.receipt)))throw Error('binding');
   const body=route==='start'?null:await stream(req,charge);

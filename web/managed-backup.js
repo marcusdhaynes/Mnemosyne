@@ -1,7 +1,7 @@
 import {all,get,put,ensureManagedBackupIdentity} from './db.js';
 export const MANAGED_BACKUP_PREVIEW = false;
 export const MANAGED_DISCLOSURE = 'Import Photos keeps the originals on this device and automatically backs up newly imported media to Mnemosyne’s private storage.';
-const endpoint='https://tbrqqjrzknhdnwcpkqro.supabase.co/functions/v1/mnemosyne-managed-backup/upload';
+const endpoint='https://backup.somniel.com/mnemosyne-managed-backup/upload';
 const kind='mnemosyne-managed-v1', prefix='managed-backup-v1:asset:';
 const chunkSize=4*1024**2, maxFile=5*1024**3;
 export function nextAttempt(attempt,now){return now+Math.min(3600_000,20_000*2**Math.min(attempt,8));}
