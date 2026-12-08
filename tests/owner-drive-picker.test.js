@@ -12,17 +12,19 @@ async function harness({site=origin,key=exampleKey}={}){
  const state={fetches:0, oauth:0, requests:0, opens:0};
  const button={disabled:true,addEventListener(name,callback){assert.equal(name,'click');this.click=callback;}};
  const status={textContent:''};
+ const operatorKey={hidden:true};
+ const pickerKey={value:'',addEventListener(n,fn){assert.equal(n,'input');this.input=fn;},removeEventListener(n,fn){assert.equal(this.input,fn);delete this.input;}};
  class DocsView { constructor(type){assert.equal(type,'folders');}setIncludeFolders(v){assert.equal(v,true);return this;}setSelectFolderEnabled(v){assert.equal(v,true);return this;}setMode(m){assert.equal(m,'list');return this;} }
  class PickerBuilder {setAppId(id){assert.equal(id,'31217688498');return this;}setDeveloperKey(k){assert.equal(k,exampleKey);return this;}setOAuthToken(t){assert.equal(t,'synthetic-not-a-real-token');return this;}setOrigin(s){assert.equal(s,origin);return this;}addView(v){assert.ok(v instanceof DocsView);return this;}setCallback(p){state.pick=p;return this;}build(){return {setVisible(v){assert.equal(v,true);state.opens++;}};} }
  const picker={DocsView,PickerBuilder,DocsViewMode:{LIST:'list'},ViewId:{FOLDERS:'folders'},Response:{ACTION:'action',DOCUMENTS:'docs'},Document:{NAME:'name'},Action:{CANCEL:'cancel',PICKED:'picked'}};
  const oauth2={initTokenClient(o){state.oauth++;state.token=o;return {requestAccessToken(opt){assert.equal(opt.prompt,'select_account');state.requests++;}};},hasGrantedAllScopes(o,s){assert.equal(s,scope);return o.allowed;}};
  const gapi={load(name,o){assert.equal(name,'picker');o.callback();}};
- const sandbox={document:{querySelector(s){return s==='#selectFolder'?button:status;}},location:{origin:site},window:{google:{picker,accounts:{oauth2}},gapi},fetch:async (url,opts)=>{state.fetches++;assert.equal(url,'./owner-drive-picker-config.json');assert.equal(opts.redirect,'error');return {ok:true,json:async()=>({pickerBrowserKey:key})};}};
+ const sandbox={document:{querySelector(s){return {'#selectFolder':button,'#folderStatus':status,'#operatorKey':operatorKey,'#pickerKey':pickerKey}[s];}},location:{origin:site},window:{google:{picker,accounts:{oauth2}},gapi},fetch:async (url,opts)=>{state.fetches++;assert.equal(url,'./owner-drive-picker-config.json');assert.equal(opts.redirect,'error');return {ok:true,json:async()=>({pickerBrowserKey:key})};}};
  await vm.runInNewContext(source,sandbox);
- return {state,status,button};
+ return {state,status,button,operatorKey,pickerKey};
 }
 test('owner folder picker is disabled without its restricted key and outside production origin',async()=>{
- const a=await harness({key:''});assert.match(a.status.textContent,/not enabled/);assert.equal(a.button.disabled,true);assert.equal(a.state.oauth,0);
+ const a=await harness({key:''});assert.match(a.status.textContent,/Waiting for the administrator/);assert.equal(a.button.disabled,true);assert.equal(a.state.oauth,0);assert.equal(a.operatorKey.hidden,false);
  const b=await harness({site:'https://wrong.example'});assert.match(b.status.textContent,/official/);assert.equal(b.state.fetches,0);
  assert.match(page,/name="robots" content="noindex,nofollow"/);
 });
@@ -40,4 +42,10 @@ test('user click alone starts non-broad folder grant and never changes destinati
  state.pick({action:'picked',docs:[{name:'Mnemosyne - Private Storage'}]});
  assert.match(status.textContent,/still needs to verify/);
  assert.equal(state.fetches,1);
+});
+
+test('a restricted key may be loaded into memory for this tab, without a durable secret',async()=>{
+ const a=await harness({key:''});a.pickerKey.value=exampleKey;a.pickerKey.input();
+ await Promise.resolve();await Promise.resolve();
+ assert.equal(a.pickerKey.value,'');assert.equal(a.operatorKey.hidden,true);assert.equal(a.state.oauth,1);assert.equal(a.state.requests,0);
 });
