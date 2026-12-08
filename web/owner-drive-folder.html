@@ -17,6 +17,11 @@
   <h1>Connect the existing backup folder</h1>
   <p>Storage administrators only. Sign in with the account that owns the backup folder and select <strong>Mnemosyne - Private Storage</strong> in Google’s folder picker.</p>
   <p>This grants Mnemosyne access to the selected folder only. It does not upload files, change sharing, or choose a different storage destination.</p>
+  <section id="operatorKey" hidden>
+    <label for="pickerKey">Restricted Picker browser key (administrator setup only)</label>
+    <input id="pickerKey" type="password" autocomplete="off" spellcheck="false">
+    <p>This key is used in this tab only and is not saved. It is not your Google password or client secret.</p>
+  </section>
   <button id="selectFolder" type="button" disabled>Choose the existing Drive folder</button>
   <p id="folderStatus" role="status" aria-live="polite">Loading Google’s folder picker…</p>
   <p><a href="./owner-setup.html">Return to storage setup</a></p>
