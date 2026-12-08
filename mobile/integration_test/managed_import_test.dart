@@ -24,18 +24,14 @@ void main(){
   final bytes=base64Decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=');
   await fixture.writeAsBytes(bytes,flush:true);
   final permitted=Completer<void>();
-  var started=false;
-  Object? fixtureFailure;
+  final observed=Completer<({String route,int length,String? asset,List<int> payload})>();
   try{
    await tester.pumpWidget(app.IrisApp(managedFixture:app.ManagedImportFixture(() async=>fixture,
       (route,headers,data,length)async{
-       started=true;
-       try{
-       expect(route,'upload');
-       expect(length,bytes.length);
-       expect(headers['X-Mnemosyne-Asset'],sha256.convert(bytes).toString());
-       expect(await data!.expand((part)=>part).toList(),bytes);
-       }catch(e){fixtureFailure=e;rethrow;}
+       // App worker callbacks can run during tester.pump; record observations
+       // and assert them from the test driver, outside the Flutter guard.
+       final payload=await data?.expand((part)=>part).toList()??<int>[];
+       observed.complete((route:route,length:length,asset:headers['X-Mnemosyne-Asset'],payload:payload));
        await permitted.future;
        return {'receipt':'03635c95-1357-4150-8e38-ebc649aacb97','sha256':sha256.convert(bytes).toString(),'bytes':bytes.length,'verified':true};
       })));
@@ -43,15 +39,18 @@ void main(){
    await until(tester,()=>button.hitTestable().evaluate().isNotEmpty && find.text('Library ready').evaluate().isNotEmpty,'initial library readiness');
    expect(find.textContaining('backs up selected imports to private Mnemosyne storage'),findsOneWidget);
    expect(tester.takeException(),isNull);
-   expect(started,isFalse);
+   expect(observed.isCompleted,isFalse);
    await tester.tap(button);
    await until(tester,()=>find.text('ManagedFixture.png').evaluate().isNotEmpty,'local original and visible catalog item');
-   await until(tester,()=>started,'synthetic provider invocation');
-   expect(fixtureFailure,isNull);
+   await until(tester,()=>observed.isCompleted,'synthetic provider invocation');
+   final sent=await observed.future;
+   expect(sent.route,'upload');
+   expect(sent.length,bytes.length);
+   expect(sent.asset,sha256.convert(bytes).toString());
+   expect(sent.payload,bytes);
    expect(find.textContaining('1 verified'),findsNothing);
    permitted.complete();
    await until(tester,()=>find.textContaining('1 verified, 0 waiting').evaluate().isNotEmpty,'verified managed receipt');
-   expect(fixtureFailure,isNull);
    expect(tester.takeException(),isNull);
   }finally{
    if(!permitted.isCompleted)permitted.complete();
