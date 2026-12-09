@@ -38,7 +38,7 @@ function proofFixture({browser=false}={}){
    assert.ok(Buffer.from(await init.body.arrayBuffer()).includes(fixture));return Response.json({id:file});}
   assert.fail('unexpected fixture route '+u.pathname);
  }
- return {handle:createImportProof({env:k=>env.get(k),fetcher}),counts:()=>[claims,uploads]};
+ return {handle:createImportProof({env:k=>env.get(k),fetcher,projectLegacyBearerSha256:sha(token)}),counts:()=>[claims,uploads]};
 }
 const hosted=(body=fixture,h={})=>new Request(host+'/functions/v1/mnemosyne-managed-import-proof',{method:'POST',headers:{
  Authorization:'Bearer '+token,'Content-Type':'application/octet-stream','X-Mnemosyne-Proof-Nonce':nonce,'X-Mnemosyne-Proof-Installation':device,...h},body});
@@ -52,6 +52,7 @@ test('hosted proof accepts only fixed bytes, rejects browser access and consumes
  assert.equal((await f.handle(hosted(Buffer.concat([fixture,Buffer.alloc(1)])))).status,404);
  assert.equal((await f.handle(hosted(Buffer.alloc(bytesExpected)))).status,404);
  assert.equal((await f.handle(hosted(fixture,{Origin:'https://example.invalid'}))).status,404);
+ assert.equal((await f.handle(hosted(fixture,{Authorization:'Bearer otherheader.otherpayload.othersignature'}))).status,404);
  assert.deepEqual(f.counts(),[0,0]);
  assert.deepEqual(await (await f.handle(hosted())).json(),expected);
  assert.equal((await f.handle(hosted())).status,404);

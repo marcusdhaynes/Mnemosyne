@@ -7,17 +7,19 @@ const jwt=/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
 const enc=new TextEncoder();
 const asHex=(x:ArrayBuffer)=>Array.from(new Uint8Array(x),i=>i.toString(16).padStart(2,'0')).join('');
 const sha=async(x:Uint8Array)=>asHex(await crypto.subtle.digest('SHA-256',x));
-type Runtime={env:(key:string)=>string|undefined;fetcher:typeof fetch;now?:()=>number};
+type Runtime={env:(key:string)=>string|undefined;fetcher:typeof fetch;now?:()=>number;projectLegacyBearerSha256?:string};
 const no=()=>new Response('{"error":"Unavailable"}',{status:404,headers:{'Content-Type':'application/json','Cache-Control':'no-store'}});
-export function createImportProof({env,fetcher,now=Date.now}:Runtime){
+export function createImportProof({env,fetcher,now=Date.now,projectLegacyBearerSha256}:Runtime){
  return async(req:Request)=>{
-  const url=new URL(req.url),anon=env('SUPABASE_ANON_KEY')||'',service=env('SUPABASE_SERVICE_ROLE_KEY')||'',base=env('SUPABASE_URL')||'';
+  const url=new URL(req.url),service=env('SUPABASE_SERVICE_ROLE_KEY')||'',base=env('SUPABASE_URL')||'';
+  const bearer=/^Bearer (.{1,8192})$/.exec(req.headers.get('Authorization')||'')?.[1]||'';
   if(req.method!=='POST'||url.search||!['/'+route,'/functions/v1/'+route].includes(url.pathname)||req.headers.has('Origin')||
-     !jwt.test(anon)||req.headers.get('Authorization')!=='Bearer '+anon||!service||!/^https:\/\/[a-z0-9]+\.supabase\.co$/.test(base)||
+     !jwt.test(bearer)||!hex.test(projectLegacyBearerSha256||'')||!service||!/^https:\/\/[a-z0-9]+\.supabase\.co$/.test(base)||
      req.headers.get('Content-Type')!=='application/octet-stream')return no();
   const nonce=req.headers.get('X-Mnemosyne-Proof-Nonce')||'',device=req.headers.get('X-Mnemosyne-Proof-Installation')||'';
   if(!hex.test(nonce)||!hex.test(device))return no();
   try{
+   if(await sha(enc.encode(bearer))!==projectLegacyBearerSha256)return no();
    const reader=req.body?.getReader();if(!reader)return no();
    const bytes=new Uint8Array(bytesExpected);let length=0;
    for(;;){
