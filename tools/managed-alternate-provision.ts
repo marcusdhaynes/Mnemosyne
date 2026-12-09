@@ -17,6 +17,53 @@ export async function provisionAlternateFolder(input:{authorization:string; conf
 export function provisionAfterClaim(deps:Dependencies):Promise<Result>{
  return perform({authorization:'',confirmation:'provision-distinct-private-folder'},deps,true);
 }
+async function verifiedProvider(owner:string,email:string,deps:Dependencies){
+ const {env,fetcher}=deps;
+ const base=env('SUPABASE_URL')||'',service=env('SUPABASE_SERVICE_ROLE_KEY')||'';
+ if(!/^https:\/\/[a-z0-9]+\.supabase\.co$/.test(base)||!service||!owner||!email)throw Error('config');
+ const req=(url:string,init:RequestInit={})=>fetcher(url,{...init,redirect:'error',signal:AbortSignal.timeout(15000)});
+ const rpc=(name:string)=>req(base+'/rest/v1/rpc/'+name,{method:'POST',headers:{
+  apikey:service,Authorization:'Bearer '+service,'Content-Type':'application/json',
+ },body:'{}'});
+  const [cfgReply,pinReply]=await Promise.all([rpc('mnemosyne_oauth_config_read'),rpc('mnemosyne_owner_drive_root_read')]);
+  if(!cfgReply.ok||!pinReply.ok)throw Error('provider');
+  const config=await cfgReply.json(),pin=await pinReply.json();
+  if(!config?.client_id||!config.client_secret||!config.refresh_token||!fileId.test(pin||'') ||
+     config.owner_id!==owner||String(config.owner_email).toLowerCase()!==email.toLowerCase())throw Error('provider');
+  const refreshed=await req('https://oauth2.googleapis.com/token',{method:'POST',body:new URLSearchParams({
+   client_id:config.client_id,client_secret:config.client_secret,refresh_token:config.refresh_token,grant_type:'refresh_token',
+  })});
+  if(!refreshed.ok)throw Error('provider');
+  const token=await refreshed.json(), scopes=String(token.scope||'').split(/\s+/);
+  if(!token.access_token||!scopes.includes(scope)||scopes.some(s=>s.startsWith('https://www.googleapis.com/auth/drive')&&s!==scope))throw Error('provider');
+  const api=(path:string,init:RequestInit={})=>req(drive+path,{...init,headers:{
+   Authorization:'Bearer '+token.access_token,'Content-Type':'application/json',
+  }});
+  const accountReply=await api('/about?fields=user(permissionId,emailAddress)');
+  if(!accountReply.ok)throw Error('provider');
+  const account=(await accountReply.json()).user;
+  if(account?.permissionId!==owner||String(account.emailAddress).toLowerCase()!==email.toLowerCase())throw Error('provider');
+
+ return {api,req,token,pin};
+}
+export async function reserveAfterClaim(deps:Dependencies):Promise<boolean>{
+ const {env,fetcher}=deps;
+ const owner=env('MNEMOSYNE_ALT_EXPECTED_OWNER')||'',email=env('MNEMOSYNE_ALT_EXPECTED_EMAIL')||'';
+ const base=env('SUPABASE_URL')||'',key=env('SUPABASE_SERVICE_ROLE_KEY')||'';
+ try{
+  const {api,pin}=await verifiedProvider(owner,email,deps);
+  const oldFolder=env('MNEMOSYNE_ALT_RESERVED_ID')||'',oldCanary=env('MNEMOSYNE_ALT_RESERVED_CANARY_ID')||'';
+  if(oldFolder||oldCanary)return fileId.test(oldFolder)&&fileId.test(oldCanary)&&oldFolder!==oldCanary&&oldFolder!==pin&&oldCanary!==pin;
+  const generated=await api('/files/generateIds?count=2&space=drive&type=files');
+  if(!generated.ok)return false;
+  const ids=(await generated.json()).ids;
+  if(!Array.isArray(ids)||ids.length!==2||ids.some(id=>typeof id!=='string'||!fileId.test(id)||id===pin)||ids[0]===ids[1])return false;
+  const saved=await fetcher(base+'/rest/v1/rpc/mnemosyne_alt_reservation_write',{method:'POST',redirect:'error',
+   signal:AbortSignal.timeout(5000),headers:{apikey:key,Authorization:'Bearer '+key,'Content-Type':'application/json'},
+   body:JSON.stringify({p_candidate:ids[0],p_canary:ids[1]})});
+  return saved.ok&&await saved.json()===true;
+ }catch{return false;}
+}
 async function perform(input:{authorization:string; confirmation:string}, deps:Dependencies, claimed:boolean):Promise<Result> {
  const unavailable:Result={status:503,result:'unavailable'},denied:Result={status:403,result:'denied'};
  const {env,fetcher}=deps;
@@ -30,9 +77,6 @@ async function perform(input:{authorization:string; confirmation:string}, deps:D
  const session=/^Bearer (.+)$/.exec(input.authorization)?.[1]||'';
  if(!claimed&&!jwt.test(session))return denied;
  const req=(url:string,init:RequestInit={})=>fetcher(url,{...init,redirect:'error',signal:AbortSignal.timeout(15000)});
- const rpc=(name:string)=>req(base+'/rest/v1/rpc/'+name,{method:'POST',headers:{
-  apikey:service,Authorization:'Bearer '+service,'Content-Type':'application/json',
- },body:'{}'});
  try{
   // Supabase Auth checks signature, expiration and the current account. The UUID
   // must be pinned server-side; never trust a decoded JWT payload or user metadata.
@@ -42,24 +86,8 @@ async function perform(input:{authorization:string; confirmation:string}, deps:D
   if(!auth.ok)return unavailable;
   if((await auth.json()).id!==admin)return denied;
   }
-  const [cfgReply,pinReply]=await Promise.all([rpc('mnemosyne_oauth_config_read'),rpc('mnemosyne_owner_drive_root_read')]);
-  if(!cfgReply.ok||!pinReply.ok)return unavailable;
-  const config=await cfgReply.json(),pin=await pinReply.json();
-  if(!config?.client_id||!config.client_secret||!config.refresh_token||!fileId.test(pin||'')||pin===candidate||
-     config.owner_id!==owner||String(config.owner_email).toLowerCase()!==email.toLowerCase())return unavailable;
-  const refreshed=await req('https://oauth2.googleapis.com/token',{method:'POST',body:new URLSearchParams({
-   client_id:config.client_id,client_secret:config.client_secret,refresh_token:config.refresh_token,grant_type:'refresh_token',
-  })});
-  if(!refreshed.ok)return unavailable;
-  const token=await refreshed.json(), scopes=String(token.scope||'').split(/\s+/);
-  if(!token.access_token||!scopes.includes(scope)||scopes.some(s=>s.startsWith('https://www.googleapis.com/auth/drive')&&s!==scope))return unavailable;
-  const api=(path:string,init:RequestInit={})=>req(drive+path,{...init,headers:{
-   Authorization:'Bearer '+token.access_token,'Content-Type':'application/json',
-  }});
-  const accountReply=await api('/about?fields=user(permissionId,emailAddress)');
-  if(!accountReply.ok)return unavailable;
-  const account=(await accountReply.json()).user;
-  if(account?.permissionId!==owner||String(account.emailAddress).toLowerCase()!==email.toLowerCase())return unavailable;
+  const {api,req:providerReq,token,pin}=await verifiedProvider(owner,email,deps);
+  if(pin===candidate)return unavailable;
   const exact='/files/'+candidate+'?fields=id,name,mimeType,trashed,driveId,shared,ownedByMe,owners(permissionId,emailAddress),capabilities(canAddChildren),appProperties';
   let found=await api(exact);
   if(found.status===404){
@@ -91,7 +119,7 @@ async function perform(input:{authorization:string; confirmation:string}, deps:D
     mimeType:'text/plain',appProperties:{mnemosyneProvisioning:marker,mnemosyneSynthetic:'true'}});
    const body=new Blob(['--'+boundary+'\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n'+data+'\r\n--'+boundary+
     '\r\nContent-Type: text/plain\r\n\r\n',bytes,'\r\n--'+boundary+'--\r\n']);
-   const created=await req('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id',{method:'POST',body,headers:{
+   const created=await providerReq('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id',{method:'POST',body,headers:{
     Authorization:'Bearer '+token.access_token,'Content-Type':'multipart/related; boundary='+boundary,
    }});
    if(!created.ok&&created.status!==409)return unavailable;
