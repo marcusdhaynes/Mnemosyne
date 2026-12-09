@@ -4,9 +4,9 @@ create role authenticated;
 create role service_role bypassrls;
 create schema vault;
 create table vault.decrypted_secrets(name text,decrypted_secret text);
-create function vault.create_secret(value text,key text) returns boolean language sql as $
+create function vault.create_secret(value text,key text) returns boolean language sql as $$
  insert into vault.decrypted_secrets values(key,value) returning true;
-$;
+$$;
 \ir ../operator-staging/20261209-mnemosyne-alt-one-use.sql
 insert into vault.decrypted_secrets values ('mnemosyne_alt_candidate_id','not-production-id'),
  ('mnemosyne_alt_canary_id','not-production-canary'),('mnemosyne_alt_expected_owner','fixture-owner'),
@@ -34,12 +34,12 @@ reset role;
 delete from vault.decrypted_secrets where name in ('mnemosyne_alt_candidate_id','mnemosyne_alt_canary_id');
 set role service_role;
 insert into public.mnemosyne_alt_nonce_once(stage,nonce_hash,expires_at) values('reserve',repeat('b',64),now()+interval '5 minutes');
-do $ begin
+do $$ begin
  if public.mnemosyne_alt_claim_once('canary',repeat('b',64)) then raise exception 'reserve nonce allowed canary';end if;
  if public.mnemosyne_alt_reservation_write('new-fixture-candidate','new-fixture-canary') then raise exception 'reserved before claim';end if;
  if not public.mnemosyne_alt_claim_once('reserve',repeat('b',64)) then raise exception 'reserve claim failed';end if;
  if not public.mnemosyne_alt_reservation_write('new-fixture-candidate','new-fixture-canary') then raise exception 'initial reservation failed';end if;
  if not public.mnemosyne_alt_reservation_write('new-fixture-candidate','new-fixture-canary') then raise exception 'same reservation must be idempotent';end if;
  if public.mnemosyne_alt_reservation_write('wrong-fixture-candidate','new-fixture-canary') then raise exception 'existing reservation replaced';end if;
-end $;
+end $$;
 reset role;

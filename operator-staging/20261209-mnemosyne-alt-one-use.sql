@@ -25,7 +25,7 @@ revoke all on function public.mnemosyne_alt_claim_once(text,text) from public,an
 grant execute on function public.mnemosyne_alt_claim_once(text,text) to service_role;
 -- Only the isolated service runtime reads these four candidate fields.
 create or replace function public.mnemosyne_alt_staging_read()
-returns jsonb language sql security definer set search_path='' as $
+returns jsonb language sql security definer set search_path='' as $$
  select case when count(*)=count(distinct name) then pg_catalog.jsonb_object_agg(
   case name when 'mnemosyne_alt_candidate_id' then 'candidate'
    when 'mnemosyne_alt_canary_id' then 'canary' when 'mnemosyne_alt_expected_owner' then 'owner'
@@ -34,15 +34,15 @@ returns jsonb language sql security definer set search_path='' as $
   ) else null end
  from vault.decrypted_secrets
  where name in ('mnemosyne_alt_candidate_id','mnemosyne_alt_canary_id','mnemosyne_alt_expected_owner','mnemosyne_alt_expected_email','mnemosyne_alt_operator_enable','mnemosyne_alt_canary_enable');
-$;
+$$;
 revoke all on function public.mnemosyne_alt_staging_read() from public,anon,authenticated;
 grant execute on function public.mnemosyne_alt_staging_read() to service_role;
 create or replace function public.mnemosyne_alt_reservation_write(p_candidate text,p_canary text)
-returns boolean language plpgsql security definer set search_path='' as $
+returns boolean language plpgsql security definer set search_path='' as $$
 declare prior jsonb;
 begin
- if p_candidate is null or p_canary is null or p_candidate !~ '^[A-Za-z0-9_-]{10,200}
- or p_canary !~ '^[A-Za-z0-9_-]{10,200}
+ if p_candidate is null or p_canary is null or p_candidate !~ '^[A-Za-z0-9_-]{10,200}$'
+ or p_canary !~ '^[A-Za-z0-9_-]{10,200}$'
  or p_candidate=p_canary then return false;end if;
  perform pg_catalog.pg_advisory_xact_lock(918274603);
  if not exists (select 1 from public.mnemosyne_alt_nonce_once where stage='reserve'
@@ -56,7 +56,7 @@ begin
  perform vault.create_secret(p_canary,'mnemosyne_alt_canary_id');
  return true;
 end;
-$;
+$$;
 revoke all on function public.mnemosyne_alt_reservation_write(text,text) from public,anon,authenticated;
 grant execute on function public.mnemosyne_alt_reservation_write(text,text) to service_role;
 commit;
