@@ -161,7 +161,17 @@ export async function startImport(db,expected,options){
  try{const store=t.objectStore('settings'),old=await req(store.get(IMPORT_KEY));if((old?.token??null)!==expected)throw Error('Import session changed; reopen Import');const record=beginSession(old,options);store.put(record,IMPORT_KEY);await p;return record}
  catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}
 }
-export async function commitImportBatch(db,token,batch,failed=0){
+export async function ensureManagedBackupIdentity(db){
+ const t=db.transaction('settings','readwrite'),p=done(t);
+ try{
+  const store=t.objectStore('settings'),key='managed-backup-v1:credential';
+  let token=await req(store.get(key));
+  if(token===undefined){token=Array.from(crypto.getRandomValues(new Uint8Array(32)),n=>n.toString(16).padStart(2,'0')).join('');store.add(token,key);}
+  if(typeof token!=='string'||!(/^[a-f0-9]{64}$/.test(token)))throw Error('Managed backup identity unavailable');
+  await p;return token;
+ }catch(e){try{t.abort()}catch{}await p.catch(()=>{});throw e}
+}
+export async function commitImportBatch(db,token,batch,failed=0,{managedBackup=false}={}){
  if(!Array.isArray(batch)||batch.length>BATCH_FILES||batch.length>1&&batch.reduce((n,x)=>n+x.file.size,0)>BATCH_BYTES||!Number.isSafeInteger(failed)||failed<0||failed>BATCH_FILES)throw Error('Invalid import batch');
  const t=db.transaction(['photos','originals','thumbs','settings'],'readwrite'),p=done(t);
  try{
@@ -170,9 +180,17 @@ export async function commitImportBatch(db,token,batch,failed=0){
   const store=t.objectStore('photos'),changed=[];let added=0,duplicates=0;
   for(const {id,file,source,thumb,date,dateSource,info} of batch){
    const old=await req(store.get(id));
-   if(old){const key=JSON.stringify(source);if(!old.sources.some(x=>JSON.stringify(x)===key)){old.sources.push(source);store.put(old);changed.push(id)}duplicates++;continue}
+   if(old){const key=JSON.stringify(source);if(!old.sources.some(x=>JSON.stringify(x)===key)){old.sources.push(source);store.put(old);changed.push(id)}duplicates++;
+    if(managedBackup===true){
+     const managedKey='managed-backup-v1:asset:'+id;
+     if(!await req(settings.get(managedKey))&&await req(t.objectStore('originals').getKey(id))!==undefined)
+      settings.put({kind:'mnemosyne-managed-v1',id,size:file.size,state:'waiting',nextAt:0,attempts:0},managedKey);
+    }
+    continue
+   }
    const photo={id,name:file.name,size:file.size,type:file.type,date,dateSource,imported:Date.now(),sources:[source],albums:[],primary:null,tags:[],favorite:false,trashed:false,kind:info?.kind==='video'?'video':'photo',durationMs:info?.durationMs??null,width:info?.width??null,height:info?.height??null,...optionalMetadata(info),...visualMetadata(info)};
    store.add(photo);t.objectStore('originals').add(file,id);if(thumb)t.objectStore('thumbs').add(thumb,id);changed.push(id);added++;
+   if(managedBackup===true)settings.put({kind:'mnemosyne-managed-v1',id,size:file.size,state:'waiting',nextAt:0,attempts:0},'managed-backup-v1:asset:'+id);
   }
   const record=advanceSession(session,token,{added,duplicates,failed},Date.now());
   settings.put(record,IMPORT_KEY);if(changed.length)await markCatalog(t,changed);await p;return record;

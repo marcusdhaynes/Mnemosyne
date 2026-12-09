@@ -1,0 +1,3 @@
+# Only this new endpoint uses its own scoped installation proof.
+[functions.mnemosyne-managed-backup]
+verify_jwt = false

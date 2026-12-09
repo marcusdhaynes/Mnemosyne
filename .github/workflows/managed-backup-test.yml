@@ -1,0 +1,126 @@
+name: Mnemosyne managed backup isolation
+on:
+  push:
+    branches: ['verify/mnemosyne-managed-backup']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: fixture_only
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24'
+      - run: node --check web/app.js && node --check web/db.js && node --test tests/managed-backup.test.js tests/managed-gateway.test.js tests/managed-edge-handler.test.js tests/drive-backup.test.js
+      - run: pg_isready -h localhost
+      - run: psql -h localhost -U postgres -d postgres -f tests/managed-backup-admission.sql -f tests/managed-vault-root.sql
+        env:
+          PGPASSWORD: fixture_only
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - run: python -m pip install playwright==1.65.3
+      - run: sudo --preserve-env=GITHUB_ACTIONS python3 tools/configure-browser-apt.py
+      - run: python -m playwright install --with-deps chromium
+      - run: |
+          set -euo pipefail
+          sed -i 's/MANAGED_BACKUP_PREVIEW = false/MANAGED_BACKUP_PREVIEW = true/' web/managed-backup.js
+          python -m http.server 8765 --bind 127.0.0.1 --directory web >/tmp/server.log 2>&1 &
+          trap 'kill $!' EXIT
+          for attempt in {1..10}; do if curl -fsS http://127.0.0.1:8765/ >/dev/null; then break; else sleep 1; fi; done
+          python tests/browser_managed_backup_test.py
+  flutter:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          flutter-version: '3.50.1'
+          channel: stable
+      - working-directory: mobile
+        run: |
+          set -euo pipefail
+          flutter pub get --enforce-lockfile
+          flutter analyze --no-fatal-infos --no-fatal-warnings
+          flutter test test/managed_native_backup_test.dart test/library_backup_test.dart
+  android-import-ui:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 38
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          flutter-version: '3.50.1'
+          channel: stable
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: platform-tools
+      - run: |
+          set -euo pipefail
+          sdkmanager 'platforms;android-36'
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          (cd mobile && bash tool/bootstrap.sh)
+      - uses: reactivecircus/android-emulator-runner@b530d96654c385303d652368551fb075bc2f0b6b
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: cd mobile && flutter test integration_test/managed_import_test.dart -d emulator-5554
+  ios-import-ui:
+    runs-on: macos-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          flutter-version: '3.50.1'
+          channel: stable
+      - working-directory: mobile
+        run: |
+          set -euo pipefail
+          bash tool/bootstrap.sh
+          device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k in sorted(d,reverse=True) for x in d[k] if x["name"].startswith("iPhone") and x["isAvailable"]))')
+          git diff --exit-code -- pubspec.lock
+          flutter build ios --release --no-codesign --dart-define=BUILD_SHA="$GITHUB_SHA" --dart-define=BUILD_CHANNEL=beta
+          test -s ios/Podfile.lock && shasum -a 256 ios/Podfile.lock
+          xcrun simctl boot "$device"
+          flutter build ios --simulator --debug --dart-define=BUILD_SHA="$GITHUB_SHA" --dart-define=BUILD_CHANNEL=beta
+          xcrun simctl bootstatus "$device" -b
+          test -s ios/Podfile.lock && shasum -a 256 ios/Podfile.lock
+          flutter drive --no-pub --driver=test_driver/ios_integration_driver.dart \
+            --target=integration_test/managed_import_test.dart --keep-app-running \
+            -d "$device" --dart-define=BUILD_SHA="$GITHUB_SHA" --dart-define=BUILD_CHANNEL=beta

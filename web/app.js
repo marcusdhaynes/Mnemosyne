@@ -18,6 +18,7 @@ import {AdvancedIndex,recentSearches} from './advanced-index.js';
 import {wireAdvanced,compileFilter,needsDerived} from './advanced-search.js';
 import {wireStorage,validThumbnail} from './storage-management.js';
 import {wireDriveBackup,isAudio} from './drive-backup.js';
+import {MANAGED_BACKUP_PREVIEW,MANAGED_DISCLOSURE,startManagedBackup} from './managed-backup.js';
 import {readSync,inventorySignature,canResume,synchronizeSource} from './source-sync.js';
 import {wireSources} from './source-reconciliation.js';
 import {wireRecovery} from './library-recovery.js';
@@ -42,7 +43,15 @@ import {orderedAlbums,albumPath} from './album-tree.js';
 import {encodeBackup,decodeBackup} from './backup.js';
 import {openLibrary,all,get,put,ingest,edit,addMembership,purge,backupSnapshot,restoreEmptyLibrary,changeAlbum,bulkOrganize,undoBulk,saveFilingRules,applyFilingRules,changeSmart,readCatalog,startImport,commitImportBatch,finishImport,setGroupReviewed,startVisualIndex,commitVisualIndex,stopVisualIndex,changeEvent,changePeopleGroup} from './db.js';import {isPhoto,sha256,photoMatches,choosePrimary,searchText} from './fingerprint.js';
 const $=id=>document.getElementById(id),db=await openLibrary().catch(e=>{document.getElementById('status').textContent=e.message;document.getElementById('emptyTitle').textContent=e.message;throw e});let photos=[],albums=new Map(),view='all',home=true,pageIndex=0,pageCapacity=6,selected=new Set(),current=null,previewUrl=null,urls=[],generation=0,busy=false,cancel=false,folderHandle=null,searchTimer=null,observer=null,reloadRevision=0,catalogToken=null,undoRecord=null,visibleRows=[],smartRecord={token:null,rows:[]},smartMap=new Map(),eventRecord={token:null,rows:[]},eventMap=new Map(),peopleRecord={token:null,rows:[]},peopleMap=new Map();let subjectMatches=new Set(),visualMatches=new Set(),unknownFaceMatches=new Set(),documentMatches=new Set();let activeDocumentIds=null,advancedMatch=()=>false,advancedFilter={},advancedTitle='Advanced search';const advancedIndex=new AdvancedIndex({schedule:task=>{if(typeof requestIdleCallback==='function')requestIdleCallback(task,{timeout:100});else setTimeout(task,0)}});const matchesCurrent=(p,v,q,a)=>v.startsWith('subject:')?!p.trashed&&subjectMatches.has(p.id):v==='document-text'?!p.trashed&&documentMatches.has(p.id):v==='unassigned-faces'?!p.trashed&&unknownFaceMatches.has(p.id):v.startsWith('visual:')?!p.trashed&&visualMatches.has(p.id):v==='advanced'?advancedMatch(p,a):v.startsWith('person:')||v.startsWith('people:')?matchesPeople(p,v,q,a,peopleMap):v.startsWith('date:')||v.startsWith('event:')?dateMatches(p,v,q,a,eventMap):collectionMatches(p,v,q,a,smartMap);const viewName=()=>view.startsWith('subject:')?(SUBJECTS[view.slice(8)]||'Subject suggestions'):view==='document-text'?'Document text results':view==='unassigned-faces'?'Unassigned face regions':view.startsWith('visual:')?(VISUAL_LABELS[view.slice(7)]||'Visual suggestions'):view==='advanced'?advancedTitle:labels[view]||(view.startsWith('person:')?view.slice(7):null)||(view.startsWith('people:')?peopleMap.get(view.slice(7))?.name:null)||(view.startsWith('date:')?view.slice(5):null)||(view.startsWith('event:')?eventMap.get(view.slice(6))?.name:null)||smartMap.get(view.slice(6))?.name||albums.get(view.slice(6))?.name||'Media';const libraryView=new IndexedLibraryView(matchesCurrent,searchText,{schedule:task=>{if(typeof requestIdleCallback==='function')requestIdleCallback(task,{timeout:100});else setTimeout(task,0)}}),previewQueue=new PreviewQueue(4),thumbnailCache=new ThumbnailCache(loadBudgetPreview);let diskBudget=0,diskRevision=null,regeneration=Promise.resolve();
-const driveBackup=wireDriveBackup(db);
+const driveBackup=MANAGED_BACKUP_PREVIEW?null:wireDriveBackup(db);
+let managedBackup=null;
+if(MANAGED_BACKUP_PREVIEW){
+ const disclosure=document.createElement('p');disclosure.id='managedBackupDisclosure';disclosure.textContent=MANAGED_DISCLOSURE;
+ const status=document.createElement('p');status.setAttribute('role','status');
+ $('import').before(disclosure);$('import').after(status);
+ for(const key of ['import','emptyImport','navImports']){$(key).setAttribute('aria-describedby',disclosure.id);$(key).title=MANAGED_DISCLOSURE;}
+ managedBackup=startManagedBackup(db,msg=>{status.textContent=msg;});
+}
 async function loadBudgetPreview(id){const blob=await get(db,'thumbs',id);if(!diskBudget)return blob;if(validThumbnail(blob)){await touchThumbnail(db,id).catch(()=>{});return blob}const token=catalogToken;const task=regeneration.then(async()=>{if(document.hidden||token!==catalogToken)return null;const photo=await get(db,'photos',id);if(!photo||photo.trashed||photo.kind==='video'||!Number.isFinite(photo.width)||!Number.isFinite(photo.height)||photo.width<=0||photo.height<=0||photo.width*photo.height>32000000||photo.size>25*1024*1024)return null;const original=await get(db,'originals',id);if(await verifyOriginal(id,photo,original)!=='verified'||document.hidden||token!==catalogToken)return null;const preview=await thumbnail(original);return document.hidden||token!==catalogToken?null:preview});regeneration=task.catch(()=>{});return task}
 previewQueue.setPaused(document.hidden);const say=s=>$('status').textContent=s;const size=n=>n<1024?n+' B':n<1048576?(n/1024).toFixed(1)+' KB':n<1073741824?(n/1048576).toFixed(1)+' MB':(n/1073741824).toFixed(2)+' GB';const labels={all:'All media',images:'Photos',videos:'Videos',shorts:'Shorts (≤3 min)','long-videos':'Long videos','unknown-duration':'Unknown duration',favorites:'Favorites',unfiled:'Unfiled',trash:'Trash'};const worker=typeof Worker!=='undefined'?new Worker('./hash-worker.js',{type:'module'}):null;
 function hash(f){if(!worker)return sha256(f);return new Promise((resolve,reject)=>{worker.onmessage=e=>e.data.error?reject(Error(e.data.error)):resolve(e.data.id);worker.onerror=e=>reject(Error(e.message));worker.postMessage(f)})}
@@ -83,14 +92,15 @@ function updateImportStatus(){
  $('importSessionStatus').textContent=r?r.label+' · '+r.state+' · '+r.added+' new, '+r.duplicates+' duplicates, '+r.failed+' failed (attempt '+r.attempt+')':'No recent import';
  $('resumeImport').hidden=!resumable(r);$('resumeImport').disabled=busy;$('cancelImport').disabled=!busy;
 }
-async function importFiles(iterable,label,{automatic=false,imagesOnly=false}={}){
+async function importFiles(iterable,label,{automatic=false,imagesOnly=false,managed=false}={}){
  if(busy){say('An operation is already running.');return}
  busy=true;cancel=false;let resume=resumeRequested;resumeRequested=false;
  let batch=[],bytes=0,failures=0,audioCount=0,token=crypto.randomUUID(),started=false,stopped=false;const includeLocation=$('importLocation').checked;
  async function flush(){
   if(!batch.length&&!failures)return;
-  importSession=await commitImportBatch(db,token,batch,failures);
-  await driveBackup.recordBatch(batch).catch(e=>console.warn('Drive backup queue unavailable; local originals retained',e));
+  importSession=await commitImportBatch(db,token,batch,failures,{managedBackup:managed&&!!managedBackup});
+  if(managed&&managedBackup)managedBackup.kick();
+  if(!managedBackup)await driveBackup.recordBatch(batch).catch(e=>console.warn('Drive backup queue unavailable; local originals retained',e));
   batch=[];bytes=0;failures=0;updateImportStatus();
   say([importSession.scanned+' scanned',importSession.added+' new',importSession.duplicates+' linked',importSession.failed+' failed'].join(' · '));
   await new Promise(r=>setTimeout(r,0));
@@ -105,7 +115,7 @@ async function importFiles(iterable,label,{automatic=false,imagesOnly=false}={})
    if(cancel)break;
    if(item.error){failures++;console.warn('Source entry inaccessible',item.path,item.error);if(failures>=BATCH_FILES)await flush();continue}
    const f=item.file||item;
-   if(!imagesOnly&&isAudio(f)){try{await driveBackup.recordAudio(f,item.path||f.webkitRelativePath||f.name,await hash(f));audioCount++;}catch(e){failures++;console.warn('Audio backup queue failed',e);if(failures>=BATCH_FILES)await flush()}continue}
+   if(driveBackup&&!imagesOnly&&isAudio(f)){try{await driveBackup.recordAudio(f,item.path||f.webkitRelativePath||f.name,await hash(f));audioCount++;}catch(e){failures++;console.warn('Audio backup queue failed',e);if(failures>=BATCH_FILES)await flush()}continue}
    if(imagesOnly?(!isPhoto(f)||isVideo(f)):(!isPhoto(f)&&!isVideo(f)))continue;
    if(mustFlush(batch,bytes,f.size))await flush();
    if(cancel)break;
@@ -129,10 +139,10 @@ async function importFiles(iterable,label,{automatic=false,imagesOnly=false}={})
   if(started&&!stopped){
    let note='';
    try{
-    await driveBackup.syncNow();
-    const b=await driveBackup.status();
-    if(b.authorized&&b.enabled)note=' Google Drive backup: '+b.verified+' of '+b.total+' files verified in Drive'+(b.pending+b.failed?'; the rest are copying automatically — see Google Drive Backup for live progress.':'.');
-    else if(b.authorized)note=' Google Drive backup is connected but not enabled for this library, so nothing was copied to Drive. Enable it once in Settings \u2192 Google Drive backup & receipts and every future import will copy to Drive automatically.';
+    await driveBackup?.syncNow();
+    const b=await driveBackup?.status();
+    if(b?.authorized&&b.enabled)note=' Google Drive backup: '+b.verified+' of '+b.total+' files verified in Drive'+(b.pending+b.failed?'; the rest are copying automatically — see Google Drive Backup for live progress.':'.');
+    else if(b?.authorized)note=' Google Drive backup is connected but not enabled for this library, so nothing was copied to Drive. Enable it once in Settings \u2192 Google Drive backup & receipts and every future import will copy to Drive automatically.';
     else note=' Google Drive backup is not set up, so nothing was copied to Drive. Set it up once in Settings \u2192 Google Drive backup & receipts and every future import will copy to Drive automatically.';
    }catch{note=' Google Drive backup status could not be checked; see Google Drive Backup for details.'}
    say((cancel?'Paused':importSession.failed?'Finished with issues':'Finished')+': '+importSession.added+' new, '+importSession.duplicates+' duplicates, '+importSession.failed+' failed. '+(audioCount?audioCount+' audio files queued for backup. ':'')+'Source files untouched.'+note);
@@ -157,11 +167,11 @@ async function* nativeItems(s){
   if(!cancel&&s.skipped)yield {error:s.skipped+' entries skipped or unreadable',path:'Native folder scan'};
  }finally{stopNative(s)}
 }
-function requestNativeFolder(resume=false,automatic=false){
+function requestNativeFolder(resume=false,automatic=false,managed=false){
  if(window.__minternetMnemosyne!==true||busy||nativeFolder)return;
  if(automatic&&window.__minternetMnemosyneWholeDrive!==true){folderNotice('Update Minternet to enable automatic whole-drive photo import. No folder selection is needed in the updated browser.');return;}
  const token=crypto.randomUUID().replaceAll('-','');
- const s={token,queue:[],file:null,started:false,done:false,skipped:0,resume,automatic,wake:null,last:Date.now()};
+ const s={token,queue:[],file:null,started:false,done:false,skipped:0,resume,automatic,managed,wake:null,last:Date.now()};
  nativeFolder=s;
  folderNotice(automatic?'Scanning accessible local drives for photos, videos and audio. Source files remain untouched.':'Choose a local folder in Minternet. Only supported photos and videos are imported; source files remain untouched.');
  const watchdog=setInterval(()=>{
@@ -186,7 +196,7 @@ function nativeReceive(token,m){
  if(m.type==='begin'){
   if(s.started||busy)return false;
   s.started=true;resumeRequested=s.resume;closeImportSettings();
-  void importFiles(nativeItems(s),s.automatic?NATIVE_DRIVES_LABEL:NATIVE_LABEL,{automatic:s.automatic}).finally(()=>{
+  void importFiles(nativeItems(s),s.automatic?NATIVE_DRIVES_LABEL:NATIVE_LABEL,{automatic:s.automatic,managed:s.managed}).finally(()=>{
    stopNative(s);clearInterval(s.watchdog);if(nativeFolder===s)nativeFolder=null;
    if(s.skipped)say('Native folder import completed; '+s.skipped+' entries skipped or unreadable. Previously committed media retained.');
   });
@@ -226,7 +236,7 @@ Object.defineProperty(window,'__mnemosyneNativeReceive',{value:nativeReceive});
 $('chooseNativeFolder').hidden=window.__minternetMnemosyne!==true;
 $('chooseNativeFolder').onclick=()=>requestNativeFolder();
 function folderNotice(message=''){$('folderNotice').textContent=message;$('folderNotice').hidden=!message;if(message)say(message)}
-async function pickFolder({automatic=false}={}){
+async function pickFolder({automatic=false,managed=false}={}){
  if(busy||folderPickerPending)return;
  folderNotice();
  if(typeof window.showDirectoryPicker!=='function'){
@@ -247,9 +257,9 @@ async function pickFolder({automatic=false}={}){
  if(resumeRequested&&chosen.name!==importSession?.label){folderNotice('Select the same connected folder to resume, or start a new import.');return}
  folderHandle=chosen;
  await put(db,'settings',folderHandle,'folder').catch(()=>{});
- closeImportSettings();await importFiles(walk(folderHandle),folderHandle.name,{automatic});
+ closeImportSettings();await importFiles(walk(folderHandle),folderHandle.name,{automatic,managed});
 }
-async function rescan(prompt=true,automatic=false){if(busy)return;if(!folderHandle){if(prompt)say('Choose a folder first.');return}try{let p=await folderHandle.queryPermission({mode:'read'});if(p!=='granted'&&prompt)p=await folderHandle.requestPermission({mode:'read'});if(p!=='granted'){if(prompt)say('Folder permission required.');return}await importFiles(walk(folderHandle),folderHandle.name,{automatic})}catch(e){say('Folder disconnected or unavailable. Reconnect and rescan.')}}
+async function rescan(prompt=true,automatic=false,managed=false){if(busy)return;if(!folderHandle){if(prompt)say('Choose a folder first.');return}try{let p=await folderHandle.queryPermission({mode:'read'});if(p!=='granted'&&prompt)p=await folderHandle.requestPermission({mode:'read'});if(p!=='granted'){if(prompt)say('Folder permission required.');return}await importFiles(walk(folderHandle),folderHandle.name,{automatic,managed})}catch(e){say('Folder disconnected or unavailable. Reconnect and rescan.')}}
 function resetPreview(){const player=$('videoPreview');player.onerror=null;$('preview').onerror=null;player.pause();player.removeAttribute('src');player.load();player.hidden=true;$('preview').removeAttribute('src');$('preview').hidden=true;if(previewUrl)URL.revokeObjectURL(previewUrl);previewUrl=null}
 async function openPhoto(id){const p=await get(db,'photos',id);if(!p)return;current=p;const blob=await get(db,'originals',id);resetPreview();previewUrl=blob?URL.createObjectURL(blob):null;const isMovie=p.kind==='video'||(!p.kind&&isVideo(p)),player=isMovie?$('videoPreview'):$('preview');player.hidden=!blob;$('previewFallback').hidden=!!blob;player.onerror=()=>{player.hidden=true;$('previewFallback').hidden=false};if(previewUrl)player.src=previewUrl;$('photoTitle').textContent=p.name;$('photoInfo').textContent=[size(p.size),...(isMovie?[durationLabel(p.durationMs)]:[]),...(p.width&&p.height?[p.width+' × '+p.height]:[]),...[p.cameraMake,p.cameraModel].filter(Boolean),...(p.location?['GPS '+p.location.latitude.toFixed(5)+', '+p.location.longitude.toFixed(5)]:[]),(p.dateSource==='EXIF capture (timezone unknown)'?new Date(p.date).toISOString().slice(0,19).replace('T',' '):new Date(p.date).toLocaleString())+' ('+p.dateSource+')',p.sources.length+' source reference(s)','SHA-256 '+p.id.slice(0,12)+'…'].join(' · ');$('tags').value=p.tags.join(', ');$('primary').replaceChildren(option('','Unfiled'),...[...albums.values()].map(a=>option(a.id,albumPath(albums,a.id))));$('primary').value=p.primary||'';$('membership').replaceChildren();for(const a of albums.values()){const l=document.createElement('label'),c=document.createElement('input');c.type='checkbox';c.value=a.id;c.checked=p.albums.includes(a.id);c.onchange=()=>{if(!c.checked&&$('primary').value===a.id)$('primary').value=''};l.append(c,document.createTextNode(a.name));$('membership').append(l)}$('findSimilar').hidden=isMovie||p.trashed;$('findRelated').hidden=p.trashed;$('findFaces').hidden=!eligibleContent(p);$('findText').hidden=!textEligible(p);$('favoritePhoto').textContent=p.favorite?'Unfavorite':'Favorite';$('trashPhoto').textContent=p.trashed?'Restore':'Move to trash';$('purgePhoto').hidden=!p.trashed;if(!$('detail').open){setPhotoPane('preview');$('detail').showModal()}paginateList($('membership'),true)}
 $('savePhoto').onclick=async()=>{if(!current)return;const members=[...$('membership').querySelectorAll('input:checked')].map(c=>c.value),wanted=$('primary').value;if(wanted&&!members.includes(wanted))members.push(wanted);await edit(db,current.id,{tags:[...new Set($('tags').value.split(',').map(x=>x.trim()).filter(Boolean))],albums:members,primary:choosePrimary(members,wanted)});closeDetail();await reload()};$('favoritePhoto').onclick=async()=>{await edit(db,current.id,{favorite:!current.favorite});await openPhoto(current.id);await reload()};$('trashPhoto').onclick=async()=>{await edit(db,current.id,{trashed:!current.trashed});closeDetail();await reload()};$('purgePhoto').onclick=async()=>{if(confirm('Permanently delete this Mnemosyne copy? Source files will not be changed.')){await purge(db,current.id);closeDetail();await reload()}};$('downloadPhoto').onclick=async()=>{const blob=await get(db,'originals',current.id);if(!blob)return;const u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=current.name;a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)};function closeDetail(){resetPreview();current=null;$('detail').close()}
@@ -335,13 +345,13 @@ async function importDevicePhotos(){
  if(busy||folderPickerPending||nativeFolder)return;
  resumeRequested=false;folderNotice();
  try{
-  if(window.__minternetMnemosyne===true){requestNativeFolder(false,true);return;}
-  if(folderHandle){let granted=await folderHandle.queryPermission({mode:'read'});if(granted!=='granted')granted=await folderHandle.requestPermission({mode:'read'});if(granted==='granted'){await rescan(false,true);return;}await pickFolder({automatic:true});return;}
-  if(typeof window.showDirectoryPicker==='function'){await pickFolder({automatic:true});return;}
+  if(window.__minternetMnemosyne===true){if(managedBackup)requestNativeFolder(false,true,true);else requestNativeFolder(false,true);return;}
+  if(folderHandle){let granted=await folderHandle.queryPermission({mode:'read'});if(granted!=='granted')granted=await folderHandle.requestPermission({mode:'read'});if(granted==='granted'){if(managedBackup)await rescan(false,true,true);else await rescan(false,true);return;}await pickFolder({automatic:true,managed:true});return;}
+  if(typeof window.showDirectoryPicker==='function'){await pickFolder({automatic:true,managed:true});return;}
   directFolderPending=true;$('folder').click();
  }catch(e){say('Import could not start: '+String(e.message||e));}
 }
-for(const id of ['import','emptyImport'])$(id).onclick=()=>void importDevicePhotos();for(const b of document.querySelectorAll('[data-close]'))b.onclick=()=>{const dialog=b.closest('dialog');if(dialog.id==='detail')closeDetail();else dialog.close()};$('resumeImport').onclick=()=>{if(busy||!resumable(importSession))return;resumeRequested=true;const label=importSession.label;if(label===NATIVE_LABEL||label===NATIVE_DRIVES_LABEL){if(window.__minternetMnemosyne===true){requestNativeFolder(true,label===NATIVE_DRIVES_LABEL)}else{resumeRequested=false;folderNotice('Open this library in the updated Windows Minternet browser to resume native import.')}}else if(label==='Selected media'||label==='Dropped files'){$('files').click()}else if(label==='Selected folder'){$('folder').click()}else if(folderHandle?.name===label){closeImportSettings();rescan()}else pickFolder()};$('chooseFiles').onclick=()=>{resumeRequested=false;$('files').click()};$('chooseFolder').onclick=()=>{resumeRequested=false;pickFolder()};$('chooseFolderCopy').onclick=()=>{directFolderPending=false;if(busy||folderPickerPending)return;resumeRequested=false;folderNotice('Select an accessible folder to import its files once. This does not replace your connected folder.');$('folder').click()};$('cancelImport').onclick=()=>{cancel=true;if(nativeFolder){stopNative(nativeFolder);if(!nativeFolder.started){clearInterval(nativeFolder.watchdog);nativeFolder=null}}closeImportSettings()};$('files').onchange=()=>{const f=[...$('files').files];$('files').value='';if(!f.length)return;closeImportSettings();importFiles(f,resumeRequested&&importSession?.label==='Dropped files'?'Dropped files':'Selected media')};$('folder').onchange=()=>{const automatic=directFolderPending;directFolderPending=false;const f=[...$('folder').files];$('folder').value='';if(!f.length)return;closeImportSettings();importFiles(f,'Selected folder',{automatic})};$('rescan').onclick=()=>rescan();$('search').oninput=()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>{selected.clear();pageIndex=0;render()},250)};$('sort').onchange=()=>{clearTimeout(searchTimer);pageIndex=0;render()};$('more').onclick=()=>{clearTimeout(searchTimer);pageIndex++;render()};$('previous').onclick=()=>{clearTimeout(searchTimer);pageIndex--;render()};document.addEventListener('dragover',e=>{e.preventDefault();document.body.classList.add('dragging')});document.addEventListener('dragleave',e=>{if(!e.relatedTarget)document.body.classList.remove('dragging')});document.addEventListener('drop',e=>{e.preventDefault();document.body.classList.remove('dragging');importFiles([...e.dataTransfer.files],'Dropped files')});
+for(const id of ['import','emptyImport'])$(id).onclick=()=>void importDevicePhotos();for(const b of document.querySelectorAll('[data-close]'))b.onclick=()=>{const dialog=b.closest('dialog');if(dialog.id==='detail')closeDetail();else dialog.close()};$('resumeImport').onclick=()=>{if(busy||!resumable(importSession))return;resumeRequested=true;const label=importSession.label;if(label===NATIVE_LABEL||label===NATIVE_DRIVES_LABEL){if(window.__minternetMnemosyne===true){requestNativeFolder(true,label===NATIVE_DRIVES_LABEL)}else{resumeRequested=false;folderNotice('Open this library in the updated Windows Minternet browser to resume native import.')}}else if(label==='Selected media'||label==='Dropped files'){$('files').click()}else if(label==='Selected folder'){$('folder').click()}else if(folderHandle?.name===label){closeImportSettings();rescan()}else pickFolder()};$('chooseFiles').onclick=()=>{resumeRequested=false;$('files').click()};$('chooseFolder').onclick=()=>{resumeRequested=false;pickFolder()};$('chooseFolderCopy').onclick=()=>{directFolderPending=false;if(busy||folderPickerPending)return;resumeRequested=false;folderNotice('Select an accessible folder to import its files once. This does not replace your connected folder.');$('folder').click()};$('cancelImport').onclick=()=>{cancel=true;if(nativeFolder){stopNative(nativeFolder);if(!nativeFolder.started){clearInterval(nativeFolder.watchdog);nativeFolder=null}}closeImportSettings()};$('files').onchange=()=>{const f=[...$('files').files];$('files').value='';if(!f.length)return;closeImportSettings();importFiles(f,resumeRequested&&importSession?.label==='Dropped files'?'Dropped files':'Selected media')};$('folder').onchange=()=>{const automatic=directFolderPending;directFolderPending=false;const f=[...$('folder').files];$('folder').value='';if(!f.length)return;closeImportSettings();importFiles(f,'Selected folder',{automatic,managed:automatic})};$('rescan').onclick=()=>rescan();$('search').oninput=()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>{selected.clear();pageIndex=0;render()},250)};$('sort').onchange=()=>{clearTimeout(searchTimer);pageIndex=0;render()};$('more').onclick=()=>{clearTimeout(searchTimer);pageIndex++;render()};$('previous').onclick=()=>{clearTimeout(searchTimer);pageIndex--;render()};document.addEventListener('dragover',e=>{e.preventDefault();document.body.classList.add('dragging')});document.addEventListener('dragleave',e=>{if(!e.relatedTarget)document.body.classList.remove('dragging')});document.addEventListener('drop',e=>{e.preventDefault();document.body.classList.remove('dragging');importFiles([...e.dataTransfer.files],'Dropped files')});
 
 function node(tag,cls,text){const el=document.createElement(tag);if(cls)el.className=cls;if(text!==undefined)el.textContent=text;return el}
 function navButton(text,action,cls=''){const b=node('button',cls,text);b.onclick=action;return b}
