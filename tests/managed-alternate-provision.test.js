@@ -1,22 +1,49 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {operatorOnly} from '../operator-staging/mnemosyne-alternate-provision/handler.ts';
 import {provisionAlternateFolder} from '../tools/managed-alternate-provision.ts';
 const admin='0758d32b-5906-4c48-9095-64aa12250000', owner='approved-owner', email='approved@example.test';
-const pin='existing-original-folder', candidate='reserved-fixture-folder';
+const pin='existing-original-folder', candidate='reserved-fixture-folder', canary='reserved-synthetic-probe';
+const nonce='d'.repeat(64), projectJwt='headerproject.payloadproject.signatureproject';
+const sha=s=>createHash('sha256').update(s).digest('hex');
+const sample='Mnemosyne managed backup synthetic verification v1\n';
 const input={authorization:'Bearer header.payload.signature',confirmation:'provision-distinct-private-folder'};
 const fixture=(opts={})=>{
  const env=new Map(Object.entries({MNEMOSYNE_ALT_PROVISION_ENABLE:'approved-distinct-private-folder-v1',SUPABASE_URL:'https://fixture.supabase.co',SUPABASE_ANON_KEY:'fixture-anon',SUPABASE_SERVICE_ROLE_KEY:'fixture-service',MNEMOSYNE_ALT_ADMIN_UUID:admin,MNEMOSYNE_ALT_EXPECTED_OWNER:owner,MNEMOSYNE_ALT_EXPECTED_EMAIL:email,MNEMOSYNE_ALT_RESERVED_ID:candidate}));
- const calls=[],creates=[];let exists=opts.exists||false;
+ const calls=[],creates=[],uploads=[];let exists=opts.exists||false, claimed=false;
+ if(opts.wrapper){env.set('SUPABASE_ANON_KEY',projectJwt);env.set('MNEMOSYNE_ALT_CANARY_ENABLE','approved-one-synthetic-object-v1');}
  const deps={env:k=>env.get(k),fetcher:async(raw,init)=>{
   const u=new URL(raw);calls.push(u.pathname);
   assert.equal(init.redirect,'error');
   if(u.hostname==='fixture.supabase.co'){
+   if(u.pathname.endsWith('/mnemosyne_alt_claim_once')){
+    const p=JSON.parse(init.body);assert.deepEqual(p,{p_hash:sha(nonce)});
+    assert.equal(init.headers.Authorization,'Bearer fixture-service');
+    if(claimed||opts.expired)return Response.json(false);
+    claimed=true;return Response.json(true);
+   }
+   if(u.pathname.endsWith('/mnemosyne_alt_staging_read')){
+    assert.equal(init.headers.Authorization,'Bearer fixture-service');
+    return Response.json({candidate,canary,owner,email});
+   }
    if(u.pathname==='/auth/v1/user')return opts.invalid?new Response(null,{status:401}):Response.json({id:opts.other?'wrong-account':admin});
    if(u.pathname==='/rest/v1/rpc/mnemosyne_oauth_config_read')return Response.json({client_id:'fixture',client_secret:'fixture',refresh_token:'fixture',owner_id:owner,owner_email:email});
    if(u.pathname==='/rest/v1/rpc/mnemosyne_owner_drive_root_read')return Response.json(opts.pin||pin);
   }
   if(u.hostname==='oauth2.googleapis.com')return Response.json({access_token:'fixture',scope:opts.broad?'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive':'https://www.googleapis.com/auth/drive.file'});
   if(u.hostname==='www.googleapis.com'){
+   if(u.pathname.endsWith('/'+canary))return uploads.length?Response.json({
+    id:canary,mimeType:'text/plain',trashed:false,shared:false,ownedByMe:true,parents:[opts.badParent?pin:candidate],
+    size:String(Buffer.byteLength(sample)),sha256Checksum:opts.badHash?'a'.repeat(64):sha(sample),
+    appProperties:{mnemosyneProvisioning:'mnemosyne-approved-alternate-v1',mnemosyneSynthetic:'true'}
+   }):new Response(null,{status:404});
+   if(u.pathname==='/upload/drive/v3/files'){
+    const payload=await init.body.text();
+    assert.ok(payload.includes('"id":"'+canary+'"')&&payload.includes('"parents":["'+candidate+'"]')&&payload.includes(sample));
+    uploads.push(payload);
+    return new Response(null,{status:200});
+   }
    if(u.pathname.endsWith('/about'))return Response.json({user:{permissionId:opts.wrongOwner?'different-owner':owner,emailAddress:email}});
    if(u.pathname.endsWith('/'+candidate))return exists?Response.json({id:candidate, name:'Mnemosyne Managed Backups (new private destination)', mimeType:'application/vnd.google-apps.folder',trashed:false,shared:!!opts.shared,ownedByMe:true,owners:[{permissionId:owner,emailAddress:email}],capabilities:{canAddChildren:true},appProperties:{mnemosyneProvisioning:'mnemosyne-approved-alternate-v1'}}):new Response(null,{status:404});
    if(u.pathname==='/drive/v3/files'&&init.method==='POST'){
@@ -27,7 +54,7 @@ const fixture=(opts={})=>{
   }
   throw Error('unexpected provider route '+u.pathname);
  }};
- return {env,calls,creates,deps};
+ return {env,calls,creates,uploads,deps};
 };
 test('disabled, invalid JWT, wrong admin, wrong owner and wider scope fail without a Drive write',async()=>{
  const x=fixture();x.env.delete('MNEMOSYNE_ALT_PROVISION_ENABLE');
@@ -43,5 +70,32 @@ test('one privately owned alternate and no pin mutation, including retry after 4
   assert.deepEqual(await provisionAlternateFolder(input,f.deps),{status:200,result:'verified-private-folder'});
   assert.deepEqual(await provisionAlternateFolder(input,f.deps),{status:200,result:'verified-private-folder'});
   assert.equal(f.creates.length,1);assert.ok(!f.calls.some(s=>s.includes('set')||s.includes('permissions')));
+ }
+});
+
+const request=(body={nonce},token=projectJwt,origin=null)=>new Request('https://fixture.supabase.co/functions/v1/mnemosyne-alternate-provision',{
+ method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',...(origin?{Origin:origin}:{})},body:JSON.stringify(body)
+});
+test('operator wrapper verifies one fixed checksum, consumes a nonce and never returns IDs',async()=>{
+ const f=fixture({wrapper:true});
+ const seen=await Promise.all([operatorOnly(request(),f.deps),operatorOnly(request(),f.deps)]);
+ assert.deepEqual(seen.map(r=>r.status).sort(),[200,404]);
+ assert.deepEqual(await seen.find(r=>r.status===200).json(),{privateFolderVerified:true,canaryVerified:true,canarySha256:sha(sample)});
+ assert.equal(f.creates.length,1);assert.equal(f.uploads.length,1);
+ assert.equal((await operatorOnly(request(),f.deps)).status,404);
+});
+test('operator wrapper rejects foreign credentials, browser requests, oversized data and expired nonce',async()=>{
+ const f=fixture({wrapper:true});
+ assert.equal((await operatorOnly(request(undefined,'foreignproject.differentpayload.untrustedtoken'),f.deps)).status,404);
+ assert.equal((await operatorOnly(request(undefined,projectJwt,'https://example.test'),f.deps)).status,404);
+ assert.equal((await operatorOnly(request({nonce,extra:'x'.repeat(150)}),f.deps)).status,404);
+ assert.equal(f.calls.length,0);
+ const x=fixture({wrapper:true,expired:true});assert.equal((await operatorOnly(request(),x.deps)).status,404);
+ assert.deepEqual(x.calls,['/rest/v1/rpc/mnemosyne_alt_claim_once']);
+});
+test('wrong account, bad canary parent, or checksum never reports success',async()=>{
+ for(const o of [{wrongOwner:true},{badHash:true},{badParent:true}]){
+  const f=fixture({...o,wrapper:true});assert.equal((await operatorOnly(request(),f.deps)).status,404);
+  assert.equal(f.uploads.length,o.wrongOwner?0:1);
  }
 });
