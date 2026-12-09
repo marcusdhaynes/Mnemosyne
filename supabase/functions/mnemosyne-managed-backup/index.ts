@@ -19,7 +19,7 @@ async function drive(token:string,path:string,init:RequestInit={}){
 }
 let providerToken:{id:string; token:string; expiry:number}|null=null;
 async function provider(){
- const [config,root]=await Promise.all([rpc('mnemosyne_oauth_config_read'),rpc('mnemosyne_owner_drive_root_read')]);
+ const [config,root]=await Promise.all([rpc('mnemosyne_oauth_config_read'),rpc('mnemosyne_managed_vault_root_read_v1')]);
  if(!config?.client_id||!config.client_secret||!config.refresh_token||!config.owner_id||!config.owner_email||typeof root!=='string'||!id.test(root))throw Error('configure');
  const identity=await hash(enc.encode(config.client_id+'|'+config.owner_id+'|'+config.refresh_token));
  let token=providerToken?.id===identity&&providerToken.expiry>Date.now()?providerToken.token:null;
@@ -29,18 +29,23 @@ async function provider(){
  })});
  if(!refresh.ok)throw Error('provider');
  const g=await refresh.json();
- if(!g.access_token||(g.scope&&!g.scope.split(/\s+/).includes(SCOPE)))throw Error('scope');
+ const scopes=String(g.scope||'').split(/\s+/);
+ if(!g.access_token||!scopes.includes(SCOPE)||scopes.some((v:string)=>v.startsWith('https://www.googleapis.com/auth/drive')&&v!==SCOPE))throw Error('scope');
  token=String(g.access_token);
  providerToken={id:identity,token,expiry:Date.now()+Math.min(120,Math.max(0,Number(g.expires_in||0)-30))*1000};
  }
  const checks=await Promise.all([
   drive(token,'/about?fields=user(permissionId,emailAddress)'),
-  drive(token,'/files/'+encodeURIComponent(root)+'?fields=id,trashed,mimeType,capabilities(canAddChildren)')
+  drive(token,'/files/'+encodeURIComponent(root)+'?fields=id,trashed,mimeType,driveId,shared,ownedByMe,owners(permissionId,emailAddress),capabilities(canAddChildren),appProperties')
  ]);
  if(!checks.every(r=>r.ok))throw Error('grant');
  const [account,parent]=await Promise.all(checks.map(r=>r.json()));
  if(account.user?.permissionId!==config.owner_id||String(account.user.emailAddress).toLowerCase()!==String(config.owner_email).toLowerCase()
-    ||parent.id!==root||parent.trashed!==false||parent.mimeType!=='application/vnd.google-apps.folder'||parent.capabilities?.canAddChildren!==true)throw Error('grant');
+    ||parent.id!==root||parent.trashed!==false||parent.mimeType!=='application/vnd.google-apps.folder'||parent.capabilities?.canAddChildren!==true
+    ||parent.driveId||parent.shared!==false||parent.ownedByMe!==true||parent.owners?.length!==1
+    ||parent.owners[0].permissionId!==config.owner_id
+    ||String(parent.owners[0].emailAddress).toLowerCase()!==String(config.owner_email).toLowerCase()
+    ||parent.appProperties?.mnemosyneProvisioning!=='mnemosyne-approved-alternate-v1')throw Error('grant');
  return {token,root};
 }
 async function generated(token:string){

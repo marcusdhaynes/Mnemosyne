@@ -27,7 +27,7 @@ function req({route='upload', signed=true, proof='b'.repeat(64), payload=bytes, 
 }
 
 test('real Edge request handler checks ingress/gate and confirms opaque same-device receipt; removed folder denies all writes',async(t)=>{
- let uploads=0,calls=0,posted=false,children=true,admitted=true,refreshes=0;
+ let uploads=0,calls=0,posted=false,children=true,admitted=true,refreshes=0,configuredRoot=pin,rootShared=false;
  t.mock.method(globalThis,'fetch',async(raw,init={})=>{
   const u=new URL(raw);calls++;
   if(u.origin===host&&u.pathname.endsWith('/mn_managed_admit_v1')){
@@ -38,14 +38,15 @@ test('real Edge request handler checks ingress/gate and confirms opaque same-dev
    return Response.json(admitted?{owner,receipt,object_id:file,verified:posted}:null);
   }
   if(u.origin===host&&u.pathname.endsWith('/mnemosyne_oauth_config_read'))return Response.json({client_id:'fixture-only',client_secret:'fixture-only',refresh_token:'fixture-only',owner_email:'demo@example.test',owner_id:'example-owner'});
-  if(u.origin===host&&u.pathname.endsWith('/mnemosyne_owner_drive_root_read'))return Response.json(pin);
+  if(u.origin===host&&u.pathname.endsWith('/mnemosyne_managed_vault_root_read_v1'))return Response.json(configuredRoot);
+  if(u.origin===host&&u.pathname.endsWith('/mnemosyne_owner_drive_root_read'))assert.fail('Legacy backup pin must never be read');
   if(u.origin===host&&u.pathname.endsWith('/mn_managed_devices_v1'))return Response.json([{folder_id:folder}]);
   if(u.origin===host&&u.pathname.endsWith('/mn_managed_jobs_v1')&&init.method==='PATCH'){posted=true;return new Response(null,{status:204});}
   if(u.hostname==='oauth2.googleapis.com'){refreshes++;return Response.json({access_token:'fixture-only',expires_in:3600,scope:'https://www.googleapis.com/auth/drive.file'});}
   if(u.origin===drive&&u.pathname.endsWith('/generateIds'))assert.fail('Existing folder/object bindings must not allocate provider IDs again');
   if(u.origin===drive&&u.pathname.endsWith('/about'))return Response.json({user:{emailAddress:'demo@example.test',permissionId:'example-owner'}});
   if(u.origin===drive&&u.pathname.endsWith('/'+pin))return children?
-   Response.json({id:pin,trashed:false,mimeType:'application/vnd.google-apps.folder',capabilities:{canAddChildren:true}}):new Response(null,{status:403});
+   Response.json({id:pin,trashed:false,mimeType:'application/vnd.google-apps.folder',shared:rootShared,ownedByMe:true,owners:[{permissionId:'example-owner',emailAddress:'demo@example.test'}],appProperties:{mnemosyneProvisioning:'mnemosyne-approved-alternate-v1'},capabilities:{canAddChildren:true}}):new Response(null,{status:403});
   if(u.origin===drive&&u.pathname.endsWith('/'+folder))return Response.json({id:folder,trashed:false,mimeType:'application/vnd.google-apps.folder',parents:[pin],appProperties:{mnemosyneManagedInstallation:owner},capabilities:{canAddChildren:true}});
   if(u.origin===drive&&u.pathname.endsWith('/'+file))return Response.json({id:file,trashed:false,size:'3',sha256Checksum:asset,parents:[folder],appProperties:{mnemosyneManagedInstallation:owner,mnemosyneManagedAsset:asset}});
   if(u.origin===drive&&u.pathname.startsWith('/upload/drive/')){uploads++;return Response.json({id:file});}
@@ -56,6 +57,11 @@ test('real Edge request handler checks ingress/gate and confirms opaque same-dev
  assert.equal((await handle(req())).status,503);assert.equal(calls,0);
  env.set('MNEMOSYNE_MANAGED_ENABLED','true');
  assert.equal((await handle(req({route:'health',proof:'e'.repeat(64)}))).status,404);assert.equal(calls,0);
+ configuredRoot=null;
+ assert.equal((await handle(req())).status,503);assert.equal(uploads,0);assert.equal(refreshes,0);
+ configuredRoot=pin;rootShared=true;
+ assert.equal((await handle(req())).status,503);assert.equal(uploads,0);
+ rootShared=false;
  const first=await handle(req());assert.equal(first.status,200);
  const body=await first.json();
  assert.deepEqual(body,{receipt,verified:true,sha256:asset,bytes:3});assert.equal(uploads,1);
@@ -72,6 +78,7 @@ test('real Edge request handler checks ingress/gate and confirms opaque same-dev
 test('real resumable Edge handler resumes using sealed provider state, then verifies bytes and checksum',async(t)=>{
  const chunk=4*1024**2, whole=new Uint8Array(chunk+3);whole.set(bytes,chunk);
  const digest=createHash('sha256').update(whole).digest('hex');
+ const rootShared=false;
  let session=null, opened=0, seen=0, needsRestart=false, posted=false, charged=0;
  const uploadRoot=drive+'/upload/drive/v3/files';
  t.mock.method(globalThis,'fetch',async(raw,init={})=>{
@@ -81,7 +88,7 @@ test('real resumable Edge handler resumes using sealed provider state, then veri
    charged+=p.p_charge;return Response.json({owner,receipt,object_id:file,verified:posted,session});
   }
   if(u.origin===host&&u.pathname.endsWith('/mnemosyne_oauth_config_read'))return Response.json({client_id:'fixture-only',client_secret:'fixture-only',refresh_token:'fixture-only',owner_email:'demo@example.test',owner_id:'example-owner'});
-  if(u.origin===host&&u.pathname.endsWith('/mnemosyne_owner_drive_root_read'))return Response.json(pin);
+  if(u.origin===host&&u.pathname.endsWith('/mnemosyne_managed_vault_root_read_v1'))return Response.json(pin);
   if(u.origin===host&&u.pathname.endsWith('/mn_managed_devices_v1'))return Response.json([{folder_id:folder}]);
   if(u.origin===host&&u.pathname.endsWith('/mn_managed_jobs_v1')){
    if(init.method==='PATCH'){let patch=JSON.parse(init.body);session=patch.session_sealed;if(patch.verified)posted=true;return new Response(null,{status:204});}
@@ -90,7 +97,7 @@ test('real resumable Edge handler resumes using sealed provider state, then veri
   if(u.hostname==='oauth2.googleapis.com')return Response.json({access_token:'fixture-only',expires_in:3600,scope:'https://www.googleapis.com/auth/drive.file'});
   if(u.origin===drive&&u.pathname.endsWith('/generateIds'))assert.fail('Existing folder/object bindings must not allocate provider IDs again');
   if(u.origin===drive&&u.pathname.endsWith('/about'))return Response.json({user:{emailAddress:'demo@example.test',permissionId:'example-owner'}});
-  if(u.origin===drive&&u.pathname.endsWith('/'+pin))return Response.json({id:pin,trashed:false,mimeType:'application/vnd.google-apps.folder',capabilities:{canAddChildren:true}});
+  if(u.origin===drive&&u.pathname.endsWith('/'+pin))return Response.json({id:pin,trashed:false,mimeType:'application/vnd.google-apps.folder',shared:rootShared,ownedByMe:true,owners:[{permissionId:'example-owner',emailAddress:'demo@example.test'}],appProperties:{mnemosyneProvisioning:'mnemosyne-approved-alternate-v1'},capabilities:{canAddChildren:true}});
   if(u.origin===drive&&u.pathname.endsWith('/'+folder))return Response.json({id:folder,trashed:false,mimeType:'application/vnd.google-apps.folder',parents:[pin],appProperties:{mnemosyneManagedInstallation:owner},capabilities:{canAddChildren:true}});
   if(u.origin===drive&&u.pathname.endsWith('/'+file))return seen===whole.length?Response.json({id:file,trashed:false,size:String(seen),sha256Checksum:digest,parents:[folder],appProperties:{mnemosyneManagedInstallation:owner,mnemosyneManagedAsset:digest}}):new Response(null,{status:404});
   if(u.href.startsWith(uploadRoot)&&init.method==='POST'){

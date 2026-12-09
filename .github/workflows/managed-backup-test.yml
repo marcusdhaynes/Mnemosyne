@@ -25,7 +25,7 @@ jobs:
           node-version: '24'
       - run: node --check web/app.js && node --check web/db.js && node --test tests/managed-backup.test.js tests/managed-gateway.test.js tests/managed-edge-handler.test.js tests/drive-backup.test.js
       - run: pg_isready -h localhost
-      - run: psql -h localhost -U postgres -d postgres -f tests/managed-backup-admission.sql
+      - run: psql -h localhost -U postgres -d postgres -f tests/managed-backup-admission.sql -f tests/managed-vault-root.sql
         env:
           PGPASSWORD: fixture_only
   browser:
