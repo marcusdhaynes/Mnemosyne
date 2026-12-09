@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <meta name="robots" content="noindex,nofollow">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://accounts.google.com/gsi/client https://apis.google.com; style-src 'self' https://accounts.google.com/gsi/style; connect-src 'self' https://accounts.google.com/gsi/; frame-src https://accounts.google.com/gsi/ https://docs.google.com; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <link rel="stylesheet" href="./owner-setup.css">
+  <title>Mnemosyne · Grant the backup folder</title>
+  <script defer src="https://apis.google.com/js/api.js"></script>
+  <script defer src="https://accounts.google.com/gsi/client"></script>
+  <script type="module" src="./owner-drive-folder.js"></script>
+</head>
+<body>
+<main>
+  <h1>Connect the existing backup folder</h1>
+  <p>Storage administrators only. Sign in with the account that owns the backup folder and select <strong>Mnemosyne - Private Storage</strong> in Google’s folder picker.</p>
+  <p>This grants Mnemosyne access to the selected folder only. It does not upload files, change sharing, or choose a different storage destination.</p>
+  <section id="operatorKey" hidden>
+    <label for="pickerKey">Restricted Picker browser key (administrator setup only)</label>
+    <input id="pickerKey" type="password" autocomplete="off" spellcheck="false">
+    <p>This key is used in this tab only and is not saved. It is not your Google password or client secret.</p>
+  </section>
+  <button id="selectFolder" type="button" disabled>Choose the existing Drive folder</button>
+  <p id="folderStatus" role="status" aria-live="polite">Loading Google’s folder picker…</p>
+  <p><a href="./owner-setup.html">Return to storage setup</a></p>
+</main>
+</body>
+</html>
