@@ -1,3 +1,5 @@
+import 'managed_transport_config.dart';
+export 'managed_transport_config.dart' show managedPrefix, managedIntent;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -9,16 +11,15 @@ import 'catalog.dart';
 
 const managedNativePreview = false; // release gate; leave disabled
 const managedImportDisclosure = 'Import Photos keeps originals on this device and backs up selected imports to private Mnemosyne storage.';
-const managedPrefix='managed-backup-v1:asset:';
-const managedIntent='managed-backup-v1:intent:';
-const _chunk=4*1024*1024,_max=5*1024*1024*1024;
+ const _chunk=4*1024*1024,_max=5*1024*1024*1024;
 final _hex=RegExp(r'^[a-f0-9]{64}$'), _opaque=RegExp(r'^[a-f0-9-]{36}$');
 typedef ManagedCall = Future<Map<String,dynamic>> Function(String route,Map<String,String> headers,Stream<List<int>>? bytes,int length);
 
 Future<Map<String,dynamic>> managedHttp(String route,Map<String,String> headers,Stream<List<int>>? bytes,int length) async {
+  if(managedR2Preview&&(!managedR2Configured||route!='upload'))throw const HttpException('Isolated R2 backup endpoint unavailable');
   final client=HttpClient()..connectionTimeout=const Duration(seconds:15);
   try{
-    final req=await client.postUrl(Uri.https('backup.somniel.com','/mnemosyne-managed-backup/$route'));
+    final req=await client.postUrl(Uri.https(managedR2Preview?managedR2Host:'backup.somniel.com','/mnemosyne-managed-backup/$route'));
     req.followRedirects=false;
     headers.forEach((key,value)=>req.headers.set(key,value));
     req.contentLength=length;
@@ -37,7 +38,7 @@ Future<Map<String,dynamic>> managedHttp(String route,Map<String,String> headers,
 }
 bool managedReceipt(Map<String,dynamic> r,String id,int size)=>r['sha256']==id&&r['bytes']==size&&r['verified']==true&&r['receipt'] is String&&_opaque.hasMatch(r['receipt']);
 Future<String?> sendManagedFile(File file,String id,int size,String secret,{ManagedCall call=managedHttp,bool Function()? keepGoing}) async {
-  if(!_hex.hasMatch(id)||!_hex.hasMatch(secret)||size<=0||size>_max||!await file.exists()||await file.length()!=size)throw const FormatException('Invalid local original');
+  if(!_hex.hasMatch(id)||!_hex.hasMatch(secret)||size<=0||size>(managedR2Preview?_chunk:_max)||!await file.exists()||await file.length()!=size)throw const FormatException('Invalid local original');
   final headers={'Authorization':'Bearer $secret','X-Mnemosyne-Asset':id,'X-Mnemosyne-Size':'$size'};
   if(keepGoing?.call()==false)return null;
   if(size<=_chunk){
@@ -75,11 +76,11 @@ class ManagedNativeBackup {
   Future<String> _identity() async {
     final parent=await getApplicationSupportDirectory();
     await parent.create(recursive:true);
-    final file=File(p.join(parent.path,'managed-backup-v1.key'));
+    final file=File(p.join(parent.path,managedKeyFilename));
     if(!await file.exists()){
       final random=Random.secure();
       final secret=List.generate(32,(_)=>random.nextInt(256).toRadixString(16).padLeft(2,'0')).join();
-      final part=File(p.join(parent.path,'managed-backup-v1.key.new'));
+      final part=File(p.join(parent.path,'$managedKeyFilename.new'));
       await part.writeAsString(secret,flush:true);
       await part.rename(file.path);
     }
@@ -98,7 +99,7 @@ class ManagedNativeBackup {
         if(!_canRun)break;
         final job=jsonDecode(row['value'] as String) as Map<String,dynamic>;
         if(job['state']=='verified'){verified++;continue;}
-        if((job['size'] as int)>_max){large++;continue;}
+        if((job['size'] as int)>(managedR2Preview?_chunk:_max)){large++;continue;}
         waiting++;
         if(attempted||(job['nextAt'] as int)>DateTime.now().millisecondsSinceEpoch)continue;
         attempted=true;

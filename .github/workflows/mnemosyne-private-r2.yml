@@ -1,0 +1,18 @@
+name: Mnemosyne isolated R2 candidate
+on:
+  push:
+    branches: ['verify/mnemosyne-private-r2']
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24'
+      - run: node --check web/managed-backup.js && node --check web/db.js && node --test tests/mnemosyne-r2-worker.test.mjs tests/managed-backup.test.js
