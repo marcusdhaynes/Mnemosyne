@@ -118,7 +118,7 @@ Future<BackupResult> restoreLibraryBackup(Directory backup,Directory home,{requi
       // Do not inherit access to devices or old automatic-scan permissions.
       await t.delete('external_refs');
       await t.update('tracked_sources',{'state':'disabled'});
-      await t.delete('settings',where:"key LIKE 'volume-trust:%' OR key LIKE 'task-v1:%' OR key LIKE 'managed-backup-v1:%' OR key IN ('auto','autoVolumes','album-rule-auto-v1')");
+      await t.delete('settings',where:"key LIKE 'volume-trust:%' OR key LIKE 'task-v1:%' OR key LIKE 'managed-backup-v1:%' OR key LIKE 'managed-r2-v1:%' OR key IN ('auto','autoVolumes','album-rule-auto-v1')");
       await t.update('scan_jobs',{'state':'interrupted'},where:"state IN ('queued','running','paused')");
     });
     await _checkDb(db);

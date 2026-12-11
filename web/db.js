@@ -1,3 +1,4 @@
+import {managedAssetPrefix,managedCredentialKey,managedJobKind} from './managed-config.js';
 import {collectRecognition,recognitionExists,restoreRecognition} from './recognition-backup.js';
 import {isVideo} from './media.js';
 import {ADVANCED_KEY,validatePresets} from './advanced-search.js';
@@ -164,7 +165,7 @@ export async function startImport(db,expected,options){
 export async function ensureManagedBackupIdentity(db){
  const t=db.transaction('settings','readwrite'),p=done(t);
  try{
-  const store=t.objectStore('settings'),key='managed-backup-v1:credential';
+  const store=t.objectStore('settings'),key=managedCredentialKey;
   let token=await req(store.get(key));
   if(token===undefined){token=Array.from(crypto.getRandomValues(new Uint8Array(32)),n=>n.toString(16).padStart(2,'0')).join('');store.add(token,key);}
   if(typeof token!=='string'||!(/^[a-f0-9]{64}$/.test(token)))throw Error('Managed backup identity unavailable');
@@ -182,15 +183,15 @@ export async function commitImportBatch(db,token,batch,failed=0,{managedBackup=f
    const old=await req(store.get(id));
    if(old){const key=JSON.stringify(source);if(!old.sources.some(x=>JSON.stringify(x)===key)){old.sources.push(source);store.put(old);changed.push(id)}duplicates++;
     if(managedBackup===true){
-     const managedKey='managed-backup-v1:asset:'+id;
+     const managedKey=managedAssetPrefix+id;
      if(!await req(settings.get(managedKey))&&await req(t.objectStore('originals').getKey(id))!==undefined)
-      settings.put({kind:'mnemosyne-managed-v1',id,size:file.size,state:'waiting',nextAt:0,attempts:0},managedKey);
+      settings.put({kind:managedJobKind,id,size:file.size,state:'waiting',nextAt:0,attempts:0},managedKey);
     }
     continue
    }
    const photo={id,name:file.name,size:file.size,type:file.type,date,dateSource,imported:Date.now(),sources:[source],albums:[],primary:null,tags:[],favorite:false,trashed:false,kind:info?.kind==='video'?'video':'photo',durationMs:info?.durationMs??null,width:info?.width??null,height:info?.height??null,...optionalMetadata(info),...visualMetadata(info)};
    store.add(photo);t.objectStore('originals').add(file,id);if(thumb)t.objectStore('thumbs').add(thumb,id);changed.push(id);added++;
-   if(managedBackup===true)settings.put({kind:'mnemosyne-managed-v1',id,size:file.size,state:'waiting',nextAt:0,attempts:0},'managed-backup-v1:asset:'+id);
+   if(managedBackup===true)settings.put({kind:managedJobKind,id,size:file.size,state:'waiting',nextAt:0,attempts:0},managedAssetPrefix+id);
   }
   const record=advanceSession(session,token,{added,duplicates,failed},Date.now());
   settings.put(record,IMPORT_KEY);if(changed.length)await markCatalog(t,changed);await p;return record;

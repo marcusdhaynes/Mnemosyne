@@ -1,3 +1,4 @@
+import 'managed_transport_config.dart';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
@@ -401,7 +402,7 @@ class Catalog {
     }
     await db.transaction((t)async{
       await _attach(t,row);
-      final intent='managed-backup-v1:intent:'+job;
+      final intent=managedIntent+job;
       final included=await t.delete('settings',where:'key=?',whereArgs:[intent]);
       if(included==1)await _managedJob(t,row);
       await t.delete('pending_imports',where:'job=?',whereArgs:[job]);
@@ -424,7 +425,7 @@ class Catalog {
   }
   Future<void> _managedJob(DatabaseExecutor t, Map<String,Object?> row) async {
     final id=row['id'] as String;
-    await t.insert('settings',{'key':'managed-backup-v1:asset:'+id,'value':jsonEncode({'id':id,'size':row['bytes'],'state':'waiting','attempts':0,'nextAt':0})},conflictAlgorithm:ConflictAlgorithm.ignore);
+    await t.insert('settings',{'key':managedPrefix+id,'value':jsonEncode({'id':id,'size':row['bytes'],'state':'waiting','attempts':0,'nextAt':0})},conflictAlgorithm:ConflictAlgorithm.ignore);
   }
   Future<bool> ingest(File f,{required String name,required String source,required int modified,required int date,bool managedBackup=false}) async {
     if(_ingesting)throw StateError('Importer must be serialized');_ingesting=true;
@@ -460,7 +461,7 @@ class Catalog {
       row['job']=job;
       await db.transaction((t)async{
         await t.insert('pending_imports',row);
-        if(managedBackup)await t.insert('settings',{'key':'managed-backup-v1:intent:'+job,'value':'1'});
+        if(managedBackup)await t.insert('settings',{'key':managedIntent+job,'value':'1'});
       });journaled=true;
       await _finishPending(row);
       return old.isEmpty;

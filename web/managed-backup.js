@@ -1,15 +1,17 @@
+import {MANAGED_R2_PREVIEW,MANAGED_R2_HOST,managedR2Configured,managedR2Max,managedAssetPrefix,managedJobKind} from './managed-config.js';
 import {all,get,put,ensureManagedBackupIdentity} from './db.js';
 export const MANAGED_BACKUP_PREVIEW = false;
 export const MANAGED_DISCLOSURE = 'Import Photos keeps the originals on this device and automatically backs up newly imported media to Mnemosyne’s private storage.';
-const endpoint='https://backup.somniel.com/mnemosyne-managed-backup/upload';
-const kind='mnemosyne-managed-v1', prefix='managed-backup-v1:asset:';
+const endpoint=MANAGED_R2_PREVIEW?(managedR2Configured?'https://'+MANAGED_R2_HOST+'/mnemosyne-managed-backup/upload':null):'https://backup.somniel.com/mnemosyne-managed-backup/upload';
+const kind=managedJobKind, prefix=managedAssetPrefix;
 const chunkSize=4*1024**2, maxFile=5*1024**3;
 export function nextAttempt(attempt,now){return now+Math.min(3600_000,20_000*2**Math.min(attempt,8));}
 export function validatesReceipt(r,job){return r?.verified===true&&/^[a-f0-9-]{36}$/.test(r.receipt||'')&&r.sha256===job.id&&r.bytes===job.size;}
 export async function shipManaged({blob,job,key,fetcher=fetch,now=Date.now,signal}){
  if(!blob||blob.size!==job.size)return {...job,state:'blocked-local'};
- if(job.size>maxFile)return {...job,state:'waiting-large-file'};
+ if(job.size>(MANAGED_R2_PREVIEW?managedR2Max:maxFile))return {...job,state:'waiting-large-file'};
  try{
+  if(!endpoint)throw Error('isolated R2 endpoint not configured');
   if(job.size>chunkSize){
    const req=async(route,extra={})=>{
     const reply=await fetcher(endpoint.replace(/\/upload$/,route),{method:'POST',headers:{
