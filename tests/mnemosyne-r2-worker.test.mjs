@@ -9,7 +9,7 @@ const payload=Uint8Array.of(10,33,61), asset=sha(payload), owner='a'.repeat(64),
 const on='reviewed-free-standard-v1';
 function setup(){
  const db=new DatabaseSync(':memory:'), seen=new Map();
- const sql={exec(q,...args){if(!args.length){db.exec(q);return {toArray:()=>[]};}const p=db.prepare(q);return /^SELECT/.test(q)?{toArray:()=>p.all(...args)}:(p.run(...args),{});}};
+ const sql={exec(q,...args){if(/^SELECT/i.test(q))return {toArray:()=>db.prepare(q).all(...args)};if(!args.length){db.exec(q);return {toArray:()=>[]};}return db.prepare(q).run(...args);}};
  const ctx={storage:{sql,transactionSync(fn){db.exec('BEGIN');try{const r=fn();db.exec('COMMIT');return r;}catch(e){db.exec('ROLLBACK');throw e;}}}};
  let puts=0,lookups=0,corrupt=false;
  const bucket={
