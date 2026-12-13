@@ -20,6 +20,7 @@
   var user = null, providers = {}, busy = false;
   var root = null, dialog = null, button = null;
   var listeners = new Set();
+  var initialized = false;
   var readyResolve;
   var ready = new Promise(function (r) { readyResolve = r; });
 
@@ -205,6 +206,7 @@
     return dialog;
   }
   function openDialog() {
+    init();
     ensureDialog();
     if (root.parentNode !== dialog) dialog.append(root);
     if (!dialog.open) dialog.showModal();
@@ -239,6 +241,7 @@
     }
   }
   async function init() {
+    if (initialized) return true;
     var ok = await loadModules();
     if (!ok) { renderFallback(); readyResolve(false); return false; }
     ensureRoot();
@@ -269,6 +272,7 @@
       await render();
       status('Your sign-in could not be completed. Please try again.');
     }
+    initialized = true;
     readyResolve(true);
     return true;
   }
@@ -295,7 +299,7 @@
   } else {
     buildUi();
   }
-  init();
+  if (callbackCode || callbackError) init();
 })();
 </script>
 </body></html>
