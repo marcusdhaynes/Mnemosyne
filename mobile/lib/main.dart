@@ -1517,7 +1517,7 @@ class _LibraryState extends State<Library> with WidgetsBindingObserver{
  @override Widget build(BuildContext context){
  if(!ready)return Scaffold(body:Center(child:Text(status)));
  final tools=<({String label,IconData icon,VoidCallback? action})>[
-   (label:'Build information',icon:Icons.info_outline,action:()=>showAboutDialog(context:context,applicationName:'Mnemosyne',applicationVersion:'0.4.10 · $buildChannel',children:[Text('Commit: $buildCommit'),Text('Catalog schema: ${Catalog.schema}')])),
+   (label:'Build information',icon:Icons.info_outline,action:()=>showAboutDialog(context:context,applicationName:'Mnemosyne',applicationVersion:'0.4.11 · $buildChannel',children:[Text('Commit: $buildCommit'),Text('Catalog schema: ${Catalog.schema}')])),
    (label:'Media sources',icon:Icons.cloud_outlined,action:busy?null:showTrackedSources),
    (label:'Maintenance queue',icon:Icons.task_alt,action:busy?null:showTaskQueue),
    (label:'Preview storage',icon:Icons.storage_outlined,action:busy?null:showPreviewStorage),
