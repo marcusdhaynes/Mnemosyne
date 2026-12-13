@@ -175,8 +175,8 @@ void main() {
       delete: (_) async {},
       http: (_, __, {form, headers}) async => (status: 500, body: '{}'),
     );
-    expect(
-        () => service.completeSignIn(
+    await expectLater(
+        service.completeSignIn(
             Uri.parse('$somnielRedirectUri?code=x&state=y')),
         throwsFormatException);
   });
