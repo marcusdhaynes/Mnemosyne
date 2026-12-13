@@ -1518,7 +1518,6 @@ class _LibraryState extends State<Library> with WidgetsBindingObserver{
  if(!ready)return Scaffold(body:Center(child:Text(status)));
  final tools=<({String label,IconData icon,VoidCallback? action})>[
    (label:'Build information',icon:Icons.info_outline,action:()=>showAboutDialog(context:context,applicationName:'Mnemosyne',applicationVersion:'0.4.10 · $buildChannel',children:[Text('Commit: $buildCommit'),Text('Catalog schema: ${Catalog.schema}')])),
-   (label:somnielProfile==null?'Somniel Login':'Somniel · '+somnielProfile!.label,icon:somnielProfile==null?Icons.login:Icons.account_circle_outlined,action:showSomnielLogin),
    (label:'Media sources',icon:Icons.cloud_outlined,action:busy?null:showTrackedSources),
    (label:'Maintenance queue',icon:Icons.task_alt,action:busy?null:showTaskQueue),
    (label:'Preview storage',icon:Icons.storage_outlined,action:busy?null:showPreviewStorage),
@@ -1530,7 +1529,8 @@ class _LibraryState extends State<Library> with WidgetsBindingObserver{
    (label:'Review visual duplicates',icon:Icons.compare_outlined,action:busy?null:showVisualReview),
    (label:'People collections',icon:Icons.people_outline,action:busy?null:showPeople),
    (label:'Smart collections',icon:Icons.auto_awesome_mosaic_outlined,action:busy?null:showSmartCollections),
-   (label:'New album',icon:Icons.create_new_folder_outlined,action:busy?null:addAlbum)
+   (label:'New album',icon:Icons.create_new_folder_outlined,action:busy?null:addAlbum),
+   (label:somnielProfile==null?'Somniel Login':'Somniel · '+somnielProfile!.label,icon:somnielProfile==null?Icons.login:Icons.account_circle_outlined,action:showSomnielLogin)
  ];
  final compact=MediaQuery.sizeOf(context).width<1000;
  return Scaffold(appBar:AppBar(title:const Text('Mnemosyne'),actions:[

@@ -9,7 +9,7 @@ void main() {
     expect(
         SomnielPkce.challengeFor(
             'dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk'),
-        'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuG3stw-cM');
+        'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM');
     final pair = SomnielPkce.generate(Random(7));
     expect(pair.verifier.length, inInclusiveRange(43, 128));
     expect(pair.verifier, matches(RegExp(r'^[A-Za-z0-9_-]+$')));
