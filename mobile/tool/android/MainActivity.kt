@@ -1,5 +1,6 @@
 package app.iris.iris
 
+import android.content.Intent
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.AtomicFile
@@ -15,6 +16,20 @@ import javax.crypto.spec.GCMParameterSpec
 
 class MainActivity : FlutterActivity() {
     private val alias = "mnemosyne-owner-drive-v1"
+    private var somnielChannel: MethodChannel? = null
+    private var somnielPendingLink: String? = null
+    private fun captureSomnielLink(intent: Intent?) {
+        val data = intent?.data ?: return
+        if (data.scheme == "com.somniel.mnemosyne" && data.host == "auth" && data.path == "/return") {
+            somnielPendingLink = data.toString()
+            somnielChannel?.invokeMethod("link", somnielPendingLink)
+        }
+    }
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureSomnielLink(intent)
+    }
     private val codePattern = Regex("[A-Za-z0-9_-]{43,128}")
     private fun store() = AtomicFile(File(noBackupFilesDir, "mnemosyne-owner-drive-v1"))
     private fun key(create: Boolean): SecretKey {
@@ -31,6 +46,15 @@ class MainActivity : FlutterActivity() {
     }
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        captureSomnielLink(intent)
+        somnielChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "mnemosyne/somniel-login").also { channel ->
+            channel.setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "initialLink" -> result.success(somnielPendingLink)
+                    else -> result.notImplemented()
+                }
+            }
+        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "mnemosyne/owner-drive").setMethodCallHandler { call, result ->
             try {
                 val file = store()

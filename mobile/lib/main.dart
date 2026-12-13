@@ -33,6 +33,7 @@ import 'private_stage.dart';
 import 'volumes.dart';
 import 'scan_walk.dart';
 import 'native_cache.dart';
+import 'somniel_login.dart';
 const buildCommit=String.fromEnvironment('BUILD_SHA',defaultValue:'local-development');
 const buildChannel=String.fromEnvironment('BUILD_CHANNEL',defaultValue:'development');
 void main(){WidgetsFlutterBinding.ensureInitialized();final cache=PaintingBinding.instance.imageCache;cache.maximumSize=200;cache.maximumSizeBytes=64*1024*1024;runApp(const IrisApp());}
@@ -78,9 +79,11 @@ class _LibraryUnlockScreenState extends State<LibraryUnlockScreen>{
 class Library extends StatefulWidget{const Library({super.key});@override State<Library> createState()=>_LibraryState();}
 class _LibraryState extends State<Library> with WidgetsBindingObserver{
  late final driveBackup=MobileDriveBackup(cat);
+ late final somniel=SomnielLoginService(read:cat.readSetting,write:cat.setting,delete:cat.deleteSetting);
+ SomnielProfile? somnielProfile;bool somnielBusy=false;
  final cat=Catalog(),search=TextEditingController();final bulkSelected=<String>{};bool selecting=false,bulkApplying=false;List<Map<String,Object?>> photos=[],albums=[];String view='all',status='Opening library…';bool ready=false,busy=false,cancel=false,auto=false,again=false;int limit=120,revision=0,scanErrors=0;Timer? debounce,volumeTimer,searchTimer,taskTimer;late final taskQueue=LibraryTaskQueue(cat);bool taskEnabled=false,taskForeground=true;SearchCursor? pageCursor;final previousPages=<SearchCursor?>[];bool hasNext=false,loadingPage=false;bool autoVolumes=false,checkingVolumes=false,referenceFolders=true;Map<String,MountedVolume> volumes={};Set<String> seenVolumeIds={};bool get driveSupported=>Platform.isAndroid||Platform.isIOS;bool get desktop=>Platform.isWindows||Platform.isLinux||Platform.isMacOS;bool get mobile=>Platform.isAndroid||Platform.isIOS||Platform.isMacOS;
  @override void initState(){super.initState();WidgetsBinding.instance.addObserver(this);libraryLocked.addListener(onLockChanged);HardwareKeyboard.instance.addHandler(handleLibraryShortcut);init();}
- Future<void> init()async{try{await cat.open();final rawLock=await cat.readSetting(libraryLockKey);if(rawLock!=null){try{activeLockVerifier=LibraryLockVerifier.decode(rawLock);}catch(_){invalidLockRecord=true;}libraryLocked.value=true;}await taskQueue.recover();taskTimer=Timer.periodic(const Duration(seconds:2),(_)=>unawaited(runTaskSlice()));auto=await cat.readSetting('auto')=='1';autoVolumes=await cat.readSetting('autoVolumes')=='1';referenceFolders=await cat.readSetting('referenceFolders')!='0';if(autoVolumes&&desktop)await startVolumes();if(!mounted)return;setState(()=>ready=true);await refresh();message(cat.recoveryWarnings==0?'Library ready':'Library ready · ${cat.recoveryWarnings} recovery warnings; staged data retained');if(auto&&mobile&&!libraryLocked.value){await observe();await scanLibrary(prompt:false);}if(driveSupported)unawaited(syncDrive(onlyIfEnabled:true));}catch(e){message('Cannot open library: $e');}}
+ Future<void> init()async{try{await cat.open();final rawLock=await cat.readSetting(libraryLockKey);if(rawLock!=null){try{activeLockVerifier=LibraryLockVerifier.decode(rawLock);}catch(_){invalidLockRecord=true;}libraryLocked.value=true;}await taskQueue.recover();taskTimer=Timer.periodic(const Duration(seconds:2),(_)=>unawaited(runTaskSlice()));auto=await cat.readSetting('auto')=='1';autoVolumes=await cat.readSetting('autoVolumes')=='1';referenceFolders=await cat.readSetting('referenceFolders')!='0';if(autoVolumes&&desktop)await startVolumes();if(!mounted)return;setState(()=>ready=true);await refresh();message(cat.recoveryWarnings==0?'Library ready':'Library ready · ${cat.recoveryWarnings} recovery warnings; staged data retained');unawaited(initSomnielLogin());if(auto&&mobile&&!libraryLocked.value){await observe();await scanLibrary(prompt:false);}if(driveSupported)unawaited(syncDrive(onlyIfEnabled:true));}catch(e){message('Cannot open library: $e');}}
  Future<void> observe()async{if(!mobile)return;PhotoManager.removeChangeCallback(changed);PhotoManager.addChangeCallback(changed);await PhotoManager.startChangeNotify();}
  void changed(MethodCall call){if(!auto||libraryLocked.value)return;debounce?.cancel();debounce=Timer(const Duration(seconds:2),()=>scanLibrary(prompt:false));}
  @override void didChangeAppLifecycleState(AppLifecycleState state){taskForeground=state==AppLifecycleState.resumed;if((state==AppLifecycleState.hidden||state==AppLifecycleState.paused)&&activeLockVerifier!=null)lockLibrary();if(!taskForeground&&driveSupported)driveBackup.interrupt();if(taskForeground&&ready&&!libraryLocked.value){if(auto&&mobile)scanLibrary(prompt:false);if(driveSupported)unawaited(syncDrive(onlyIfEnabled:true));}}
@@ -163,6 +166,52 @@ class _LibraryState extends State<Library> with WidgetsBindingObserver{
      if(job!=null&&mounted&&!busy)await importDirectory(selected.path,resumeJob:job,previousMode:mode,expectedVolume:id);
      else message('Drive authorized. Check Scan history for a paused job.');
    }else if(action=='once'){await importDirectory(selected.path,previousMode:mode,expectedVolume:id,requireTrust:false);}
+ }
+
+ Future<void> initSomnielLogin()async{
+   try{
+     final cached=await somniel.cachedProfile();
+     if(mounted&&cached!=null)setState(()=>somnielProfile=cached);
+     SomnielDeepLinks.listen((uri)=>unawaited(handleSomnielReturn(uri)));
+     final initial=await SomnielDeepLinks.initialLink();
+     if(initial!=null)await handleSomnielReturn(initial);
+   }catch(_){}
+ }
+ Future<void> handleSomnielReturn(Uri uri)async{
+   if(somnielBusy)return;
+   somnielBusy=true;
+   try{
+     final profile=await somniel.completeSignIn(uri);
+     if(!mounted)return;
+     setState(()=>somnielProfile=profile);
+     message('Signed in to Somniel as '+profile.label);
+   }catch(e){
+     message(e is FormatException?e.message:'Somniel sign-in failed. Try again.');
+   }finally{somnielBusy=false;}
+ }
+ Future<void> showSomnielLogin()async{
+   if(!mounted||libraryLocked.value)return;
+   final profile=somnielProfile;
+   if(profile==null){
+     final go=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
+       title:const Text('Somniel Login'),
+       content:const Text('Sign in with your Somniel account in your browser (Google or Telegram). Your library stays on this device and works signed out.'),
+       actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Sign in'))]));
+     if(go!=true||!mounted)return;
+     var launched=false;
+     try{launched=await somniel.launchSignIn();}catch(_){}
+     if(mounted)message(launched?'Finish signing in in your browser, then return to Mnemosyne.':'Could not open the browser for Somniel sign-in.');
+     return;
+   }
+   final signOut=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
+     title:const Text('Somniel Login'),
+     content:Text('Signed in as '+profile.label+(profile.email!=null&&profile.username!=null?'\n'+profile.email!:'')),
+     actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Close')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Sign out'))]));
+   if(signOut!=true||!mounted)return;
+   await somniel.signOut();
+   if(!mounted)return;
+   setState(()=>somnielProfile=null);
+   message('Signed out of Somniel. Your library is unchanged.');
  }
  void message(String text){if(mounted)setState(()=>status=text);}
  Future<void> refresh()async{
@@ -1468,7 +1517,8 @@ class _LibraryState extends State<Library> with WidgetsBindingObserver{
  @override Widget build(BuildContext context){
  if(!ready)return Scaffold(body:Center(child:Text(status)));
  final tools=<({String label,IconData icon,VoidCallback? action})>[
-   (label:'Build information',icon:Icons.info_outline,action:()=>showAboutDialog(context:context,applicationName:'Mnemosyne',applicationVersion:'0.4.8 · $buildChannel',children:[Text('Commit: $buildCommit'),Text('Catalog schema: ${Catalog.schema}')])),
+   (label:'Build information',icon:Icons.info_outline,action:()=>showAboutDialog(context:context,applicationName:'Mnemosyne',applicationVersion:'0.4.9 · $buildChannel',children:[Text('Commit: $buildCommit'),Text('Catalog schema: ${Catalog.schema}')])),
+   (label:somnielProfile==null?'Somniel Login':'Somniel · '+somnielProfile!.label,icon:somnielProfile==null?Icons.login:Icons.account_circle_outlined,action:showSomnielLogin),
    (label:'Media sources',icon:Icons.cloud_outlined,action:busy?null:showTrackedSources),
    (label:'Maintenance queue',icon:Icons.task_alt,action:busy?null:showTaskQueue),
    (label:'Preview storage',icon:Icons.storage_outlined,action:busy?null:showPreviewStorage),

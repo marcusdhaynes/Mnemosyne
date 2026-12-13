@@ -744,4 +744,5 @@ class Catalog {
   Future<void> flag(String id,String field,bool value)async{if(!['favorite','trashed'].contains(field))throw ArgumentError('Invalid field');await db.update('photos',{field:value?1:0},where:'id=?',whereArgs:[id]);}
   Future<void> setting(String key,String value)async{await db.insert('settings',{'key':key,'value':value},conflictAlgorithm:ConflictAlgorithm.replace);}
   Future<String?> readSetting(String key)async{final rows=await db.query('settings',where:'key=?',whereArgs:[key]);return rows.isEmpty?null:rows.first['value'] as String;}
+  Future<void> deleteSetting(String key)async{await db.delete('settings',where:'key=?',whereArgs:[key]);}
 }

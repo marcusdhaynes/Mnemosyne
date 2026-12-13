@@ -2,10 +2,50 @@ import Flutter
 import Security
 import UIKit
 
+/// Somniel Login return deep link (com.somniel.mnemosyne://auth/return).
+/// SceneDelegate forwards URL contexts here; AppDelegate forwards the
+/// pre-scene open-URL callback. Dart reads the cold-start link via the
+/// "mnemosyne/somniel-login" channel and receives later links as "link".
+final class SomnielLoginLink {
+  static var pending: String?
+  static var channel: FlutterMethodChannel?
+  static func receive(_ url: URL) {
+    guard url.scheme == "com.somniel.mnemosyne", url.host == "auth",
+      url.path == "/return"
+    else { return }
+    pending = url.absoluteString
+    channel?.invokeMethod("link", arguments: url.absoluteString)
+  }
+}
+
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
+  override func application(
+    _ app: UIApplication, open url: URL,
+    options: [UIApplication.OpenURLOptionsKey: Any] = [:]
+  ) -> Bool {
+    if url.scheme == "com.somniel.mnemosyne" {
+      SomnielLoginLink.receive(url)
+      return true
+    }
+    return super.application(app, open: url, options: options)
+  }
+
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    let somnielChannel = FlutterMethodChannel(
+      name: "mnemosyne/somniel-login",
+      binaryMessenger: engineBridge.applicationRegistrar.messenger()
+    )
+    SomnielLoginLink.channel = somnielChannel
+    somnielChannel.setMethodCallHandler { call, result in
+      switch call.method {
+      case "initialLink":
+        result(SomnielLoginLink.pending)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
     let channel = FlutterMethodChannel(
       name: "mnemosyne/owner-drive",
       binaryMessenger: engineBridge.applicationRegistrar.messenger()

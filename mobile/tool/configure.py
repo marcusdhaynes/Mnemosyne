@@ -2,10 +2,18 @@ from pathlib import Path
 import plistlib
 p=Path('ios/Runner/Info.plist')
 if p.exists():
- d=plistlib.loads(p.read_bytes());d['NSPhotoLibraryUsageDescription']='Mnemosyne organizes photos you allow it to access. Originals in Photos are never deleted.';d['NSPhotoLibraryAddUsageDescription']='Mnemosyne can save photos only at your request.';d['CFBundleDisplayName']='Mnemosyne';p.write_bytes(plistlib.dumps(d))
+ d=plistlib.loads(p.read_bytes());d['NSPhotoLibraryUsageDescription']='Mnemosyne organizes photos you allow it to access. Originals in Photos are never deleted.';d['NSPhotoLibraryAddUsageDescription']='Mnemosyne can save photos only at your request.';d['CFBundleDisplayName']='Mnemosyne'
+ # Somniel Login return deep link: com.somniel.mnemosyne://auth/return
+ url_types=d.get('CFBundleURLTypes') or []
+ if not any('com.somniel.mnemosyne' in (t.get('CFBundleURLSchemes') or []) for t in url_types if isinstance(t,dict)):
+  url_types.append({'CFBundleURLName':'com.somniel.mnemosyne','CFBundleURLSchemes':['com.somniel.mnemosyne']});d['CFBundleURLTypes']=url_types
+ p.write_bytes(plistlib.dumps(d))
 p=Path('ios/Runner/AppDelegate.swift')
 if p.exists():
  p.write_text(Path('tool/ios/AppDelegate.swift').read_text())
+p=Path('ios/Runner/SceneDelegate.swift')
+if p.exists():
+ p.write_text(Path('tool/ios/SceneDelegate.swift').read_text())
 p=Path('macos/Runner/Info.plist')
 if p.exists():
  d=plistlib.loads(p.read_bytes());d['NSPhotoLibraryUsageDescription']='Mnemosyne indexes only authorized photos.';p.write_bytes(plistlib.dumps(d))
@@ -22,6 +30,16 @@ if p.exists():
     '''+s[idx:]
  if 'android.permission.INTERNET' not in s:
   idx=s.index('<application');s=s[:idx]+'<uses-permission android:name="android.permission.INTERNET" />\n    '+s[idx:]
+ # Somniel Login return deep link: com.somniel.mnemosyne://auth/return
+ if 'com.somniel.mnemosyne' not in s:
+  idx=s.index('</activity>')
+  s=s[:idx]+'''<intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="com.somniel.mnemosyne" android:host="auth" android:path="/return" />
+            </intent-filter>
+        '''+s[idx:]
  p.write_text(s.replace('android:label="iris"','android:label="Mnemosyne"'))
  activity=p.parent/'kotlin/app/iris/iris/MainActivity.kt'
  # Flutter source lives beside the manifest under src/main/kotlin.
