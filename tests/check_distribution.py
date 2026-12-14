@@ -10,7 +10,7 @@ with tempfile.TemporaryDirectory() as tmp:
         folder=root/('mnemosyne-beta-'+target+'-'+sha);folder.mkdir()
         name='mnemosyne-'+version.replace('+','-')+'-'+sha[:12]+'-'+suffix
         f=folder/name;f.write_bytes(target.encode())
-        (folder/'manifest.json').write_text(json.dumps({'target':target,'version':version,'commit':sha,'run_id':run,'run_attempt':'1','artifact':name,'channel':'beta','bytes':f.stat().st_size,'sha256':digest(f),'signing':'unsigned' if target=='ios' else 'not independently verified'}))
+        (folder/'manifest.json').write_text(json.dumps({'target':target,'version':version,'commit':sha,'run_id':run,'run_attempt':'1','artifact':name,'channel':'stable','bytes':f.stat().st_size,'sha256':digest(f),'signing':'unsigned' if target=='ios' else 'not independently verified'}))
     good=verify(root,sha,version,run,'1');report.write_text(json.dumps(good))
     stage(root,report,out,sha,version,run,attempt)
     assert len(list(out.iterdir()))==7

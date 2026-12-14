@@ -37,7 +37,7 @@ import 'somniel_login.dart';
 import 'app_update.dart';
 const buildCommit=String.fromEnvironment('BUILD_SHA',defaultValue:'local-development');
 const buildChannel=String.fromEnvironment('BUILD_CHANNEL',defaultValue:'development');
-void main(){WidgetsFlutterBinding.ensureInitialized();final cache=PaintingBinding.instance.imageCache;cache.maximumSize=200;cache.maximumSizeBytes=64*1024*1024;runApp(const IrisApp());}
+void main(){WidgetsFlutterBinding.ensureInitialized();SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(statusBarColor:Colors.transparent,statusBarIconBrightness:Brightness.light,systemNavigationBarColor:Colors.transparent,systemNavigationBarIconBrightness:Brightness.light));final cache=PaintingBinding.instance.imageCache;cache.maximumSize=200;cache.maximumSizeBytes=64*1024*1024;runApp(const IrisApp());}
 final libraryLocked=ValueNotifier<bool>(false);
 LibraryLockVerifier? activeLockVerifier;
 bool invalidLockRecord=false;
@@ -210,7 +210,7 @@ class _LibraryState extends State<Library> with WidgetsBindingObserver{
  Widget updateRibbonWidget(){
    final update=pendingUpdate;
    if(update==null||updateDismissed||libraryLocked.value)return const SizedBox.shrink();
-   return Positioned(top:8,left:0,right:0,child:Center(child:Material(color:Colors.black54,borderRadius:BorderRadius.circular(999),
+   return Positioned(top:MediaQuery.of(context).padding.top+8,left:0,right:0,child:Center(child:Material(color:Colors.black54,borderRadius:BorderRadius.circular(999),
      child:InkWell(borderRadius:BorderRadius.circular(999),onTap:updateBusy?null:applyAppUpdate,
        child:Padding(padding:const EdgeInsets.only(left:12,right:4,top:3,bottom:3),child:Row(mainAxisSize:MainAxisSize.min,children:[
          Text(updateBusy?'Updating…':'Update available · ${update.label}',style:const TextStyle(fontSize:12)),
@@ -1545,7 +1545,7 @@ class _LibraryState extends State<Library> with WidgetsBindingObserver{
  @override Widget build(BuildContext context){
  if(!ready)return Scaffold(body:Center(child:Text(status)));
  final tools=<({String label,IconData icon,VoidCallback? action})>[
-   (label:'Build information',icon:Icons.info_outline,action:()=>showAboutDialog(context:context,applicationName:'Mnemosyne',applicationVersion:'0.4.12 · $buildChannel',children:[Text('Commit: $buildCommit'),Text('Catalog schema: ${Catalog.schema}')])),
+   (label:'Build information',icon:Icons.info_outline,action:()=>showAboutDialog(context:context,applicationName:'Mnemosyne',applicationVersion:'$mnemosyneVersion+$mnemosyneBuild · $buildChannel',children:[Text('Commit: $buildCommit'),Text('Catalog schema: ${Catalog.schema}')])),
    (label:'Media sources',icon:Icons.cloud_outlined,action:busy?null:showTrackedSources),
    (label:'Maintenance queue',icon:Icons.task_alt,action:busy?null:showTaskQueue),
    (label:'Preview storage',icon:Icons.storage_outlined,action:busy?null:showPreviewStorage),

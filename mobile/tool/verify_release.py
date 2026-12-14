@@ -25,7 +25,7 @@ def verify(root, commit, version, run_id, attempt):
         if any(p.is_symlink() or not p.is_file() for p in (marker,artifact)) or marker.stat().st_size>16384:
             raise ValueError('Invalid package files: '+target)
         m=json.loads(marker.read_text(encoding='utf-8'))
-        if any(m.get(k)!=v for k,v in {'target':target,'version':version,'commit':commit,'run_id':str(run_id),'artifact':name,'channel':'beta'}.items()):
+        if any(m.get(k)!=v for k,v in {'target':target,'version':version,'commit':commit,'run_id':str(run_id),'artifact':name,'channel':'stable'}.items()):
             raise ValueError('Mismatched provenance: '+target)
         a=m.get('run_attempt')
         if not isinstance(a,str) or not a.isdigit() or not 1<=int(a)<=int(attempt):
@@ -37,7 +37,7 @@ def verify(root, commit, version, run_id, attempt):
         if size<=0 or type(m.get('bytes')) is not int or m['bytes']!=size or m.get('sha256')!=digest:
             raise ValueError('Package size or hash mismatch: '+target)
         result.append({'target':target,'artifact':name,'bytes':size,'sha256':digest,'run_attempt':a,'signing':m.get('signing')})
-    return {'commit':commit,'version':version,'run_id':str(run_id),'verification_attempt':str(attempt),'channel':'beta','qualification':'package provenance and integrity only; device acceptance not established','packages':result}
+    return {'commit':commit,'version':version,'run_id':str(run_id),'verification_attempt':str(attempt),'channel':'stable','qualification':'package provenance and integrity only; device acceptance not established','packages':result}
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser()

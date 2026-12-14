@@ -8,7 +8,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 
 const mnemosyneVersion = '0.4.12';
-const mnemosyneBuild = 34;
+const mnemosyneBuild = 35;
 
 class AppUpdate {
   final String version;

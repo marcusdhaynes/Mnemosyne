@@ -28,7 +28,10 @@ def build_with_retry(build, *, attempts=3, sleep=time.sleep):
 def run(commit, output):
     if not re.fullmatch(r'[a-f0-9]{40}',commit): raise ValueError('Invalid build SHA')
     output.mkdir(parents=True,exist_ok=True)
-    args=['flutter','build','apk','--release','--dart-define=BUILD_SHA='+commit,'--dart-define=BUILD_CHANNEL=beta']
+    # arm64 for devices + x64 only for the CI emulator smoke test; dropping
+    # armeabi-v7a removes ~43 MB of duplicate native libraries from the APK.
+    # Full arm64-only split is staged (needs workflow signing/smoke changes).
+    args=['flutter','build','apk','--release','--target-platform=android-arm64,android-x64','--obfuscate','--split-debug-info=build/debug-info','--dart-define=BUILD_SHA='+commit,'--dart-define=BUILD_CHANNEL=stable']
     def build(attempt):
         path=output/f'build-{attempt}.log'
         with path.open('w',encoding='utf-8') as file:

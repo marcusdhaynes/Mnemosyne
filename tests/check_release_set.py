@@ -12,7 +12,7 @@ with tempfile.TemporaryDirectory() as temp:
             folder=root/('mnemosyne-beta-'+target+'-'+sha);folder.mkdir()
             name='mnemosyne-'+version.replace('+','-')+'-'+sha[:12]+'-'+suffix
             data=target.encode();(folder/name).write_bytes(data)
-            m={'target':target,'version':version,'commit':sha,'run_id':run,'run_attempt':'1','artifact':name,'channel':'beta','bytes':len(data),'sha256':hashlib.sha256(data).hexdigest(),'signing':'unsigned' if target=='ios' else 'not independently verified'}
+            m={'target':target,'version':version,'commit':sha,'run_id':run,'run_attempt':'1','artifact':name,'channel':'stable','bytes':len(data),'sha256':hashlib.sha256(data).hexdigest(),'signing':'unsigned' if target=='ios' else 'not independently verified'}
             (folder/'manifest.json').write_text(json.dumps(m))
     def check():return verify(root,sha,version,run,attempt)
     fixture();assert len(check()['packages'])==5;print('PASS same-commit five targets including earlier attempt')

@@ -45,7 +45,7 @@ def package(root, output, target, commit, run_id, attempt):
     manifest = {'version': version, 'commit': commit, 'target': target,
                 'run_id': run_id, 'run_attempt': attempt, 'artifact': artifact.name,
                 'bytes': artifact.stat().st_size, 'sha256': sha256(artifact),
-                'channel': 'beta', 'qualification': 'build artifact only; device acceptance not established',
+                'channel': 'stable', 'qualification': 'build artifact only; device acceptance not established',
                 'signing': 'unsigned' if target == 'ios' else 'not independently verified'}
     (output / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
     print(json.dumps(manifest))
