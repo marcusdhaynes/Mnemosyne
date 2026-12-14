@@ -40,16 +40,16 @@ export function checkGate(workflow){
  const scheduled=[...browser.matchAll(/^            (tests\/browser[\w_]*\.py)$/gm)].map(m=>m[1]);
  if(JSON.stringify(scheduled)!==JSON.stringify(expected))throw Error('Browser test inventory changed; review required');
  if(!workflow.includes('branches-ignore: [ci-completion-register]')||!workflow.includes('cancel-in-progress: false')||workflow.includes('cancelWorkflowRun('))throw Error('CI tracking branch and publication concurrency guard must remain intact');
- for(const name of ['deploy','deploy-web-hotfix','publish-beta']){
+ for(const name of ['deploy','deploy-web-hotfix','publish-release']){
   const b=block(name),guard='bash tools/assert-current-main.sh "$GITHUB_SHA"';
-  const actions=name==='publish-beta'?['gh release create','gh release edit']:['uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e'];
-  for(const action of actions){const at=b.indexOf(action);if(at<0||!b.slice(0,at).trimEnd().endsWith(guard)&&name==='publish-beta'||name!=='publish-beta'&&!b.slice(0,at).includes(guard))throw Error('Missing current-main publication guard: '+name+' '+action)}
+  const actions=name==='publish-release'?['gh release create','gh release edit']:['uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e'];
+  for(const action of actions){const at=b.indexOf(action);if(at<0||!b.slice(0,at).trimEnd().endsWith(guard)&&name==='publish-release'||name!=='publish-release'&&!b.slice(0,at).includes(guard))throw Error('Missing current-main publication guard: '+name+' '+action)}
  }
  for(const name of ['deploy','deploy-web-hotfix']){
   const b=block(name),upload=b.indexOf('uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa'),wait=b.indexOf('run: python3 tools/wait-pages-artifact.py'),deployAt=b.indexOf('uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e');
   if(upload<0||wait<=upload||deployAt<=wait||!b.includes('actions: read'))throw Error('Pages artifact visibility gate missing: '+name);
  }
- const deploy=block('deploy'),publish=block('publish-beta'),native=block('qualify-release'),web=block('qualify-web-hotfix'),hotfix=block('deploy-web-hotfix');
+ const deploy=block('deploy'),publish=block('publish-release'),native=block('qualify-release'),web=block('qualify-web-hotfix'),hotfix=block('deploy-web-hotfix');
  if(!deploy.includes('needs: [qualify-release, qualify-web-hotfix]')||!publish.includes('needs: [qualify-release]')||!native.includes('needs: [web, native]'))throw Error('Full native release qualification must remain intact');
  if(!nativeEvidenceBlock.includes('needs: [qualify-web-hotfix]')||!nativeEvidenceBlock.includes("if: needs.qualify-web-hotfix.outputs.eligible != 'true'")||!web.includes('run: python3 tools/select-web-hotfix.py')||!preflight.includes('run: python3 tests/test-web-hotfix-scope.py')||!preflight.includes('run: python3 tests/test-select-web-hotfix.py')||web.includes('needs: [web]')||!hotfix.includes('needs: [web, qualify-web-hotfix]')||!hotfix.includes("needs.qualify-web-hotfix.outputs.eligible == 'true'")||!hotfix.includes('Verify publicly served build revision and cache stamp'))throw Error('Browser hotfix must pass scoped qualification and live revision verification');
 }
