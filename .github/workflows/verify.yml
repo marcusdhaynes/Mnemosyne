@@ -317,24 +317,24 @@ jobs:
       - name: Sign Android APK with permanent distribution certificate
         if: matrix.target == 'apk'
         env:
-          MNEMOSYNE_ANDROID_KEYSTORE_B64: ${{ secrets.MNEMOSYNE_ANDROID_KEYSTORE_B64 }}
           MNEMOSYNE_ANDROID_STORE_PASSWORD: ${{ secrets.MNEMOSYNE_ANDROID_STORE_PASSWORD }}
           MNEMOSYNE_ANDROID_KEY_PASSWORD: ${{ secrets.MNEMOSYNE_ANDROID_KEY_PASSWORD }}
           MNEMOSYNE_ANDROID_KEY_ALIAS: ${{ secrets.MNEMOSYNE_ANDROID_KEY_ALIAS }}
           MNEMOSYNE_ANDROID_CERT_SHA256: ${{ vars.MNEMOSYNE_ANDROID_CERT_SHA256 }}
         run: |
           set -euo pipefail
-          for name in MNEMOSYNE_ANDROID_KEYSTORE_B64 MNEMOSYNE_ANDROID_STORE_PASSWORD MNEMOSYNE_ANDROID_KEY_PASSWORD MNEMOSYNE_ANDROID_KEY_ALIAS MNEMOSYNE_ANDROID_CERT_SHA256; do
+          for name in MNEMOSYNE_ANDROID_STORE_PASSWORD MNEMOSYNE_ANDROID_KEY_PASSWORD MNEMOSYNE_ANDROID_KEY_ALIAS MNEMOSYNE_ANDROID_CERT_SHA256; do
             if [ -z "${!name}" ]; then echo "::error::Missing $name; refusing to publish a differently signed APK."; exit 1; fi
           done
           apk=build/app/outputs/flutter-apk/app-release.apk; test -s "$apk"
           tools=$(ls -d "$ANDROID_HOME"/build-tools/* 2>/dev/null | sort -V | tail -n1)
           if [ -z "$tools" ] || [ ! -x "$tools/apksigner" ]; then sdkmanager "build-tools;36.0.0" >/dev/null; tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n1); fi
           ks="$RUNNER_TEMP/mnemosyne-release.jks"; trap 'rm -f "$ks"' EXIT
-          printf '%s' "$MNEMOSYNE_ANDROID_KEYSTORE_B64" | base64 --decode > "$ks"
+          base64 --decode ../.github/signing/mnemosyne-release.p12.enc.b64 > "$RUNNER_TEMP/keystore.enc"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -pass "pass:$MNEMOSYNE_ANDROID_STORE_PASSWORD" -in "$RUNNER_TEMP/keystore.enc" -out "$ks"
           "$tools/zipalign" -f -p 4 "$apk" "$RUNNER_TEMP/aligned.apk"
           "$tools/apksigner" sign --ks "$ks" --ks-key-alias "$MNEMOSYNE_ANDROID_KEY_ALIAS" --ks-pass "pass:$MNEMOSYNE_ANDROID_STORE_PASSWORD" --key-pass "pass:$MNEMOSYNE_ANDROID_KEY_PASSWORD" --out "$RUNNER_TEMP/signed.apk" "$RUNNER_TEMP/aligned.apk"
-          actual=$("$tools/apksigner" verify --print-certs "$RUNNER_TEMP/signed.apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+          actual=$("$tools/apksigner" verify --print-certs "$RUNNER_TEMP/signed.apk" | grep -i 'SHA-256 digest' | head -n1 | awk '{print $NF}' | tr 'A-F' 'a-f')
           test "$actual" = "$MNEMOSYNE_ANDROID_CERT_SHA256" || { echo "::error::Signer mismatch"; exit 1; }
           cp "$RUNNER_TEMP/signed.apk" "$apk"
       - name: Preserve Android dependency build evidence
