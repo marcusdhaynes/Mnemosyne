@@ -308,12 +308,35 @@ jobs:
           if-no-files-found: ignore
           overwrite: true
       - if: matrix.target == 'ios'
-        run: flutter build ios --release --no-codesign --dart-define=BUILD_SHA=$GITHUB_SHA --dart-define=BUILD_CHANNEL=beta
+        run: flutter build ios --release --no-codesign --dart-define=BUILD_SHA=$GITHUB_SHA --dart-define=BUILD_CHANNEL=stable
       - if: matrix.target != 'ios' && matrix.target != 'apk'
-        run: flutter build ${{ matrix.target }} --release --dart-define=BUILD_SHA=$GITHUB_SHA --dart-define=BUILD_CHANNEL=beta
+        run: flutter build ${{ matrix.target }} --release --dart-define=BUILD_SHA=$GITHUB_SHA --dart-define=BUILD_CHANNEL=stable
       - name: Build exact Android candidate with bounded dependency retry
         if: matrix.target == 'apk'
         run: python tool/android_build_retry.py --commit "$GITHUB_SHA" --output android-build-results
+      - name: Sign Android APK with permanent distribution certificate
+        if: matrix.target == 'apk'
+        env:
+          MNEMOSYNE_ANDROID_KEYSTORE_B64: ${{ secrets.MNEMOSYNE_ANDROID_KEYSTORE_B64 }}
+          MNEMOSYNE_ANDROID_STORE_PASSWORD: ${{ secrets.MNEMOSYNE_ANDROID_STORE_PASSWORD }}
+          MNEMOSYNE_ANDROID_KEY_PASSWORD: ${{ secrets.MNEMOSYNE_ANDROID_KEY_PASSWORD }}
+          MNEMOSYNE_ANDROID_KEY_ALIAS: ${{ secrets.MNEMOSYNE_ANDROID_KEY_ALIAS }}
+          MNEMOSYNE_ANDROID_CERT_SHA256: ${{ vars.MNEMOSYNE_ANDROID_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          for name in MNEMOSYNE_ANDROID_KEYSTORE_B64 MNEMOSYNE_ANDROID_STORE_PASSWORD MNEMOSYNE_ANDROID_KEY_PASSWORD MNEMOSYNE_ANDROID_KEY_ALIAS MNEMOSYNE_ANDROID_CERT_SHA256; do
+            if [ -z "${!name}" ]; then echo "::error::Missing $name; refusing to publish a differently signed APK."; exit 1; fi
+          done
+          apk=build/app/outputs/flutter-apk/app-release.apk; test -s "$apk"
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* 2>/dev/null | sort -V | tail -n1)
+          if [ -z "$tools" ] || [ ! -x "$tools/apksigner" ]; then sdkmanager "build-tools;36.0.0" >/dev/null; tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n1); fi
+          ks="$RUNNER_TEMP/mnemosyne-release.jks"; trap 'rm -f "$ks"' EXIT
+          printf '%s' "$MNEMOSYNE_ANDROID_KEYSTORE_B64" | base64 --decode > "$ks"
+          "$tools/zipalign" -f -p 4 "$apk" "$RUNNER_TEMP/aligned.apk"
+          "$tools/apksigner" sign --ks "$ks" --ks-key-alias "$MNEMOSYNE_ANDROID_KEY_ALIAS" --ks-pass "pass:$MNEMOSYNE_ANDROID_STORE_PASSWORD" --key-pass "pass:$MNEMOSYNE_ANDROID_KEY_PASSWORD" --out "$RUNNER_TEMP/signed.apk" "$RUNNER_TEMP/aligned.apk"
+          actual=$("$tools/apksigner" verify --print-certs "$RUNNER_TEMP/signed.apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+          test "$actual" = "$MNEMOSYNE_ANDROID_CERT_SHA256" || { echo "::error::Signer mismatch"; exit 1; }
+          cp "$RUNNER_TEMP/signed.apk" "$apk"
       - name: Preserve Android dependency build evidence
         if: always() && matrix.target == 'apk'
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
@@ -531,7 +554,7 @@ jobs:
       - run: python3 tools/verify-staged-assets.py
       - run: node tools/stamp-build.mjs
         env:
-          BUILD_CHANNEL: beta
+          BUILD_CHANNEL: stable
       - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
         with:
@@ -582,7 +605,7 @@ jobs:
       - run: python3 tools/verify-staged-assets.py
       - run: node tools/stamp-build.mjs
         env:
-          BUILD_CHANNEL: beta
+          BUILD_CHANNEL: stable
       - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
         with:
@@ -600,7 +623,7 @@ jobs:
           PUBLISHED_URL: ${{ steps.deployment.outputs.page_url }}
         run: node tools/verify-published.mjs "$PUBLISHED_URL" "$GITHUB_SHA"
 
-  publish-beta:
+  publish-release:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     needs: [qualify-release]
     runs-on: ubuntu-latest
@@ -608,7 +631,7 @@ jobs:
     permissions:
       contents: write
     concurrency:
-      group: mnemosyne-beta-publication
+      group: mnemosyne-release-publication
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -628,21 +651,21 @@ jobs:
         run: |
           VERSION="$(sed -n 's/^version: *//p' mobile/pubspec.yaml)"
           python mobile/tool/distribution.py stage --root native-artifacts --report qualification/release-qualification.json --output distribution --commit "$GITHUB_SHA" --version "$VERSION" --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT"
-      - name: Upload draft, verify server digests, publish beta
+      - name: Upload draft, verify server digests, publish full release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           VERSION="$(sed -n 's/^version: *//p' mobile/pubspec.yaml)"
-          TAG="beta-${VERSION//+/-}-${GITHUB_SHA:0:12}"
+          TAG="v${VERSION//+/-}-${GITHUB_SHA:0:12}"
           # Never replace or modify an existing release or tag.
           if gh release view "$TAG" >/dev/null 2>&1; then echo "Release already exists; review manually"; exit 1; fi
           if git ls-remote --exit-code origin "refs/tags/$TAG" >/dev/null; then echo "Tag already exists"; exit 1; else rc=$?; test "$rc" -eq 2; fi
           bash tools/assert-current-main.sh "$GITHUB_SHA"
-          gh release create "$TAG" distribution/* --target "$GITHUB_SHA" --draft --prerelease --title "Mnemosyne $VERSION beta" --notes "Automated beta from commit $GITHUB_SHA. Includes five native packages, qualification report and SHA-256 checksums. iOS is unsigned; other signing and physical device acceptance are not established. Not a stable release."
+          gh release create "$TAG" distribution/* --target "$GITHUB_SHA" --draft --prerelease --title "Mnemosyne $VERSION" --notes "Full release. Android APK signed with the permanent Mnemosyne distribution certificate; updates install in place. iOS is unsigned."
           ID="$(gh release view "$TAG" --json databaseId --jq .databaseId)"
           gh api "repos/$GITHUB_REPOSITORY/releases/$ID" > remote-release.json
           python mobile/tool/distribution.py verify-remote --output distribution --remote remote-release.json --commit "$GITHUB_SHA" --tag "$TAG"
           bash tools/assert-current-main.sh "$GITHUB_SHA"
-          gh release edit "$TAG" --draft=false --prerelease --latest=false
+          gh release edit "$TAG" --draft=false --prerelease=false --latest
           gh release view "$TAG" --json url,isDraft,isPrerelease
