@@ -28,6 +28,9 @@ if p.exists():
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
     <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
     '''+s[idx:]
+ for permission in ('android.permission.REQUEST_INSTALL_PACKAGES','android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION'):
+  if permission not in s:
+   idx=s.index('<application');s=s[:idx]+f'<uses-permission android:name="{permission}" />\n    '+s[idx:]
  if 'android.permission.INTERNET' not in s:
   idx=s.index('<application');s=s[:idx]+'<uses-permission android:name="android.permission.INTERNET" />\n    '+s[idx:]
  # Somniel Login return deep link: com.somniel.mnemosyne://auth/return

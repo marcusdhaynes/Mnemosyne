@@ -1,6 +1,24 @@
 package app.iris.iris
 
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageInfo
+import android.content.pm.PackageInstaller
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.InputStream
+import java.io.OutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
+import java.util.concurrent.Executors
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.AtomicFile
@@ -52,6 +70,91 @@ class MainActivity : FlutterActivity() {
                 when (call.method) {
                     "initialLink" -> result.success(somnielPendingLink)
                     else -> result.notImplemented()
+                }
+            }
+        }
+
+        // Iris-style silent updater: verify package, newer versionCode, and
+        // identical signing certificate, then PackageInstaller commit with
+        // USER_ACTION_NOT_REQUIRED where Android permits.
+        val updateAction = packageName + ".UPDATE_RESULT"
+        val updateReceiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+                if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+                    val confirm: Intent? = intent.getParcelableExtra(Intent.EXTRA_INTENT)
+                    confirm?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    if (confirm != null) context.startActivity(confirm)
+                }
+            }
+        }
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(updateReceiver, IntentFilter(updateAction), Context.RECEIVER_NOT_EXPORTED)
+        else registerReceiver(updateReceiver, IntentFilter(updateAction))
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "mnemosyne/updater").setMethodCallHandler { call, result ->
+            if (call.method != "install") { result.notImplemented(); return@setMethodCallHandler }
+            val url = (call.arguments as? Map<*, *>)?.get("url") as? String
+            if (url == null || !url.startsWith("https://github.com/marcusdhaynes/Mnemosyne/releases/download/")) {
+                result.error("UPDATE", "Untrusted update URL", null); return@setMethodCallHandler
+            }
+            if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
+                try { startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))) } catch (_: Exception) {}
+                result.success("Allow Mnemosyne to install updates once, then tap Update again."); return@setMethodCallHandler
+            }
+            Executors.newSingleThreadExecutor().execute {
+                var apk: File? = null
+                try {
+                    apk = File.createTempFile("mnemosyne-update-", ".apk", cacheDir)
+                    var target = URL(url)
+                    var downloaded = false
+                    for (hop in 0 until 6) {
+                        val conn = target.openConnection() as HttpURLConnection
+                        conn.instanceFollowRedirects = false
+                        conn.connectTimeout = 15000; conn.readTimeout = 120000
+                        val code = conn.responseCode
+                        if (code == 200) {
+                            conn.inputStream.use { input -> FileOutputStream(apk).use { out -> input.copyTo(out); out.fd.sync() } }
+                            conn.disconnect(); downloaded = true; break
+                        }
+                        val location = conn.getHeaderField("Location"); conn.disconnect()
+                        if (code !in 300..399 || location == null) throw Exception("Download HTTP $code")
+                        target = URL(target, location)
+                    }
+                    if (!downloaded) throw Exception("Too many redirects")
+                    fun signer(info: PackageInfo?): String? {
+                        val signing = info?.signingInfo ?: return null
+                        if (signing.hasMultipleSigners()) return null
+                        val sigs = signing.apkContentsSigners
+                        if (sigs == null || sigs.size != 1) return null
+                        return MessageDigest.getInstance("SHA-256").digest(sigs[0].toByteArray())
+                            .joinToString("") { "%02x".format(it) }
+                    }
+                    val installed = packageManager.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+                    val candidate = packageManager.getPackageArchiveInfo(apk.absolutePath, PackageManager.GET_SIGNING_CERTIFICATES)
+                    if (candidate == null || candidate.packageName != packageName) throw Exception("Package mismatch")
+                    if (candidate.longVersionCode <= installed.longVersionCode) throw Exception("Not a newer build")
+                    val installedSigner = signer(installed)
+                    if (installedSigner == null || installedSigner != signer(candidate))
+                        throw Exception("Signing certificate differs; the full signed release is required before silent updates can install over this build")
+                    val installer = packageManager.packageInstaller
+                    val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+                    params.setAppPackageName(packageName); params.setSize(apk.length())
+                    if (Build.VERSION.SDK_INT >= 31)
+                        params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+                    val id = installer.createSession(params)
+                    installer.openSession(id).use { session ->
+                        FileInputStream(apk).use { input ->
+                            session.openWrite("base.apk", 0, apk.length()).use { out: OutputStream -> input.copyTo(out); session.fsync(out) }
+                        }
+                        val callback = PendingIntent.getBroadcast(
+                            this, id, Intent(updateAction).setPackage(packageName),
+                            PendingIntent.FLAG_CANCEL_CURRENT or PendingIntent.FLAG_MUTABLE)
+                        session.commit(callback.intentSender)
+                    }
+                    runOnUiThread { result.success("Updating Mnemosyne…") }
+                } catch (e: Exception) {
+                    runOnUiThread { result.error("UPDATE", e.message ?: "Update failed", null) }
+                } finally {
+                    if (apk != null && !apk.delete()) apk.deleteOnExit()
                 }
             }
         }
