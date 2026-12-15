@@ -111,7 +111,6 @@ select option{background:var(--panel);color:var(--text)}
 .viewport-footer{display:flex;align-items:center;flex-wrap:wrap;gap:5px;margin-top:auto;min-height:18px}
 #status{font-size:11px;min-width:0;overflow-wrap:anywhere}
 #compactStorage,#openInspector{display:none}
-#updateShell{font-size:11px;padding:3px 6px;min-height:25px}
 .inspector{grid-column:3;grid-row:1;display:flex;flex-direction:column;gap:8px;padding:8px;align-self:stretch;background:#25213880;border-left:1px solid var(--line)}
 .inspector-group,.storage,.highlight-card{min-width:0;border:1px solid var(--line);border-radius:var(--radius);background:#ffffff05;padding:7px}
 .inspector-group{display:flex;flex-direction:column;gap:5px}

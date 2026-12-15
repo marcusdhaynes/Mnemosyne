@@ -625,18 +625,8 @@ window.addEventListener('resize',()=>{measureViewport();fitGrid()});
 window.visualViewport?.addEventListener('resize',()=>{measureViewport();fitGrid()});
 new ResizeObserver(fitGrid).observe($('grid'));
 measureViewport();
-// Check for a newer shell independently of catalog initialization. Never
-// reload automatically while an import or unsaved dialog may be active.
-if('serviceWorker'in navigator){
- const sw=navigator.serviceWorker;let previousController=sw.controller,updatePending=false;
- const reveal=()=>{updatePending=true;$('updateShell').hidden=false};
- sw.addEventListener('controllerchange',()=>{if(previousController&&sw.controller!==previousController)reveal();previousController=sw.controller});
- $('updateShell').onclick=()=>{if(updatePending&&confirm('Reload to use the updated application? Saved library items remain on this device. Finish active imports or unsaved edits first.'))location.reload()};
- sw.register('./sw.js',{updateViaCache:'none'}).then(reg=>{
-  reg.update().catch(()=>{});
-  document.addEventListener('visibilitychange',()=>{if(!document.hidden)reg.update().catch(()=>{})});
- }).catch(console.warn);
-}
+// Plain web is always the deployed build: register the shell silently, never show or require an update. Native update UI lives in mobile/.
+if('serviceWorker'in navigator){navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).catch(console.warn);}
 
 $('settingsBackup').onclick=()=>{$('settingsOverview').close();$('backupStatus').textContent='';present('backupDialog')};
 let legacyPlan=null;
