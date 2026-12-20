@@ -13,7 +13,7 @@ async function digest(s:string){return b64(new Uint8Array(await crypto.subtle.di
 async function db(path:string,opts:RequestInit={}){
  const k=secret();const r=await fetch(Deno.env.get("SUPABASE_URL")+"/rest/v1/"+path,{...opts,headers:{apikey:k,Authorization:"Bearer "+k,"Content-Type":"application/json",...opts.headers}});
  if(!r.ok)throw Error("Private authorization storage unavailable");
- return r.status===204?null:await r.json();
+ if(r.status===204)return null;const text=await r.text();return text?JSON.parse(text):null;
 }
 const rpc=(name:string,body:any={})=>db("rpc/"+name,{method:"POST",body:JSON.stringify(body)});
 async function oauthConfig(){return await rpc("mnemosyne_oauth_config_read")}
@@ -138,7 +138,31 @@ Deno.serve(async(req:Request)=>{
  let c;try{c=await config()}catch{return out({error:"Private authorization service unavailable"},503)}
  if(req.method==="GET")return out({configured:!!c,mode:"owner-pilot"});
  if(!c)return out({error:"Storage administrator authorization is not configured"},503);
- if(!(await equal(req.headers.get("authorization")||"","Bearer "+c.device_key)))return out({error:"Owner device authorization required"},401);
+ // Promptless provisioning: a fresh install presses Backup and the app itself
+ // obtains a per-install, revocable key. Only the key hash is stored.
+ if(req.method==="POST"&&url.pathname.endsWith("/provision")){
+  try{
+   if(Number(req.headers.get("content-length")||0)>16000)return out({error:"Request too large"},413);
+   const raw=await req.text();if(raw.length>16000)return out({error:"Request too large"},413);
+   const j=JSON.parse(raw);
+   if(typeof j.installId!=="string"||!(/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(j.installId)))return out({error:"Invalid install id"},400);
+   const label=typeof j.label==="string"?j.label.replace(/[^a-zA-Z0-9 ._-]/g,"").slice(0,50):"Device";
+   const active=await db("mnemosyne_device_keys?revoked=eq.false&select=id");
+   if(Array.isArray(active)&&active.length>=100)return out({error:"Device limit reached"},429);
+   const g=await google(c);
+   await db("mnemosyne_device_keys?install_id=eq."+encodeURIComponent(j.installId),{method:"PATCH",headers:{Prefer:"return=minimal"},body:JSON.stringify({revoked:true})});
+   const deviceKey=random();
+   await db("mnemosyne_device_keys",{method:"POST",headers:{Prefer:"return=minimal"},body:JSON.stringify({install_id:j.installId,key_hash:await digest(deviceKey),label})});
+   return out({deviceKey,account:g.owner});
+  }catch{return out({error:"Automatic backup setup unavailable"},502)}
+ }
+ let installId:string|null=null;
+ if(!(await equal(req.headers.get("authorization")||"","Bearer "+c.device_key))){
+  const presented=(req.headers.get("authorization")||"").replace(/^Bearer /,"");
+  let rows:any=null;try{rows=await db("mnemosyne_device_keys?key_hash=eq."+encodeURIComponent(await digest(presented))+"&revoked=eq.false&select=install_id")}catch{}
+  if(Array.isArray(rows)&&rows.length===1&&typeof rows[0].install_id==="string")installId=rows[0].install_id;
+  else return out({error:"Owner device authorization required"},401);
+ }
  try{
   const g=await google(c);
   if(req.method==="POST"){
@@ -149,7 +173,7 @@ Deno.serve(async(req:Request)=>{
    if(j.action!=="begin"||!(/^[a-f0-9]{64}$/.test(j.id||""))||!Number.isSafeInteger(j.size)||j.size<1||j.size>MAX||typeof j.name!=="string"||j.name.length>255||/[/\\\x00-\x1f]/.test(j.name)||!(/\.(jpe?g|png|gif|webp|bmp|avif|heic|heif|tiff?|dng|cr[23]|nef|arw|raf|orf|rw2|jxl|j2k|jp2|jpf|jpx|psd|psb|exr|hdr|ico|cur|svgz?|eps|tga|pcx|p[nbgp]m|pam|wbmp|dds|ktx2?|qoi|jfif|jpe|sr2|srf|nrw|pef|rwl|3fr|iiq|mos|mef|mrw|x3f|erf|kdc|dcr|raw|mp4|webm|mov|m4v|mkv|avi|3gp|mpeg|mpg|mts|m2ts|wmv|mp3|m4a|aac|wav|flac|ogg|opus|oga|wma|aiff?|amr|caf|m4b|mid|midi|3ga|alac|ac3|eac3|mka)$/i.test(j.name)))return out({error:"Invalid media request"},400);
    const marker="owner-v1";
    const root=await pinnedRoot(g.token);
-   const device=typeof j.device==="string"&&/^[a-f0-9-]{36}$/.test(j.device)?j.device:"owner";
+   const device=installId||(typeof j.device==="string"&&/^[a-f0-9-]{36}$/.test(j.device)?j.device:"owner");
    const date=typeof j.batch==="string"&&/^\d{12}$/.test(j.batch)?j.batch:new Date().toISOString().replace(/\D/g,"").slice(0,12);
    const label=typeof j.deviceLabel==="string"?j.deviceLabel.replace(/[^a-zA-Z0-9 ._-]/g,"").slice(0,50):"Device";
    const d=await folder(g.token,"Somniel Synchreaua "+(label||"Device"),marker+":"+device,root);

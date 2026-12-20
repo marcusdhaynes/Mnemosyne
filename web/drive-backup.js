@@ -177,6 +177,18 @@ export function wireDriveBackup(library){
   $('drivePage').textContent='Page '+(page+1)+' of '+Math.max(1,Math.ceil(items.length/50));
   $('drivePrev').disabled=page===0;$('driveNext').disabled=(page+1)*50>=items.length;
  }
+ async function provision(){
+  if(config.deviceKey){token=config.deviceKey;return}
+  const installId=config.device||crypto.randomUUID();
+  config={...config,device:installId};await save('settings',config,'owner-config');
+  const response=await fetch(OWNER_ENDPOINT+'/provision',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({installId,label:navigator.userAgentData?.platform||navigator.platform||'Web'}),cache:'no-store',signal:AbortSignal.timeout(20000)});
+  const result=await response.json().catch(()=>({}));
+  if(!response.ok||!/^[A-Za-z0-9_-]{43,128}$/.test(result.deviceKey||'')||typeof result.account!=='string'||!result.account)throw Error(result.error||'Automatic backup setup unavailable');
+  config={...config,deviceKey:result.deviceKey,account:result.account,device:installId,batch:config.batch||new Date().toISOString().replace(/\D/g,'').slice(0,12),enabled:true,provisioned:true};
+  token=config.deviceKey;account={permissionId:result.account};
+  await save('settings',config,'owner-config');
+  try{await checkOwner()}catch{}
+ }
  async function ownerRequest(body,signal,chunk){
   if(!token)throw Error('Owner device authorization required');
   const headers={Authorization:'Bearer '+token};
@@ -228,7 +240,8 @@ export function wireDriveBackup(library){
   })}catch(e){message('Backup paused: '+String(e.message||e))}finally{active=false;scheduleMonitor()}
  }
  async function catchUp(){
-  try{for(const job of await rows())if(job.state!=='verified'&&job.state!=='excluded'&&isApplicationAsset(job.path))await save('jobs',{...job,state:'excluded',error:'Application asset retained locally'});for(const p of await all(library,'photos'))if(!p.trashed&&/^[a-f0-9]{64}$/.test(p.id))await enqueue({id:p.id,name:p.name,size:p.size,kind:p.kind||'photo',path:p.sources?.[0]?.path||p.name});scheduleMonitor();void drain();}
+  try{if(!config.deviceKey){const photos=await all(library,'photos');if(photos.some(p=>!p.trashed))await provision()}
+  for(const job of await rows())if(job.state!=='verified'&&job.state!=='excluded'&&isApplicationAsset(job.path))await save('jobs',{...job,state:'excluded',error:'Application asset retained locally'});for(const p of await all(library,'photos'))if(!p.trashed&&/^[a-f0-9]{64}$/.test(p.id))await enqueue({id:p.id,name:p.name,size:p.size,kind:p.kind||'photo',path:p.sources?.[0]?.path||p.name});scheduleMonitor();void drain();}
   catch(e){message('Backup queue could not be reconciled: '+String(e.message||e))}
  }
  async function open(){page=0;await ready;await renderReceipt();if(!$('driveReceipt').open)$('driveReceipt').showModal()}
@@ -253,13 +266,14 @@ export function wireDriveBackup(library){
   try{await checkOwner();config={...config,deviceKey,device:config.device||crypto.randomUUID(),account:account.permissionId,batch:config.batch||new Date().toISOString().replace(/\D/g,'').slice(0,12)};await save('settings',config,'owner-config');$('driveOwnerSettings').open=false;message(config.enabled?'Owner device authorized · resuming backup':'Owner device authorized · approve backup of this library');if(config.enabled)void catchUp()}catch(e){token=null;account=null;$('driveEnable').disabled=true;message(e.message)}
  };
  $('driveEnable').onclick=async()=>{
+  if(!token&&!config.deviceKey){try{await provision()}catch(e){message(e.message);return}}
   if(!token||!account)return;
   try{if(!navigator.locks)throw Error('Safe cross-tab locking unavailable');await navigator.locks.request('mnemosyne-drive-settings',async()=>{config={...config,enabled:true,account:account.permissionId};await save('settings',config,'owner-config')});message('Authorized centralized backup enabled');void catchUp()}catch(e){message(e.message)}
  };
  $('drivePause').onclick=async()=>{await ready;config.enabled=false;controller?.abort();await save('settings',config,'owner-config');message('Backup paused. Local originals and receipts retained.');stopCurrent('Paused');scheduleMonitor()};
- $('driveRetry').onclick=async()=>{await ready;if(!config.enabled||!config.deviceKey){message('Authorize owner device and this library first');return}token=config.deviceKey;try{await checkOwner();void catchUp()}catch(e){message(e.message)}};
+ $('driveRetry').onclick=async()=>{await ready;try{if(!config.deviceKey)await provision();if(!config.enabled){config={...config,enabled:true};await save('settings',config,'owner-config')}token=config.deviceKey;await checkOwner();void catchUp()}catch(e){message(e.message)}};
  return {
-  async recordBatch(batch){await ready;try{for(const x of batch)await enqueue({id:x.id,name:x.file.name,size:x.file.size,kind:x.info?.kind==='video'?'video':'photo',path:x.source.path});void drain()}catch(e){message('Drive queue unavailable. Local originals retained; retry backup.');throw e}},
+  async recordBatch(batch){await ready;try{for(const x of batch)await enqueue({id:x.id,name:x.file.name,size:x.file.size,kind:x.info?.kind==='video'?'video':'photo',path:x.source.path});if(!config.deviceKey)await provision();void drain()}catch(e){message('Drive queue unavailable. Local originals retained; retry backup.');throw e}},
   async recordAudio(file,path,id){await ready;await enqueue({id,name:file.name,size:file.size,kind:'audio',path},file);void drain()},
   async status(){await ready;const base={authorized:!!(token&&account),enabled:!!config.enabled,total:0,verified:0,pending:0,failed:0};try{const t=backupProgress(await rows(),config.account);return {...base,total:t.total,verified:t.verified,pending:t.pending,failed:t.failed}}catch{return base}},
   async syncNow(){await ready;await catchUp()},

@@ -658,23 +658,20 @@ class _LibraryState extends State<Library> with WidgetsBindingObserver{
      action=await showDialog<(String,String?)>(context:context,builder:(ctx)=>AlertDialog(
        title:const Text('Google Drive backup'),
        content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
-         Text(enabled?'Imports are authorized for private owner storage. Leave Mnemosyne open while uploading.':
-           'Authorize this device once to copy imported originals, including embedded metadata, to Mnemosyne’s private owner storage. Local originals will never be deleted.'),
-         TextButton(onPressed:()=>launchUrl(Uri.parse(ownerSetup),mode:LaunchMode.externalApplication),child:const Text('Open owner setup')),
-         TextField(controller:input,obscureText:true,autocorrect:false,enableSuggestions:false,
-           decoration:const InputDecoration(labelText:'Private owner device code')),
+         Text(enabled?'Backup is on. Imports copy silently to private cloud storage. Leave Mnemosyne open while uploading.':
+           'Press Back up and Mnemosyne handles everything: it connects in the background and silently copies imported originals, including embedded metadata, to private cloud storage. Local originals will never be deleted.'),
        ])),
        actions:[
          TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Close')),
          if(enabled)TextButton(onPressed:()=>Navigator.pop(ctx,('pause',null)),child:const Text('Pause backup')),
          if(enabled)TextButton(onPressed:()=>Navigator.pop(ctx,('retry',null)),child:const Text('Retry uploads')),
-         FilledButton(onPressed:()=>Navigator.pop(ctx,('connect',input.text.trim())),child:const Text('Connect and back up')),
+         if(!enabled)FilledButton(onPressed:()=>Navigator.pop(ctx,('backup',null)),child:const Text('Back up')),
        ]));
    }finally{input.dispose();}
    if(!mounted||action==null||libraryLocked.value)return;
    try{
      if(action.$1=='pause'){await driveBackup.pause();message('Drive backup paused. Originals kept on this device.');return;}
-     if(action.$1=='connect'){await driveBackup.connect(action.$2!);}
+     if(action.$1=='backup'){await driveBackup.autoConnect();}
      await syncDrive();
    }on DriveIssue catch(e){message(e.message);}
    catch(_){message('Could not connect Google Drive. Local originals retained.');}

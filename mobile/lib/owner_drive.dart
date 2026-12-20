@@ -77,6 +77,31 @@ class OwnerRelay {
     }
   }
 
+  Future<Map<String,dynamic>> provision(String installId, String label) async {
+    final req = await _http.openUrl('POST', _endpoint.replace(path: '${_endpoint.path}/provision')).timeout(timeout);
+    req.followRedirects = false;
+    req.headers.contentType = ContentType.json;
+    req.write(jsonEncode({'installId':installId,'label':label}));
+    try {
+      final res = await req.close().timeout(timeout);
+      final data = <int>[];
+      await for (final chunk in res.timeout(timeout)) {
+        if (data.length + chunk.length > 32768) throw DriveIssue('Invalid Drive reply.');
+        data.addAll(chunk);
+      }
+      if (res.statusCode != 200) throw DriveIssue('Automatic backup setup is unavailable right now.');
+      final result = (jsonDecode(utf8.decode(data)) as Map).cast<String,dynamic>();
+      final key = result['deviceKey'], account = result['account'];
+      if (key is! String || !_code.hasMatch(key) || account is! String || !_identity.hasMatch(account)) {
+        throw DriveIssue('Automatic backup setup returned an invalid reply.');
+      }
+      return result;
+    } catch (_) {
+      req.abort();
+      rethrow;
+    }
+  }
+
   Future<String> owner(String code) async {
     if (!_code.hasMatch(code)) throw DriveIssue('Enter a valid private owner device code.');
     final result = await _request(code, json:{'action':'status'});
@@ -160,6 +185,25 @@ class MobileDriveBackup {
       _paused=false;
     } finally {client.close();}
   }
+  Future<void> autoConnect() async {
+    final existing = await _store.invokeMethod<String>('read');
+    if (existing != null) {
+      if (!await enabled) await catalog.setting(_enabled,'1');
+      _paused=false;
+      return;
+    }
+    var device = await catalog.readSetting(_device);
+    if (device == null) {
+      device = _deviceId();
+      await catalog.setting(_device,device);
+    }
+    final client = OwnerRelay();
+    try {
+      final result = await client.provision(device, Platform.isIOS ? 'iPhone' : 'Android');
+      await connect(result['deviceKey'] as String);
+    } finally { client.close(); }
+  }
+
   void interrupt() { _client?.close(); }
   Future<void> pause() async {
     _paused=true;
@@ -174,6 +218,14 @@ class MobileDriveBackup {
     final client = OwnerRelay();
     _client = client;
     try {
+      if (await _store.invokeMethod<String>('read') == null) {
+        try {
+          await autoConnect();
+        } on DriveIssue catch (issue) {
+          progress('${issue.message} Local originals retained.');
+          return;
+        }
+      }
       if (!await enabled) {
         progress('Drive backup is off. Originals are local. Open Google Drive backup to connect.');
         return;
