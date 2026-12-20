@@ -216,6 +216,9 @@ export function wireDriveBackup(library){
    if(!lock){message('Backup is running in another tab.');return}
    controller=new AbortController();
    try{
+    // Every backup run is one import: its files land in a folder named for
+    // this run's timestamp (YYYYMMDDHHMMSS) under this user's folder.
+    config={...config,batch:new Date().toISOString().replace(/\D/g,'').slice(0,14)};await save('settings',config,'owner-config');
     const persisted=await read('settings','owner-config');if(!persisted?.enabled||persisted.account!==account?.permissionId)throw Error('Backup authorization changed in another tab');
     await checkOwner();
     do{

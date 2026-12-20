@@ -232,7 +232,11 @@ class MobileDriveBackup {
       }
       final code = await _store.invokeMethod<String>('read');
       final owner = await catalog.readSetting(_owner);
-      final device = await catalog.readSetting(_device), batch = await catalog.readSetting(_batch);
+      final device = await catalog.readSetting(_device);
+      // Every backup run is one import: its files land in a folder named for
+      // this run's timestamp (YYYYMMDDHHMMSS) under this user's folder.
+      final batch = DateTime.now().toUtc().toIso8601String().replaceAll(RegExp(r'[^0-9]'),'').substring(0,14);
+      await catalog.setting(_batch,batch);
       if (code == null || owner == null || device == null || batch == null) throw DriveIssue('Reconnect the owner device in Google Drive backup.');
       if (!allowed()) return;
       await catalog.db.execute('CREATE TABLE IF NOT EXISTS $_receipts (owner TEXT NOT NULL, photo TEXT NOT NULL, remote TEXT NOT NULL, PRIMARY KEY(owner,photo))');

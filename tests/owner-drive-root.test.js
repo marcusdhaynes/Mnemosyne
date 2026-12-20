@@ -33,7 +33,7 @@ test('owner relay refuses unspecified or inaccessible roots and receipts outside
     return Response.json({files:[{id:'fixtureFile',parents:[returnedParent],size:'4',sha256Checksum:id}]});
    }
    assert.ok(q.includes(' in parents'));
-   return Response.json({files:[{id:q.includes(':owner')?destination:'fixtureSubfolder'}]});
+   return Response.json({files:[{id:q.includes(':'+media.batch)?destination:'fixtureSubfolder'}]});
   }
   throw new Error('Unexpected route or mutation');
  };

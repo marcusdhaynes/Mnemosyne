@@ -174,11 +174,12 @@ Deno.serve(async(req:Request)=>{
    const marker="owner-v1";
    const root=await pinnedRoot(g.token);
    const device=installId||(typeof j.device==="string"&&/^[a-f0-9-]{36}$/.test(j.device)?j.device:"owner");
-   const date=typeof j.batch==="string"&&/^\d{12}$/.test(j.batch)?j.batch:new Date().toISOString().replace(/\D/g,"").slice(0,12);
+   const date=typeof j.batch==="string"&&/^\d{12}(\d{2})?$/.test(j.batch)?j.batch:new Date().toISOString().replace(/\D/g,"").slice(0,14);
    const label=typeof j.deviceLabel==="string"?j.deviceLabel.replace(/[^a-zA-Z0-9 ._-]/g,"").slice(0,50):"Device";
-   const d=await folder(g.token,"Somniel Synchreaua "+(label||"Device"),marker+":"+device,root);
-   const t=await folder(g.token,date,marker+":"+device+":"+date,d);
-   const dest=await folder(g.token,"Owner",marker+":"+device+":"+date+":owner",t);
+   // Destination: the Mnemosyne root folder / that user / that import (YYYYMMDDHHMMSS).
+   const userName=(label||"Device")+(device!=="owner"?" "+device.slice(0,8):"");
+   const d=await folder(g.token,userName,marker+":"+device,root);
+   const dest=await folder(g.token,date,marker+":"+device+":"+date,d);
    const prev=await call(g.token,query("trashed=false and '"+escape(dest)+"' in parents and appProperties has { key='mnemosyneOwnerMedia' and value='"+marker+":"+j.id+"' }",FIELDS));
    if(prev.files?.length){for(const f of prev.files){try{return out({receipt:receipt(f,{...j,parent:dest})})}catch{}}throw Error("Existing remote media has an invalid checksum or backup folder")}
    const r=await fetch(UPLOAD+"?"+new URLSearchParams({uploadType:"resumable",fields:FIELDS,supportsAllDrives:"true"}),{method:"POST",headers:{Authorization:"Bearer "+g.token,"Content-Type":"application/json","X-Upload-Content-Type":"application/octet-stream","X-Upload-Content-Length":String(j.size)},body:JSON.stringify({name:j.name,parents:[dest],appProperties:{mnemosyneOwnerMedia:marker+":"+j.id}})});
