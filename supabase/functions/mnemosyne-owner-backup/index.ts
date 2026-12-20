@@ -26,10 +26,10 @@ async function config(){
 const stateKey=()=>({device_key:"mnemosyne-oauth-state-v1",refresh_token:secret()});
 async function oauth(req:Request,url:URL,out:(v:any,status?:number)=>Response){
  const route=url.pathname.split("/oauth/")[1];
- const redir=(status:string)=>new Response(null,{status:303,headers:{Location:FRONT+"#"+status,"Cache-Control":"no-store","Referrer-Policy":"no-referrer"}});
+ let front=FRONT;const redir=(status:string)=>new Response(null,{status:303,headers:{Location:front+"#"+status,"Cache-Control":"no-store","Referrer-Policy":"no-referrer"}});
  if(route==="callback"&&req.method==="GET"){
   try{
-   const s=await unseal(stateKey(),url.searchParams.get("state")||"");
+   const s=await unseal(stateKey(),url.searchParams.get("state")||"");try{const u=new URL(typeof s.front==="string"?s.front:"");if(origins.has(u.origin)&&u.pathname.endsWith("/owner-setup.html"))front=u.origin+u.pathname}catch{}
    if(s.purpose!=="owner-oauth"||!s.claim||!s.verifier||!s.revision||url.searchParams.has("error"))return redir("authorization-cancelled");
    const c=await oauthConfig();
    if(!c||c.revision!==s.revision)return redir("authorization-expired");
@@ -70,7 +70,8 @@ async function oauth(req:Request,url:URL,out:(v:any,status?:number)=>Response){
  if(route==="start"){
   if(typeof j.claim!=="string"||!(/^[A-Za-z0-9_-]{43}$/.test(j.claim)))return out({error:"Invalid browser authorization challenge"},400);
   const c=await oauthConfig();if(!c)return out({error:"Storage administrator must configure Google OAuth first"},503);
-  const verifier=random(),state=await seal(stateKey(),{purpose:"owner-oauth",claim:j.claim,verifier,revision:c.revision,expires:Date.now()+10*60*1000});
+  let front=FRONT;try{const u=new URL(typeof j.return_to==="string"?j.return_to:"");if(origins.has(u.origin)&&u.pathname.endsWith("/owner-setup.html"))front=u.origin+u.pathname}catch{}
+  const verifier=random(),state=await seal(stateKey(),{purpose:"owner-oauth",claim:j.claim,verifier,revision:c.revision,front,expires:Date.now()+10*60*1000});
   const params=new URLSearchParams({client_id:c.client_id,redirect_uri:CALLBACK,response_type:"code",scope:SCOPE,access_type:"offline",prompt:c.refresh_token?"select_account":"consent select_account",state,code_challenge:await digest(verifier),code_challenge_method:"S256"});
   return out({url:"https://accounts.google.com/o/oauth2/v2/auth?"+params});
  }

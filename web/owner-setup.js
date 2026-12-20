@@ -49,7 +49,7 @@ $('setup').onsubmit=async e=>{e.preventDefault();const button=e.target.querySele
 };
 $('connect').onclick=async()=>{const btn=$('connect');btn.disabled=true;try{
  const proof=b64(crypto.getRandomValues(new Uint8Array(32)));sessionStorage.setItem('mnemosyne-oauth-proof',proof);sessionStorage.setItem('mnemosyne-oauth-enable',$('enable').checked?'yes':'no');
- const r=await call('start',{claim:await hash(proof)}),u=new URL(r.url);if(u.origin!=='https://accounts.google.com'||u.pathname!=='/o/oauth2/v2/auth')throw Error('Invalid Google authorization URL');location.assign(u.href);
+ const r=await call('start',{claim:await hash(proof),return_to:location.origin+location.pathname}),u=new URL(r.url);if(u.origin!=='https://accounts.google.com'||u.pathname!=='/o/oauth2/v2/auth')throw Error('Invalid Google authorization URL');location.assign(u.href);
  }catch(e){status(e.message);btn.disabled=false}};
 async function init(){
  const result=location.hash.slice(1);history.replaceState(null,'',location.pathname);
