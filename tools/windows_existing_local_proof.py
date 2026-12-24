@@ -100,7 +100,7 @@ def run(out):
     assert os.name=='nt' and os.environ.get('GITHUB_ACTIONS')=='true'
     out.mkdir(parents=True,exist_ok=True);report={'archive_sha256':HASH,'commit':COMMIT,'checks':[]}
     proc=None;profile=None;rule=None;handle=None
-    with tempfile.TemporaryDirectory(prefix='mnemosyne-existing-local-') as d:
+    with tempfile.TemporaryDirectory(prefix='mnemo-local-',dir=os.environ['RUNNER_TEMP']) as d:
         root=Path(d);archive=root/ARCHIVE
         fetch(ARCHIVE,archive,13638566,HASH)
         qual=root/'release-qualification.json'
@@ -128,7 +128,7 @@ def run(out):
         try:
             profile=json.loads(powershell("Get-NetFirewallProfile | Select-Object Name,@{N='Enabled';E={$_.Enabled.ToString()}} | ConvertTo-Json -Compress"))
             rule='Mnemosyne-held-'+str(os.getpid())
-            powershell("Set-NetFirewallProfile -Profile Domain,Private,Public -Enabled True; New-NetFirewallRule -Name $env:MNEMO_ARG_0 -DisplayName $env:MNEMO_ARG_0 -Direction Outbound -Action Block -Program $env:MNEMO_ARG_1 -Profile Any -Enabled True|Out-Null; $r=Get-NetFirewallRule -Name $env:MNEMO_ARG_0;if($r.Enabled -ne 'True' -or $r.Action -ne 'Block' -or @(Get-NetFirewallProfile|Where-Object Enabled -ne 'True').Count){throw 'Firewall failed'}",rule,exe)
+            powershell("Set-NetFirewallProfile -Profile Domain,Private,Public -Enabled True; $program=(Get-Item -LiteralPath $env:MNEMO_ARG_1 -ErrorAction Stop).FullName; if(-not (Test-Path -LiteralPath $program -PathType Leaf)){throw 'Missing exact executable'}; New-NetFirewallRule -Name $env:MNEMO_ARG_0 -DisplayName $env:MNEMO_ARG_0 -Direction Outbound -Action Block -Program $program -Profile Any -Enabled True|Out-Null; $r=Get-NetFirewallRule -Name $env:MNEMO_ARG_0;if($r.Enabled -ne 'True' -or $r.Action -ne 'Block' -or @(Get-NetFirewallProfile|Where-Object Enabled -ne 'True').Count){throw 'Firewall failed'}",rule,exe)
             for phase in [1,2]:
                 proc=subprocess.Popen([str(exe)],cwd=exe.parent,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
                 handle=int(wait_for(lambda:powershell("$p=Get-Process -Id ([int]$env:MNEMO_ARG_0);if($p.MainWindowHandle -ne 0){$p.MainWindowHandle}",proc.pid),'actual native window',proc))
@@ -181,8 +181,12 @@ def run(out):
             raise
         finally:
             if proc and proc.poll() is None:proc.terminate();proc.wait(timeout=15)
-            if rule:powershell("Remove-NetFirewallRule -Name $env:MNEMO_ARG_0 -ErrorAction SilentlyContinue",rule)
+            if rule:
+                try:powershell("$ErrorActionPreference='SilentlyContinue';Remove-NetFirewallRule -Name $env:MNEMO_ARG_0;exit 0",rule)
+                except Exception:pass
             if profile:
-                for p in profile:powershell("Set-NetFirewallProfile -Profile $env:MNEMO_ARG_0 -Enabled $env:MNEMO_ARG_1",p['Name'],str(p['Enabled']))
+                for p in profile:
+                    try:powershell("Set-NetFirewallProfile -Profile $env:MNEMO_ARG_0 -Enabled $env:MNEMO_ARG_1",p['Name'],str(p['Enabled']))
+                    except Exception as e:report['firewall_restore_warning']=str(e)
             (out/'proof.json').write_text(json.dumps(report,indent=2))
 if __name__=='__main__':run(Path(sys.argv[1]).resolve())
