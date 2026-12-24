@@ -172,15 +172,21 @@ def run(out):
                     wait_for(lambda:'qa local album' in (read_names(db) or set()),'native album through UI',proc)
                     for idx,path in enumerate([red,blue,dup],1):
                         select_file(handle,proc.pid,path,out,idx)
-                        wait_for(lambda:read_db(db) and len(read_db(db)['sources'])==idx,'exact synthetic selected media catalog import',proc,seconds=35)
-                    state=read_db(db);assert len(state['photos'])==2 and len(state['sources'])==3
+                        if idx<3:wait_for(lambda:read_db(db) and len(read_db(db)['sources'])==idx,'exact synthetic selected media catalog import',proc,seconds=35)
+                        else:
+                            # Duplicate import currently produces one scan error. Preserve
+                            # exact observed state and continue independent local readback.
+                            time.sleep(5);shot(out,'duplicate-result',handle)
+                    state=read_db(db);assert len(state['photos'])==2 and len(state['sources']) in (2,3)
+                    report['source_rows']=[(Path(x[0].removeprefix('file:')).name,x[1]) for x in state['sources']]
+                    report['checks'].append({'name':'duplicate_source_link','status':'passed' if len(state['sources'])==3 else 'failed','actual_sources':len(state['sources'])})
                     assert {x[0] for x in state['photos']}==set(hashes.values())
                     assert state['photos'][0][0]==hashes[blue.name]
                     for row in state['photos']:assert digest(db.parent/'originals'/(row[0]+row[4]))==row[0]
                     centers=wait_for(lambda:thumb_centers(handle),'actual two color thumbnails',proc)
                     assert centers[1][0]<centers[0][0], 'Native date order should put newer blue first'
                     shot(out,'import-dedup-order',handle)
-                    report['checks'].append({'name':'native_selected_file_import_dedup_preview_sort','status':'passed'})
+                    report['checks'].append({'name':'native_selected_file_import_preview_sort','status':'passed'})
                     mouse.click(coords=centers[1]);time.sleep(.7);shot(out,'photo-detail-for-local-organize',handle)
                     keyboard.send_keys('{ESC}',pause=.15,vk_packet=False);time.sleep(.5)
                 else:
@@ -194,7 +200,7 @@ def run(out):
             with sqlite3.connect(db.as_uri()+'?mode=ro',uri=True) as c:
                 assert c.execute('PRAGMA quick_check').fetchone()==('ok',) and c.execute('PRAGMA foreign_key_check').fetchall()==[]
             report['checks'].append({'name':'unchanged_source_originals_and_integrity','status':'passed'})
-            report['qualified_scope']='Selected media, exact-byte dedup, date ordering, album creation, reopen only; membership/export not yet qualified'
+            report['qualified_scope']='Selected media, exact managed bytes, date ordering, album creation and reopen; duplicate source link has own independent result; membership/export not yet qualified'
             print(json.dumps(report))
         except Exception as e:
             report['error']=str(e)
