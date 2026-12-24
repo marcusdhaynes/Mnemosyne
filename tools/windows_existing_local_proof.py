@@ -5,7 +5,14 @@ from PIL import Image,ImageGrab
 from pywinauto import Desktop,keyboard,mouse
 import win32gui,win32process
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'mobile'/'tool'))
-from windows_package_smoke import powershell,wait_for,capture,create_album_ui,catalog_paths,read_names
+from windows_package_smoke import wait_for,capture,create_album_ui,catalog_paths,read_names
+
+def powershell(script,*args):
+    env=os.environ.copy()
+    for i,arg in enumerate(args):env['MNEMO_ARG_'+str(i)]=str(arg)
+    p=subprocess.run(['pwsh.exe','-NoProfile','-NonInteractive','-Command',"$ErrorActionPreference='Stop'; "+script],env=env,capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=40)
+    if p.returncode:raise RuntimeError('Native QA PowerShell error: '+p.stderr[-1200:])
+    return p.stdout.strip()
 COMMIT='c5cf0dc1f1b20d70644f8c5a565c0d2b569e4532'
 TAG='v0.4.12-35-c5cf0dc1f1b2'
 ARCHIVE='mnemosyne-0.4.12-35-c5cf0dc1f1b2-windows.tar.gz'
@@ -106,7 +113,7 @@ def run(out):
         exe=root/'Release'/'iris.exe'
         assert exe.stat().st_size==90624 and digest(exe)==EXE_HASH
         required=['flutter_windows.dll','sqlite3.dll','data/app.so'];assert all((exe.parent/x).is_file() for x in required)
-        v=powershell("$v=(Get-Item -LiteralPath $env:MNEMO_ARG_0).VersionInfo; @{CompanyName=$v.CompanyName;ProductName=$v.ProductName;InternalName=$v.InternalName;FileDescription=$v.FileDescription;OriginalFilename=$v.OriginalFilename;Authenticode=(Get-AuthenticodeSignature -LiteralPath $env:MNEMO_ARG_0).Status.ToString()}|ConvertTo-Json -Compress",exe)
+        v=powershell("$v=(Get-Item -LiteralPath $env:MNEMO_ARG_0).VersionInfo; @{CompanyName=$v.CompanyName;ProductName=$v.ProductName;InternalName=$v.InternalName;FileDescription=$v.FileDescription;OriginalFilename=$v.OriginalFilename;Authenticode=(Get-AuthenticodeSignature -FilePath $env:MNEMO_ARG_0).Status.ToString()}|ConvertTo-Json -Compress",exe)
         meta=json.loads(v);assert meta['CompanyName']=='app.iris' and meta['ProductName']=='iris' and meta['OriginalFilename']=='iris.exe' and meta['Authenticode']=='NotSigned';report['pe']=meta
         roots={Path(x) for x in powershell("[Environment]::GetFolderPath('ApplicationData'); [Environment]::GetFolderPath('LocalApplicationData')").splitlines() if x}
         components={'iris','Iris','Mnemosyne','app.iris','app.iris.iris'}
@@ -119,7 +126,7 @@ def run(out):
         hashes={x.name:digest(x) for x in [red,blue,dup]};assert hashes[red.name]==hashes[dup.name]!=hashes[blue.name]
         report['synthetic_hashes']=hashes
         try:
-            profile=json.loads(powershell("Get-NetFirewallProfile | Select-Object Name,Enabled | ConvertTo-Json -Compress"))
+            profile=json.loads(powershell("Get-NetFirewallProfile | Select-Object Name,@{N='Enabled';E={$_.Enabled.ToString()}} | ConvertTo-Json -Compress"))
             rule='Mnemosyne-held-'+str(os.getpid())
             powershell("Set-NetFirewallProfile -Profile Domain,Private,Public -Enabled True; New-NetFirewallRule -Name $env:MNEMO_ARG_0 -DisplayName $env:MNEMO_ARG_0 -Direction Outbound -Action Block -Program $env:MNEMO_ARG_1 -Profile Any -Enabled True|Out-Null; $r=Get-NetFirewallRule -Name $env:MNEMO_ARG_0;if($r.Enabled -ne 'True' -or $r.Action -ne 'Block' -or @(Get-NetFirewallProfile|Where-Object Enabled -ne 'True').Count){throw 'Firewall failed'}",rule,exe)
             for phase in [1,2]:
