@@ -78,11 +78,11 @@ def open_media_picker(handle,pid,out,phase):
             owners.append(owner);owner=win32gui.GetWindow(owner,4)
         title=win32gui.GetWindowText(h);klass=win32gui.GetClassName(h)
         dialog_pid=win32process.GetWindowThreadProcessId(h)[1]
-        # Native common dialog may use a separate host. Require this exact app
-        # to own it, not just an unrelated foreground file picker.
+        # Actual exact archive produces an unowned native File Picker in
+        # the very same launched process (observed in run 51576334545).
         exact_owner=handle in owners or win32gui.GetAncestor(h,3)==handle # GA_ROOTOWNER
         summary={'title':title,'class':klass,'same_pid':dialog_pid==pid,'exact_owner':exact_owner}
-        if not exact_owner or title.replace('&','').strip().casefold()!='open' or klass!='#32770':
+        if dialog_pid!=pid or title.strip()!='File Picker' or klass!='#32770':
             (out/f'picker-{phase}-diagnostic.json').write_text(json.dumps(summary))
             return None
         try:
@@ -102,7 +102,7 @@ def open_media_picker(handle,pid,out,phase):
     return wait_for(picker,'exact owned native Open file picker (not folder scan)',seconds=15)
 def select_file(handle,pid,path,out,phase):
     h,w,button=open_media_picker(handle,pid,out,phase)
-    assert win32gui.GetForegroundWindow()==h and path.is_file()
+    assert fg(pid)==h and path.is_file()
     # Owned Windows native dialog; type only exact disposable file path.
     keyboard.send_keys('%n',pause=.1,vk_packet=False);keyboard.send_keys('^a',pause=.1,vk_packet=False)
     keyboard.send_keys(str(path),with_spaces=True,pause=.025,vk_packet=False)
