@@ -145,8 +145,8 @@ def run(out):
                 focus(handle,proc.pid);shot(out,f'phase-{phase}-local',handle)
                 if phase==1:
                     assert read_db(db)['photos']==[]
-                    create_album_ui(handle,proc.pid,'QA local album',out,phase,report)
-                    wait_for(lambda:'QA local album' in (read_names(db) or set()),'native album through UI',proc)
+                    create_album_ui(handle,proc.pid,'qa local album',out,phase,report)
+                    wait_for(lambda:'qa local album' in (read_names(db) or set()),'native album through UI',proc)
                     for idx,path in enumerate([red,blue,dup],1):
                         select_file(handle,proc.pid,path,out,idx)
                         wait_for(lambda:read_db(db) and len(read_db(db)['sources'])==idx,'exact synthetic selected media catalog import',proc,seconds=35)
@@ -161,7 +161,7 @@ def run(out):
                     mouse.click(coords=centers[1]);time.sleep(.7);shot(out,'photo-detail-for-local-organize',handle)
                     keyboard.send_keys('{ESC}',pause=.15,vk_packet=False);time.sleep(.5)
                 else:
-                    assert read_db(db)==state and 'QA local album' in read_names(db)
+                    assert read_db(db)==state and 'qa local album' in read_names(db)
                     centers=wait_for(lambda:thumb_centers(handle),'retained visible thumbnails',proc)
                     assert centers[1][0]<centers[0][0]
                     report['checks'].append({'name':'native_reopen_album_catalog_and_media','status':'passed'})
