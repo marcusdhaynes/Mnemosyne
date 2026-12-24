@@ -1,7 +1,7 @@
 name: Mnemosyne verification and gated deployment
 on:
   push:
-    branches-ignore: [ci-completion-register]
+    branches-ignore: [ci-completion-register, 'verify/windows-existing-local-held']
   pull_request:
   workflow_dispatch:
 permissions:
