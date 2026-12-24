@@ -119,6 +119,47 @@ def thumb_centers(handle):
             if c>150 and c>g*2 and c>a*2:cols[1].append((x,y))
     if any(len(v)<1000 for v in cols):return None
     return [(l+round(sum(x for x,y in v)/len(v)),t+round(sum(y for x,y in v)/len(v))) for v in cols]
+def click_exact(handle,pid,label,ctype=None):
+    if fg(pid)!=handle:raise RuntimeError('Unexpected foreground for exact local action')
+    root=Desktop(backend='uia').window(handle=handle)
+    def item():
+        options=[x for x in root.descendants() if x.element_info.name.strip().casefold()==label.casefold() and x.is_visible() and x.is_enabled() and (ctype is None or x.element_info.control_type==ctype)]
+        return options[0] if len(options)==1 else None
+    target=wait_for(item,'unique accessible local control '+label,seconds=4);target.click_input();time.sleep(.4)
+def export_fixture(handle,pid,out,base,wanted):
+    # Exactly two selected disposable photos, no broad library scan or backup.
+    base.mkdir()
+    click_exact(handle,pid,'Select media','Button')
+    click_exact(handle,pid,'Select page','Button')
+    click_exact(handle,pid,'Organize 2','Button')
+    click_exact(handle,pid,'Export selected')
+    click_exact(handle,pid,'Choose destination','Button')
+    def folder_dialog():
+        h=fg(pid)
+        if not h or h==handle or win32gui.GetClassName(h)!='#32770' or win32gui.GetWindowText(h)!='File Picker':return None
+        try:
+            w=Desktop(backend='win32').window(handle=h)
+            b=w.child_window(control_id=1,class_name='Button').wrapper_object()
+            if b.window_text().replace('&','').strip().casefold()!='select folder' or not b.is_visible() or not b.is_enabled():return None
+            return h,w,b
+        except Exception:return None
+    h,w,button=wait_for(folder_dialog,'exact in-process Select Folder dialog',seconds=8)
+    keyboard.send_keys('%n',pause=.1,vk_packet=False);keyboard.send_keys('^a',pause=.1,vk_packet=False)
+    keyboard.send_keys(str(base),with_spaces=True,pause=.025,vk_packet=False);time.sleep(.3)
+    # Verify exact typed disposable directory value, never accept default folder.
+    edits=[x.window_text() for x in w.descendants(class_name='Edit') if x.is_visible() and x.is_enabled()]
+    if str(base).casefold() not in [v.casefold() for v in edits]:raise RuntimeError('Exact export destination not confirmed')
+    assert fg(pid)==h;button.click_input()
+    def exported():
+        markers=list(base.glob('Mnemosyne-export-*/export.json'))
+        return markers[0] if len(markers)==1 else None
+    marker=wait_for(exported,'explicit synthetic local export marker',seconds=20)
+    data=json.loads(marker.read_text());assert data['state']=='complete' and data['copied']==2 and data['missing']==0 and data['failed']==0 and data['original_bytes_preserved'] is True
+    originals=list((marker.parent/'media').rglob('*.png'));actual={digest(p) for p in originals}
+    assert len(originals)==2 and actual==wanted
+    shot(out,'explicit-local-export',handle)
+    click_exact(handle,pid,'Close','Button')
+    return {'name':'explicit_local_selected_export','status':'passed','original_hashes':sorted(actual),'copied':data['copied']}
 def run(out):
     assert os.name=='nt' and os.environ.get('GITHUB_ACTIONS')=='true'
     out.mkdir(parents=True,exist_ok=True);report={'archive_sha256':HASH,'commit':COMMIT,'checks':[]}
@@ -189,6 +230,13 @@ def run(out):
                     report['checks'].append({'name':'native_selected_file_import_preview_sort','status':'passed'})
                     mouse.click(coords=centers[1]);time.sleep(.7);shot(out,'photo-detail-for-local-organize',handle)
                     keyboard.send_keys('{ESC}',pause=.15,vk_packet=False);time.sleep(.5)
+                    try:report['checks'].append(export_fixture(handle,proc.pid,out,root/'export-test',set(hashes.values())))
+                    except Exception as ex:
+                        report['checks'].append({'name':'explicit_local_selected_export','status':'unqualified','reason':str(ex)})
+                        shot(out,'export-unqualified',handle)
+                        if fg(proc.pid) and fg(proc.pid)!=handle:keyboard.send_keys('{ESC}',pause=.15,vk_packet=False)
+                        # Dismiss only this one app-local dialog if still present, and reopen app.
+                        if fg(proc.pid)==handle:keyboard.send_keys('{ESC}',pause=.15,vk_packet=False)
                 else:
                     assert read_db(db)==state and 'qa local album' in read_names(db)
                     centers=wait_for(lambda:thumb_centers(handle),'retained visible thumbnails',proc)
@@ -200,7 +248,7 @@ def run(out):
             with sqlite3.connect(db.as_uri()+'?mode=ro',uri=True) as c:
                 assert c.execute('PRAGMA quick_check').fetchone()==('ok',) and c.execute('PRAGMA foreign_key_check').fetchall()==[]
             report['checks'].append({'name':'unchanged_source_originals_and_integrity','status':'passed'})
-            report['qualified_scope']='Selected media, exact managed bytes, date ordering, album creation and reopen; duplicate source link has own independent result; membership/export not yet qualified'
+            report['qualified_scope']='Selected media, exact managed bytes, date ordering, album creation and reopen; duplicate source link has own independent result; export independently reported; membership not qualified'
             print(json.dumps(report))
         except Exception as e:
             report['error']=str(e)
