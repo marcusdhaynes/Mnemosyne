@@ -71,15 +71,38 @@ def open_media_picker(handle,pid,out,phase):
             keyboard.send_keys('{HOME}{ENTER}',pause=.15,vk_packet=False)
     except Exception:raise
     def picker():
-        h=fg(pid)
-        if not h or h==handle or win32gui.GetClassName(h)!='#32770':return None
-        w=Desktop(backend='uia').window(handle=h)
-        buttons=[x for x in w.descendants(control_type='Button') if x.element_info.name.strip().casefold()=='open' and x.is_visible() and x.is_enabled()]
-        return (h,w,buttons[0]) if len(buttons)==1 else None
+        h=win32gui.GetForegroundWindow()
+        if not h or h==handle:return None
+        owners=[];owner=win32gui.GetWindow(h,4) # GW_OWNER
+        while owner and owner not in owners and len(owners)<8:
+            owners.append(owner);owner=win32gui.GetWindow(owner,4)
+        title=win32gui.GetWindowText(h);klass=win32gui.GetClassName(h)
+        dialog_pid=win32process.GetWindowThreadProcessId(h)[1]
+        # Native common dialog may use a separate host. Require this exact app
+        # to own it, not just an unrelated foreground file picker.
+        exact_owner=handle in owners or win32gui.GetAncestor(h,3)==handle # GA_ROOTOWNER
+        summary={'title':title,'class':klass,'same_pid':dialog_pid==pid,'exact_owner':exact_owner}
+        if not exact_owner or title.replace('&','').strip().casefold()!='open' or klass!='#32770':
+            (out/f'picker-{phase}-diagnostic.json').write_text(json.dumps(summary))
+            return None
+        try:
+            w=Desktop(backend='win32').window(handle=h)
+            button=w.child_window(control_id=1,class_name='Button').wrapper_object() # IDOK
+            summary['idok']=button.window_text()
+            if button.window_text().replace('&','').strip().casefold()!='open' or not button.is_visible() or not button.is_enabled():return None
+            # File-open must contain a filename edit; a directory chooser is not accepted.
+            children=w.descendants()
+            summary['file_edit']=any(x.class_name()=='Edit' and x.is_visible() and x.is_enabled() for x in children)
+            if not summary['file_edit']:return None
+            return h,w,button
+        except Exception as exc:
+            summary['control_error']=type(exc).__name__
+            return None
+        finally:(out/f'picker-{phase}-diagnostic.json').write_text(json.dumps(summary))
     return wait_for(picker,'exact owned native Open file picker (not folder scan)',seconds=15)
 def select_file(handle,pid,path,out,phase):
     h,w,button=open_media_picker(handle,pid,out,phase)
-    assert fg(pid)==h and path.is_file()
+    assert win32gui.GetForegroundWindow()==h and path.is_file()
     # Owned Windows native dialog; type only exact disposable file path.
     keyboard.send_keys('%n',pause=.1,vk_packet=False);keyboard.send_keys('^a',pause=.1,vk_packet=False)
     keyboard.send_keys(str(path),with_spaces=True,pause=.025,vk_packet=False)
