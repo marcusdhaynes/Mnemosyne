@@ -15,12 +15,15 @@
   var OPEN_SELECTORS = [];
   var BASE = 'https://marcusdhaynes.github.io/Somniel/somniel-login/v1/';
   var PORTAL = 'https://marcusdhaynes.github.io/Somniel/somniel-login/account/';
+  var RELAY = 'mnemosyne_oauth';
+  var CANONICAL_CALLBACK = 'https://marcusdhaynes.github.io/Mnemosyne/';
+  var canonical = window.top === window && location.origin + location.pathname === CANONICAL_CALLBACK;
 
   var panel = null, identityMod = null, accountMod = null, identity = null;
   var user = null, providers = {}, busy = false;
   var root = null, dialog = null, button = null;
   var listeners = new Set();
-  var initialized = false;
+  var initialized = false, initFlight = null;
   var readyResolve;
   var ready = new Promise(function (r) { readyResolve = r; });
 
@@ -32,11 +35,29 @@
   var callbackCode = null, callbackError = false;
   try {
     var url = new URL(location.href);
-    if (pending && url.searchParams.has('code')) {
+    if (canonical && url.searchParams.has(RELAY)) {
+      var nonce = url.searchParams.get(RELAY), code = url.searchParams.get('code');
+      var match = pending && url.searchParams.getAll(RELAY).length === 1 &&
+        /^[-A-Za-z0-9_]{32}$/.test(nonce || '') && pending.nonce === nonce &&
+        /^[-A-Za-z0-9_]{43}$/.test(pending.verifier || '') &&
+        Number.isFinite(pending.time) && Date.now() - pending.time >= 0 &&
+        Date.now() - pending.time < 600000;
+      if (match) {
+        sessionStorage.removeItem(KEY + '.pkce.v1');
+        if (url.searchParams.getAll('code').length === 1 && code && code.length <= 2048 &&
+            !url.searchParams.has('error')) callbackCode = code;
+        else callbackError = true;
+      } else {
+        callbackError = true;
+        pending = null;
+      }
+      for (var k of [RELAY, 'code', 'error', 'error_description']) url.searchParams.delete(k);
+      history.replaceState(null, '', url.pathname + url.search + url.hash);
+    } else if (!canonical && pending && !pending.nonce && url.searchParams.has('code')) {
       callbackCode = url.searchParams.get('code');
       url.searchParams.delete('code');
       history.replaceState(null, '', url.pathname + url.search + url.hash);
-    } else if (pending && url.searchParams.has('error')) {
+    } else if (!canonical && pending && !pending.nonce && url.searchParams.has('error')) {
       callbackError = true;
       url.searchParams.delete('error');
       url.searchParams.delete('error_description');
@@ -161,13 +182,22 @@
     busy = true;
     if (panel.applyProviderAvailability) panel.applyProviderAvailability(root, providers, true);
     try {
+      providers = await identity.providers();
+      if (providers[provider] !== true) throw Error('That sign-in option is not configured yet.');
       applyKeep();
       status('Opening secure sign-in…');
       var verifier = encode(crypto.getRandomValues(new Uint8Array(32)));
-      sessionStorage.setItem(KEY + '.pkce.v1', JSON.stringify({ verifier: verifier, time: Date.now() }));
       var challenge = encode(new Uint8Array(
         await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))));
-      location.assign(identityMod.oauthURL(provider, location.origin + location.pathname, challenge));
+      if (canonical) {
+        var nonce = encode(crypto.getRandomValues(new Uint8Array(24)));
+        sessionStorage.setItem(KEY + '.pkce.v1', JSON.stringify({ verifier, nonce, time: Date.now() }));
+        var params = new URLSearchParams({ [RELAY]: '1', origin: location.origin, nonce, provider, challenge });
+        location.assign(PORTAL + '#' + params.toString());
+      } else {
+        sessionStorage.setItem(KEY + '.pkce.v1', JSON.stringify({ verifier, time: Date.now() }));
+        location.assign(identityMod.oauthURL(provider, location.origin + location.pathname, challenge));
+      }
     } catch (e) {
       busy = false;
       status((e && e.message) || 'Sign-in could not start.');
@@ -240,8 +270,13 @@
       }, true);
     }
   }
-  async function init() {
-    if (initialized) return true;
+  function init() {
+    if (initialized) return Promise.resolve(true);
+    if (initFlight) return initFlight;
+    initFlight = initialize().finally(function () { initFlight = null; });
+    return initFlight;
+  }
+  async function initialize() {
     var ok = await loadModules();
     if (!ok) { renderFallback(); readyResolve(false); return false; }
     ensureRoot();
@@ -258,7 +293,7 @@
         await refreshUser();
         if (FLOATING || OPEN_SELECTORS.length) openDialog();
       } else if (callbackError) {
-        sessionStorage.removeItem(KEY + '.pkce.v1');
+        if (!canonical) sessionStorage.removeItem(KEY + '.pkce.v1');
         callbackError = false;
         await render();
         status('Sign-in could not be completed. Please try again.');
